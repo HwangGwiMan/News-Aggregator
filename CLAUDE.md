@@ -4,11 +4,11 @@
 학습 목적도 겸하므로, 구현할 때 **왜 그렇게 하는지 짧게 설명**해 줄 것.
 
 ## 기술 스택
-- 백엔드: Spring Boot + Spring Data JPA
-- DB: PostgreSQL
+- 언어/빌드: Java 21, Gradle (Kotlin DSL, Wrapper 사용)
+- 백엔드: Spring Boot 4.2 + Spring Data JPA
+- DB: PostgreSQL 18 (로컬은 `compose.yaml`, 테스트는 Testcontainers)
 - DB 마이그레이션: **Flyway** (Liquibase 검토 후 Flyway로 결정 — SQL 기반이라 단순하고 PostgreSQL 단일 DB에 충분)
 - 프론트엔드(예정): Vue 3
-- 미정: Java 버전, 빌드 도구(Gradle/Maven) → 프로젝트 생성 시 확인 후 이 문서에 기록
 
 ## 아키텍처: 수집 파이프라인
 ```
@@ -23,11 +23,48 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 각 단계는 인터페이스로 분리해서 독립적으로 테스트할 수 있게 유지한다.
 
 ## 현재 상태
-- 저장소 초기 상태 (README만 있음)
+- 완료: Spring Boot 프로젝트 생성 + PostgreSQL/Flyway 연결 (마이그레이션 파일은 아직 없음)
 - 다음 작업 후보:
-  1. Spring Boot 프로젝트 생성 + PostgreSQL/Flyway 연결
-  2. 도메인 모델/JPA 엔티티 스캐폴딩 (Source, Item 등) + Flyway V1 마이그레이션
-  3. URL 정규화(Normalizer) 구현 + 단위 테스트
+  1. 도메인 모델/JPA 엔티티 스캐폴딩 (Source, Item 등) + Flyway V1 마이그레이션
+  2. URL 정규화(Normalizer) 구현 + 단위 테스트
+
+## 실행 방법
+- 로컬 DB 실행: `docker compose up -d`
+- 앱 실행: `./gradlew bootRun` (Windows: `gradlew.bat bootRun`)
+- 빌드+테스트: `./gradlew build` (테스트는 Testcontainers가 PostgreSQL을 직접 띄우므로 Docker 필요)
+- DB 접속 정보는 환경변수 `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`로 덮어쓸 수 있음
+
+## 구조
+- 기본 패키지: `io.github.hwanggwiman.newsaggregator`
+- **계층별 패키지 구조** (기본 패키지 아래):
+  - `controller`: HTTP 요청/응답 처리
+  - `service`: 비즈니스 로직, 트랜잭션 경계
+    - `service/collector`: 수집 파이프라인 (Dispatcher, Fetcher, Adapter, Normalizer)
+  - `repository`: Spring Data JPA 리포지토리
+  - `domain`: JPA 엔티티
+  - `dto`: 요청/응답 등 계층 간 전달 객체
+  - `config`: 설정 클래스
+- 마이그레이션: `src/main/resources/db/migration/V{번호}__{설명}.sql`
+
+## 코드 작성 규칙
+- DTO, 값 객체 등 불변 데이터는 Java 21 `record`로 작성한다.
+- JPA 엔티티는 `record`로 만들 수 없으므로(기본 생성자와 프록시용 상속이 필요) 일반 클래스로 작성한다.
+- Lombok은 사용하지 않는다. 엔티티는 `protected` 기본 생성자와 getter만 직접 작성하고, setter 대신 의미 있는 이름의 변경 메서드를 둔다.
+
+## 브랜치 전략: GitHub Flow
+- `main`은 항상 빌드와 테스트가 통과하는 상태로 유지한다.
+- 작업마다 `main`에서 브랜치를 만든다. 이름은 `종류/작업내용` (예: `feat/project-setup`, `fix/url-normalizer`, `docs/readme`).
+- 작업이 끝나면 PR을 연다. Claude는 PR 생성까지만 하고, 리뷰와 합치기는 사용자가 GitHub에서 한다.
+- 합치는 방식은 **Squash merge** (`main` 기록을 기능 하나 = 커밋 하나로 유지).
+- 합친 브랜치는 자동 삭제한다 (GitHub 저장소 설정, 적용 완료).
+- `main` 보호 규칙은 지금은 두지 않는다.
+
+## 커밋 메시지 형식: Conventional Commits (설명은 한글)
+- 형식: `종류: 설명` (예: `feat: Spring Boot 프로젝트 생성 및 PostgreSQL/Flyway 연결`)
+- 종류: `feat`(새 기능), `fix`(버그 수정), `refactor`(동작 변화 없는 구조 개선), `test`(테스트만), `docs`(문서), `chore`(빌드 설정, 의존성 등)
+- 브랜치 이름의 앞부분도 같은 종류를 쓴다.
+- Squash merge를 쓰므로 **PR 제목이 곧 `main`의 커밋 메시지**가 된다. PR 제목은 반드시 이 형식을 지킨다.
+- PR 안의 개별 커밋도 같은 형식을 쓰되, 합쳐질 것이므로 엄격하지 않아도 된다.
 
 ## 규칙
 - 스키마 변경은 반드시 Flyway 마이그레이션 파일로 (`ddl-auto`로 스키마 생성 금지, `validate`만 사용)
