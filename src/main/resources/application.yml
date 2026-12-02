@@ -1,0 +1,19 @@
+spring:
+  application:
+    name: news-aggregator
+
+  # 접속 정보는 환경변수로 받고, 없으면 compose.yaml의 로컬 DB 기본값을 쓴다.
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/news_aggregator}
+    username: ${DB_USERNAME:news}
+    password: ${DB_PASSWORD:news}
+
+  jpa:
+    # 요청이 끝날 때까지 DB 연결을 붙잡지 않도록 끈다. 지연 로딩은 서비스 계층에서 처리한다.
+    open-in-view: false
+    hibernate:
+      # 스키마는 Flyway만 만든다. Hibernate는 엔티티와 스키마가 맞는지 검증만 한다.
+      ddl-auto: validate
+
+  flyway:
+    locations: classpath:db/migration

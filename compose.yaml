@@ -1,0 +1,17 @@
+# 로컬 개발용 PostgreSQL. 실행: docker compose up -d
+# 접속 정보는 application.yml의 기본값과 같다.
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: news_aggregator
+      POSTGRES_USER: news
+      POSTGRES_PASSWORD: news
+    ports:
+      - "5432:5432"
+    volumes:
+      # PostgreSQL 18 이미지부터 데이터 경로가 /var/lib/postgresql 아래로 바뀌었다.
+      - postgres-data:/var/lib/postgresql
+
+volumes:
+  postgres-data:
