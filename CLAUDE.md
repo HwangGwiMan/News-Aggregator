@@ -7,6 +7,8 @@
 - 언어/빌드: Java 21, Gradle (Kotlin DSL, Wrapper 사용)
 - 백엔드: Spring Boot 4.2 + Spring Data JPA
 - DB: PostgreSQL 18 (로컬은 `compose.yaml`, 테스트는 Testcontainers)
+- HTTP 클라이언트: Spring `RestClient` (수집기 전용 빈 `collectorRestClient`, JDK HttpClient 기반)
+- RSS/Atom 파싱: ROME 2.1.0 (마지막 릴리스 2023-03. 형식이 안정된 분야라 채택), HTML 정리: jsoup
 - DB 마이그레이션: **Flyway** (Liquibase 검토 후 Flyway로 결정 — SQL 기반이라 단순하고 PostgreSQL 단일 DB에 충분)
 - 프론트엔드(예정): Vue 3
 
@@ -29,8 +31,9 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - URL 정규화: `UrlNormalizer`(→ `canonical_url`), `DedupKeyGenerator`(→ `dedup_key`)
   - Normalizer 단계: 공통 모델(`RawArticle` → `NormalizedArticle`) + `ArticleNormalizer`/`DefaultArticleNormalizer`
   - Item 저장 단계: `ArticleStore`/`DefaultArticleStore` (`NormalizedArticle` → `item`, 중복은 건너뜀)
+  - Fetcher(`HttpFetcher`) + Adapter(`RssAdapter`, RSS/Atom) + 단일 소스 수집(`SourceCollector`)
 - 다음 작업 후보 (미정, 다음에 논의):
-  - Fetcher/Adapter: 첫 소스 유형(RSS) 수집 → `RawArticle` 생성
+  - Dispatcher: 수집 주기에 따라 소스를 자동 수집 (+ 수집 주기 컬럼 마이그레이션, 조건부 요청 ETag/If-Modified-Since)
 - 보류한 결정:
   - 수집 주기 컬럼(`fetch_interval_minutes`, `last_fetched_at`)은 Dispatcher 구현 때 새 마이그레이션으로 추가
 
@@ -58,6 +61,17 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 소스 한 번 수집분 = 한 트랜잭션. 예상 못 한 오류면 전부 롤백하고 다음 수집에서 재시도
   - 네이티브 쿼리는 JPA Auditing을 거치지 않으므로 `created_at`/`updated_at`은 `Clock` 시각을 직접 넣음 (한 번 수집분은 같은 시각)
   - 결과는 `SaveResult(inserted, duplicates)`
+- 수집 흐름 (`SourceCollector.collect(source)`): Fetcher → Adapter(소스 유형별) → Normalizer → ArticleStore → `CollectResult(fetched, skipped, inserted, duplicates)`
+  - 전체에 트랜잭션을 걸지 않음. HTTP를 기다리는 동안 DB 연결을 붙잡지 않도록 트랜잭션은 저장 단계에서만
+  - 기사 하나가 잘못되면(`InvalidArticleException`) 그 기사만 건너뛰고 WARN 로그
+  - 소스 전체 실패(`FetchException`, `AdapterException`)는 아무것도 저장하지 않고 그대로 던짐 (처리는 Dispatcher가)
+  - Adapter는 `SourceType`당 하나. 같은 유형이 둘이면 앱 시작 시 실패. 새 소스 유형 = `SourceAdapter` 빈 추가
+- Fetcher (`HttpFetcher`): RSS/HTML/API 모두 HTTP GET이라 구현은 하나
+  - 본문은 바이트 그대로(`FetchResult`) 넘김. 인코딩(EUC-KR 등)은 XML 선언을 보고 Adapter가 해석
+  - 안전장치 (`collector.http.*`): 연결 5초/읽기 10초 타임아웃, 응답 5MB 제한(Content-Length와 실제 읽은 양 모두 확인), User-Agent 명시, 리다이렉트 따라감(https→http 제외)
+- RSS Adapter (`RssAdapter`): 값은 정리하지 않고 그대로 꺼냄
+  - link(없으면 links 첫 번째), summary는 description(없으면 content), publishedAt은 published(없으면 updated)
+  - ROME은 DOCTYPE 선언을 거부(XXE 방지). DOCTYPE이 있는 옛 RSS 0.91 피드는 읽지 못함
 - 현재 시각이 필요한 코드는 `Instant.now()` 대신 `Clock` 빈(`config/ClockConfig`)을 주입받는다 (테스트에서 `Clock.fixed`로 고정)
 
 ## 실행 방법
@@ -75,12 +89,16 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
       - `model`: 단계 사이를 오가는 공통 모델 (`RawArticle`, `NormalizedArticle`)
       - `normalizer`: Normalizer 단계 (`ArticleNormalizer`, `UrlNormalizer`, `DedupKeyGenerator` 등)
       - `store`: Item 저장 단계 (`ArticleStore`, `SaveResult`)
-      - `fetcher`, `adapter`, `dispatcher`: 해당 단계 구현 시 추가
+      - `fetcher`: Fetcher 단계 (`Fetcher`, `HttpFetcher`, `FetchResult`)
+      - `adapter`: Adapter 단계 (`SourceAdapter`, `RssAdapter`)
+      - 루트: 단계를 잇는 `SourceCollector`, `CollectResult`
+      - `dispatcher`: 해당 단계 구현 시 추가
   - `repository`: Spring Data JPA 리포지토리
   - `domain`: JPA 엔티티
   - `dto`: 요청/응답 등 계층 간 전달 객체
   - `config`: 설정 클래스
 - 마이그레이션: `src/main/resources/db/migration/V{번호}__{설명}.sql`
+- 테스트 지원: `support/TestHttpServer`(JDK 내장 HTTP 서버), 테스트용 가짜 피드는 `src/test/resources/feeds/` (실제 기사를 복사하지 않음)
 
 ## 코드 작성 규칙
 - DTO, 값 객체 등 불변 데이터는 Java 21 `record`로 작성한다.

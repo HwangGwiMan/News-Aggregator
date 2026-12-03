@@ -17,3 +17,14 @@ spring:
 
   flyway:
     locations: classpath:db/migration
+
+# 수집기 HTTP 설정 (config.CollectorHttpProperties)
+collector:
+  http:
+    # 응답 없는 사이트 하나 때문에 수집 전체가 멈추지 않게 한다.
+    connect-timeout: 5s
+    read-timeout: 10s
+    # 피드가 아닌 거대한 파일을 받아 메모리가 부족해지지 않게 한다.
+    max-body-size: 5MB
+    # 상대 사이트가 요청 주체를 알 수 있게 밝힌다. (기본 User-Agent는 차단하는 사이트도 있다)
+    user-agent: "NewsAggregator/0.1 (+https://github.com/HwangGwiMan/News-Aggregator)"

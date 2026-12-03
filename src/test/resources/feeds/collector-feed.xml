@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SourceCollector 통합 테스트용 가짜 피드: 정상 2, 같은 기사의 다른 표기 1, 제목 없음 1, 잘못된 링크 1 -->
+<rss version="2.0">
+  <channel>
+    <title>통합 테스트 뉴스</title>
+    <link>https://it.example.com/</link>
+    <description>통합 테스트용</description>
+    <item>
+      <title>&lt;b&gt;정상&lt;/b&gt; 기사 1</title>
+      <link>https://it.example.com/articles/1</link>
+      <description>요약 1</description>
+      <pubDate>Tue, 01 Dec 2026 09:00:00 +0900</pubDate>
+    </item>
+    <item>
+      <title>정상 기사 2</title>
+      <link>https://it.example.com/articles/2</link>
+    </item>
+    <item>
+      <title>정상 기사 1 (추적 파라미터만 다름)</title>
+      <link>http://www.it.example.com/articles/1/?utm_source=rss</link>
+    </item>
+    <item>
+      <title>   </title>
+      <link>https://it.example.com/articles/3</link>
+    </item>
+    <item>
+      <title>잘못된 링크</title>
+      <link>javascript:alert(1)</link>
+    </item>
+  </channel>
+</rss>

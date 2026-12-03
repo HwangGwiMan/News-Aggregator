@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="EUC-KR"?>
+<!-- 테스트용 가짜 피드 (EUC-KR 인코딩) -->
+<rss version="2.0">
+  <channel>
+    <title>EUC-KR 뉴스</title>
+    <link>https://euckr.example.com/</link>
+    <description>EUC-KR 테스트</description>
+    <item>
+      <title>한글 인코딩 기사</title>
+      <link>https://euckr.example.com/articles/1</link>
+      <description>본문도 한글입니다</description>
+    </item>
+  </channel>
+</rss>

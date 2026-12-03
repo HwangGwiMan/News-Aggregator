@@ -3,3 +3,5 @@
 *.bat           text eol=crlf
 *.sh            text eol=lf
 *.jar           binary
+# 테스트용 EUC-KR 피드: 바이트를 그대로 보존해야 하므로 줄바꿈 변환 등을 하지 않는다.
+src/test/resources/feeds/euc-kr.xml binary

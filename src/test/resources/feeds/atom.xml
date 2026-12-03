@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 테스트용 가짜 Atom 피드 -->
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>테스트 Atom</title>
+  <id>urn:test:feed</id>
+  <updated>2026-12-01T10:00:00Z</updated>
+  <entry>
+    <title>Atom 기사</title>
+    <link rel="alternate" href="https://atom.example.com/posts/1"/>
+    <id>urn:test:1</id>
+    <published>2026-12-01T09:00:00+09:00</published>
+    <updated>2026-12-01T10:00:00+09:00</updated>
+    <author><name>김기자</name></author>
+    <summary>Atom 요약</summary>
+  </entry>
+  <entry>
+    <title>수정 시각만 있는 기사</title>
+    <link href="https://atom.example.com/posts/2"/>
+    <id>urn:test:2</id>
+    <updated>2026-12-01T11:00:00Z</updated>
+    <content type="html">&lt;p&gt;Atom 본문&lt;/p&gt;</content>
+  </entry>
+</feed>
