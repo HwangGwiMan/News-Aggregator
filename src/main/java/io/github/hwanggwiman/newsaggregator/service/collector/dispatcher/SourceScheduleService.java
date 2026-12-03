@@ -2,6 +2,7 @@ package io.github.hwanggwiman.newsaggregator.service.collector.dispatcher;
 
 import io.github.hwanggwiman.newsaggregator.domain.Source;
 import io.github.hwanggwiman.newsaggregator.repository.SourceRepository;
+import io.github.hwanggwiman.newsaggregator.service.collector.CollectResult;
 import java.time.Instant;
 import java.util.List;
 import org.springframework.stereotype.Service;
@@ -36,9 +37,17 @@ public class SourceScheduleService {
         return due;
     }
 
+    /**
+     * 304면 조건부 요청 값은 그대로 두고, 200이면 응답에서 받은 값으로 바꾼다(없었으면 지움).
+     * 기사 저장(별도 트랜잭션)이 커밋된 뒤에 불리므로, 여기서 실패해도 다음 수집이 전체를 다시 받을 뿐 기사를 놓치지 않는다.
+     */
     @Transactional
-    public void recordSuccess(Long sourceId, Instant now) {
-        find(sourceId).recordSuccess(now);
+    public void recordSuccess(Long sourceId, Instant now, CollectResult result) {
+        Source source = find(sourceId);
+        source.recordSuccess(now);
+        if (!result.notModified()) {
+            source.updateCacheValidators(result.validators().etag(), result.validators().lastModified());
+        }
     }
 
     @Transactional

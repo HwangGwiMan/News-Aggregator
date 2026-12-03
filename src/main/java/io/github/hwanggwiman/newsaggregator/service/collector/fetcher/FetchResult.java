@@ -3,15 +3,22 @@ package io.github.hwanggwiman.newsaggregator.service.collector.fetcher;
 import java.util.Objects;
 
 /**
- * Fetcher의 출력: 응답 본문을 문자열로 바꾸지 않은 바이트 그대로.
+ * 200 응답의 내용: 응답 본문을 문자열로 바꾸지 않은 바이트 그대로.
  * 문자 인코딩(예: EUC-KR)은 XML 선언 등 본문 안에 적혀 있는 경우가 많아, 해석은 Adapter가 맡는다.
  *
  * @param body        응답 본문
  * @param contentType 응답의 Content-Type 헤더 (charset 포함 가능), 없으면 null
+ * @param validators  응답의 ETag / Last-Modified. 다음 조건부 요청에 쓴다 (없으면 NONE)
  */
-public record FetchResult(byte[] body, String contentType) {
+public record FetchResult(byte[] body, String contentType, CacheValidators validators) {
 
     public FetchResult {
         Objects.requireNonNull(body, "body");
+        validators = validators == null ? CacheValidators.NONE : validators;
+    }
+
+    /** 조건부 요청 값이 없는 응답. Adapter 테스트처럼 본문만 필요한 곳에서 쓴다. */
+    public FetchResult(byte[] body, String contentType) {
+        this(body, contentType, CacheValidators.NONE);
     }
 }

@@ -33,11 +33,11 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - Item 저장 단계: `ArticleStore`/`DefaultArticleStore` (`NormalizedArticle` → `item`, 중복은 건너뜀)
   - Fetcher(`HttpFetcher`) + Adapter(`RssAdapter`, RSS/Atom) + 단일 소스 수집(`SourceCollector`)
   - Dispatcher: 수집 주기에 따른 자동 수집 (Flyway V2 수집 일정 컬럼, `@Scheduled` 대신 `SchedulingConfigurer`)
+  - 조건부 요청(ETag/If-Modified-Since): 바뀌지 않은 피드는 304로 받아 뒤 단계를 건너뜀 (Flyway V3)
 - 다음 작업 후보 (미정, 다음에 논의):
-  - 조건부 요청(ETag/If-Modified-Since): 바뀌지 않은 피드는 304로 받아 전송량과 파싱을 줄임
   - 소스 관리 API (등록/수정/켜기·끄기, 수집 상태 조회)
 - 보류한 결정:
-  - 조건부 요청용 컬럼(`etag`, `last_modified`)은 해당 작업 때 새 마이그레이션으로 추가
+  - 소스 URL을 바꿀 수 있게 되면(소스 관리 API) 저장된 `etag`/`last_modified`도 함께 지운다 (다른 URL의 값이므로)
 
 ## 도메인 결정 사항
 - 기사 중복 판별은 **전역**: `item.dedup_key`(정규화 URL의 SHA-256, 16진수 64자)에 unique. 다른 소스가 같은 기사를 가져와도 한 번만 저장
@@ -69,11 +69,19 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 소스 전체 실패(`FetchException`, `AdapterException`)는 아무것도 저장하지 않고 그대로 던짐 (처리는 Dispatcher가)
   - Adapter는 `SourceType`당 하나. 같은 유형이 둘이면 앱 시작 시 실패. 새 소스 유형 = `SourceAdapter` 빈 추가
 - Fetcher (`HttpFetcher`): RSS/HTML/API 모두 HTTP GET이라 구현은 하나
+  - 결과는 sealed interface `FetchOutcome`: `Modified(FetchResult)`(200) 또는 `NotModified`(304). 받는 쪽은 패턴 매칭 `switch`로 나눔
   - 본문은 바이트 그대로(`FetchResult`) 넘김. 인코딩(EUC-KR 등)은 XML 선언을 보고 Adapter가 해석
   - 안전장치 (`collector.http.*`): 연결 5초/읽기 10초 타임아웃, 응답 5MB 제한(Content-Length와 실제 읽은 양 모두 확인), User-Agent 명시, 리다이렉트 따라감(https→http 제외)
 - RSS Adapter (`RssAdapter`): 값은 정리하지 않고 그대로 꺼냄
   - link(없으면 links 첫 번째), summary는 description(없으면 content), publishedAt은 published(없으면 updated)
   - ROME은 DOCTYPE 선언을 거부(XXE 방지). DOCTYPE이 있는 옛 RSS 0.91 피드는 읽지 못함
+- 조건부 요청 (`CacheValidators`, Flyway V3 `source.etag`/`source.last_modified`):
+  - 마지막으로 성공한 200 응답의 `ETag`/`Last-Modified`를 **받은 문자열 그대로** 저장하고, 다음 요청에 `If-None-Match`/`If-Modified-Since`로 그대로 보냄 (시각으로 파싱하지 않음. 약한 ETag도 그대로). 둘 다 있으면 둘 다 보냄
+  - 빈 값, 1024자(`CacheValidators.MAX_LENGTH` = DB `varchar(1024)`)를 넘는 값은 없는 것으로 봄
+  - 304: Adapter/Normalizer/저장을 건너뛰고 **성공**으로 기록. 저장된 값은 유지
+  - 200: 응답의 값으로 바꿈. 응답에 없으면 저장된 값도 지움
+  - 조건부 헤더를 보내지 않았는데 온 304는 `FetchException`(실패)
+  - 값 갱신은 **기사 저장이 커밋된 뒤** Dispatcher의 `recordSuccess` 트랜잭션에서. 먼저 갱신했다가 저장이 실패하면 다음 요청이 304를 받아 기사를 놓치기 때문 (반대 순서의 최악은 한 번 더 받는 것이고, 중복은 걸러짐). 실패 시에는 값을 바꾸지 않음
 - 수집 일정 (`Source`, Flyway V2):
   - 컬럼: `fetch_interval_minutes`(기본 30, 5~1440 — 엔티티 검사와 DB `CHECK` 일치), `next_fetch_at`, `last_fetched_at`, `consecutive_failures`, `last_error`
   - "다음 수집 시각(`next_fetch_at`)"을 저장하고 `next_fetch_at <= now`로 고른다. 주기·백오프 계산은 엔티티 메서드에만 두고 쿼리는 단순하게 유지 (`where enabled` 부분 인덱스)
@@ -103,7 +111,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
       - `model`: 단계 사이를 오가는 공통 모델 (`RawArticle`, `NormalizedArticle`)
       - `normalizer`: Normalizer 단계 (`ArticleNormalizer`, `UrlNormalizer`, `DedupKeyGenerator` 등)
       - `store`: Item 저장 단계 (`ArticleStore`, `SaveResult`)
-      - `fetcher`: Fetcher 단계 (`Fetcher`, `HttpFetcher`, `FetchResult`)
+      - `fetcher`: Fetcher 단계 (`Fetcher`, `HttpFetcher`, `FetchOutcome`, `FetchResult`, `CacheValidators`)
       - `adapter`: Adapter 단계 (`SourceAdapter`, `RssAdapter`)
       - 루트: 단계를 잇는 `SourceCollector`, `CollectResult`
       - `dispatcher`: Dispatcher 단계 (`Dispatcher`, `SourceScheduleService`, `DispatchResult`)

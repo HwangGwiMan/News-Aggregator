@@ -7,6 +7,7 @@ import io.github.hwanggwiman.newsaggregator.TestcontainersConfiguration;
 import io.github.hwanggwiman.newsaggregator.config.JpaAuditingConfig;
 import io.github.hwanggwiman.newsaggregator.domain.Source;
 import io.github.hwanggwiman.newsaggregator.domain.SourceType;
+import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.CacheValidators;
 import java.time.Duration;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
@@ -19,7 +20,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-/** V2 마이그레이션의 수집 일정 컬럼과 선점 쿼리. */
+/** V2/V3 마이그레이션의 수집 일정·조건부 요청 컬럼과 선점 쿼리. */
 @DataJpaTest
 @Import({TestcontainersConfiguration.class, JpaAuditingConfig.class})
 class SourceScheduleRepositoryTest {
@@ -76,6 +77,20 @@ class SourceScheduleRepositoryTest {
         assertThat(sourceRepository.findDueForUpdate(now, 1))
                 .extracting(Source::getName)
                 .containsExactly("a");
+    }
+
+    /** V3 컬럼 길이가 Java 쪽 상한(CacheValidators.MAX_LENGTH)과 맞는지: 상한 길이의 값이 그대로 저장돼야 한다. */
+    @Test
+    void cacheValidatorColumnsHoldMaxLength() {
+        String max = "a".repeat(CacheValidators.MAX_LENGTH);
+        Source source = save("validators");
+        source.updateCacheValidators(max, max);
+        em.flush();
+        em.clear();
+
+        Source reloaded = sourceRepository.findById(source.getId()).orElseThrow();
+        assertThat(reloaded.getEtag()).isEqualTo(max);
+        assertThat(reloaded.getLastModified()).isEqualTo(max);
     }
 
     @ParameterizedTest

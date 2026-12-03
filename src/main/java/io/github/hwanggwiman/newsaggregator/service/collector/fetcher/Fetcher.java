@@ -6,6 +6,10 @@ package io.github.hwanggwiman.newsaggregator.service.collector.fetcher;
  */
 public interface Fetcher {
 
-    /** @throws FetchException 연결 실패, 타임아웃, 2xx가 아닌 응답, 크기 초과 등 */
-    FetchResult fetch(String url);
+    /**
+     * @param validators 지난번 응답에서 받은 값. 있으면 조건부 요청을 보내고, 바뀐 게 없으면 NotModified를 돌려준다.
+     *                   처음 수집하거나 값이 없으면 CacheValidators.NONE
+     * @throws FetchException 연결 실패, 타임아웃, 2xx/304가 아닌 응답, 크기 초과 등
+     */
+    FetchOutcome fetch(String url, CacheValidators validators);
 }

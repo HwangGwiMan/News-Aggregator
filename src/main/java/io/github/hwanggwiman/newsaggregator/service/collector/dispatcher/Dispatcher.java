@@ -16,7 +16,7 @@ import org.springframework.stereotype.Service;
  * <ol>
  *   <li>선점: 짧은 트랜잭션으로 소스를 가져오며 다음 수집 시각을 미뤄 둔다</li>
  *   <li>수집: 트랜잭션 없이 SourceCollector 실행 (HTTP 대기 중 DB 연결/잠금을 쥐지 않음)</li>
- *   <li>기록: 성공이면 한 주기 뒤로, 실패면 간격을 늘려 다음 수집을 예약</li>
+ *   <li>기록: 성공(304 포함)이면 한 주기 뒤로, 실패면 간격을 늘려 다음 수집을 예약</li>
  * </ol>
  *
  * 이 클래스는 스케줄링을 모른다. 언제 부를지는 config.CollectorSchedulerConfig가 정하므로, 테스트에서는 직접 호출한다.
@@ -61,7 +61,7 @@ public class Dispatcher {
     private boolean collectOne(Source source) {
         try {
             CollectResult result = collector.collect(source);
-            scheduleService.recordSuccess(source.getId(), clock.instant());
+            scheduleService.recordSuccess(source.getId(), clock.instant(), result);
             log.debug("소스 수집 성공 (id={}): {}", source.getId(), result);
             return true;
         } catch (RuntimeException e) {

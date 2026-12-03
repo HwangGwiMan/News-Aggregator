@@ -6,7 +6,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.github.hwanggwiman.newsaggregator.domain.Source;
 import io.github.hwanggwiman.newsaggregator.domain.SourceType;
 import io.github.hwanggwiman.newsaggregator.service.collector.adapter.SourceAdapter;
+import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.CacheValidators;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchException;
+import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchOutcome;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchResult;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.Fetcher;
 import io.github.hwanggwiman.newsaggregator.service.collector.model.NormalizedArticle;
@@ -38,7 +40,9 @@ class SourceCollectorTest {
         return new SaveResult(articles.size(), 0);
     };
 
-    private final Fetcher okFetcher = url -> new FetchResult(new byte[0], null);
+    private static final CacheValidators RECEIVED = new CacheValidators("\"v2\"", null);
+    private final Fetcher okFetcher = (url, validators) ->
+            new FetchOutcome.Modified(new FetchResult(new byte[0], null, RECEIVED));
 
     private static SourceAdapter fixedAdapter(SourceType type, List<RawArticle> articles) {
         return new SourceAdapter() {
@@ -64,14 +68,14 @@ class SourceCollectorTest {
 
         CollectResult result = collector.collect(rssSource);
 
-        assertThat(result).isEqualTo(new CollectResult(3, 2, 1, 0));
+        assertThat(result).isEqualTo(CollectResult.modified(3, 2, 1, 0, RECEIVED));
         assertThat(savedBatches).singleElement().satisfies(batch ->
                 assertThat(batch).extracting(NormalizedArticle::title).containsExactly("정상"));
     }
 
     @Test
     void fetchFailureSavesNothing() {
-        Fetcher failingFetcher = url -> {
+        Fetcher failingFetcher = (url, validators) -> {
             throw new FetchException(url, "HTTP 500");
         };
         SourceCollector collector = new SourceCollector(
@@ -100,5 +104,35 @@ class SourceCollectorTest {
         assertThatThrownBy(() -> new SourceCollector(okFetcher, adapters, normalizer, recordingStore))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("RSS");
+    }
+
+    @Test
+    void notModifiedSkipsAdapterAndStore() {
+        List<CacheValidators> sent = new ArrayList<>();
+        Fetcher notModifiedFetcher = (url, validators) -> {
+            sent.add(validators);
+            return new FetchOutcome.NotModified();
+        };
+        SourceAdapter failingAdapter = new SourceAdapter() {
+            @Override
+            public SourceType supportedType() {
+                return SourceType.RSS;
+            }
+
+            @Override
+            public List<RawArticle> adapt(FetchResult fetched) {
+                throw new AssertionError("304면 Adapter를 부르면 안 됨");
+            }
+        };
+        rssSource.updateCacheValidators("\"v1\"", "Wed, 02 Dec 2026 10:00:00 GMT");
+        SourceCollector collector = new SourceCollector(
+                notModifiedFetcher, List.of(failingAdapter), normalizer, recordingStore);
+
+        CollectResult result = collector.collect(rssSource);
+
+        assertThat(result).isEqualTo(CollectResult.notModifiedResult());
+        assertThat(savedBatches).isEmpty();
+        // 소스에 저장된 값을 그대로 Fetcher에 넘긴다.
+        assertThat(sent).containsExactly(new CacheValidators("\"v1\"", "Wed, 02 Dec 2026 10:00:00 GMT"));
     }
 }
