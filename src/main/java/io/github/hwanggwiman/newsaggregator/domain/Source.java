@@ -8,12 +8,22 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Objects;
+import org.hibernate.annotations.Generated;
 
-/** 뉴스를 가져올 곳. */
+/** 뉴스를 가져올 곳. 수집 주기와 실패 기록도 함께 관리한다. */
 @Entity
 @Table(name = "source")
 public class Source extends BaseTimeEntity {
+
+    /** DB CHECK 제약조건(source_fetch_interval_minutes_check)과 같은 범위. */
+    public static final int MIN_FETCH_INTERVAL_MINUTES = 5;
+    public static final int MAX_FETCH_INTERVAL_MINUTES = 1440;
+    public static final int DEFAULT_FETCH_INTERVAL_MINUTES = 30;
+    /** 실패가 계속돼도 수집 간격은 이보다 길어지지 않는다. */
+    public static final Duration MAX_BACKOFF = Duration.ofHours(24);
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -32,6 +42,26 @@ public class Source extends BaseTimeEntity {
     @Column(nullable = false)
     private boolean enabled = true;
 
+    @Column(name = "fetch_interval_minutes", nullable = false)
+    private int fetchIntervalMinutes = DEFAULT_FETCH_INTERVAL_MINUTES;
+
+    /**
+     * 처음 저장할 때는 INSERT에서 빼고 DB 기본값 now()를 쓴다. Hibernate가 저장 직후 값을 다시 읽어 온다.
+     * (엔티티는 현재 시각(Clock)을 모르므로, "등록 즉시 수집 대상"이라는 기본값은 DB에 맡긴다)
+     */
+    @Generated
+    @Column(name = "next_fetch_at", nullable = false)
+    private Instant nextFetchAt;
+
+    @Column(name = "last_fetched_at")
+    private Instant lastFetchedAt;
+
+    @Column(name = "consecutive_failures", nullable = false)
+    private int consecutiveFailures;
+
+    @Column(name = "last_error")
+    private String lastError;
+
     /** JPA 전용. Hibernate가 DB에서 읽은 값으로 객체를 만들 때 쓴다. */
     protected Source() {
     }
@@ -48,6 +78,54 @@ public class Source extends BaseTimeEntity {
 
     public void disable() {
         this.enabled = false;
+    }
+
+    public void changeFetchInterval(int minutes) {
+        if (minutes < MIN_FETCH_INTERVAL_MINUTES || minutes > MAX_FETCH_INTERVAL_MINUTES) {
+            throw new IllegalArgumentException("수집 주기는 " + MIN_FETCH_INTERVAL_MINUTES + "~"
+                    + MAX_FETCH_INTERVAL_MINUTES + "분이어야 함: " + minutes);
+        }
+        this.fetchIntervalMinutes = minutes;
+    }
+
+    /**
+     * 수집을 시작하기 전에 다음 수집 시각을 한 주기 뒤로 미뤄 둔다.
+     * 다른 수집기(다른 서버)가 같은 소스를 또 가져가지 않게 하고, 수집 도중 죽어도 한 주기 뒤에 다시 대상이 된다.
+     */
+    public void claim(Instant now) {
+        this.nextFetchAt = now.plus(fetchInterval());
+    }
+
+    public void recordSuccess(Instant now) {
+        this.lastFetchedAt = now;
+        this.consecutiveFailures = 0;
+        this.lastError = null;
+        this.nextFetchAt = now.plus(fetchInterval());
+    }
+
+    /** 실패할 때마다 다음 수집까지의 간격을 두 배로 늘린다(지수 백오프). 고장 난 사이트에 요청을 쏟아붓지 않기 위해서다. */
+    public void recordFailure(Instant now, String error) {
+        this.lastFetchedAt = now;
+        this.consecutiveFailures++;
+        this.lastError = error;
+        this.nextFetchAt = now.plus(backoffDelay());
+    }
+
+    /** 주기 × 2^연속실패횟수, 최대 24시간. */
+    Duration backoffDelay() {
+        Duration delay = fetchInterval();
+        for (int i = 0; i < consecutiveFailures; i++) {
+            delay = delay.multipliedBy(2);
+            // 실패 횟수가 아무리 커도 오버플로 없이 상한에서 멈춘다.
+            if (delay.compareTo(MAX_BACKOFF) >= 0) {
+                return MAX_BACKOFF;
+            }
+        }
+        return delay;
+    }
+
+    private Duration fetchInterval() {
+        return Duration.ofMinutes(fetchIntervalMinutes);
     }
 
     public Long getId() {
@@ -68,5 +146,25 @@ public class Source extends BaseTimeEntity {
 
     public boolean isEnabled() {
         return enabled;
+    }
+
+    public int getFetchIntervalMinutes() {
+        return fetchIntervalMinutes;
+    }
+
+    public Instant getNextFetchAt() {
+        return nextFetchAt;
+    }
+
+    public Instant getLastFetchedAt() {
+        return lastFetchedAt;
+    }
+
+    public int getConsecutiveFailures() {
+        return consecutiveFailures;
+    }
+
+    public String getLastError() {
+        return lastError;
     }
 }

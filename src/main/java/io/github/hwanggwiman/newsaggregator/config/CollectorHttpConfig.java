@@ -1,7 +1,6 @@
 package io.github.hwanggwiman.newsaggregator.config;
 
 import java.net.http.HttpClient;
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
@@ -10,7 +9,6 @@ import org.springframework.web.client.RestClient;
 
 /** 수집기 전용 RestClient. 다른 용도의 HTTP 호출과 설정(타임아웃, User-Agent)을 섞지 않으려고 따로 만든다. */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(CollectorHttpProperties.class)
 public class CollectorHttpConfig {
 
     @Bean

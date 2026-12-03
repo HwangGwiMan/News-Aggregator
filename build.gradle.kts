@@ -37,4 +37,7 @@ dependencies {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+    // 테스트 중에 자동 수집이 백그라운드에서 돌면 테스트 데이터를 건드리므로 끈다.
+    // 시스템 속성은 application.yml보다 우선한다.
+    systemProperty("collector.scheduler.enabled", "false")
 }
