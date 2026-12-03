@@ -74,7 +74,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - 브랜치 이름의 앞부분도 같은 종류를 쓴다.
 - Squash merge를 쓰므로 **PR 제목이 곧 `main`의 커밋 메시지**가 된다. PR 제목은 반드시 이 형식을 지킨다.
 - PR 안의 개별 커밋도 같은 형식을 쓰되, 합쳐질 것이므로 엄격하지 않아도 된다.
-- 커밋 메시지에 `Co-Authored-By`, `Claude-Session` 같은 작성자/세션 표기를 넣지 않는다.
+- 커밋 메시지와 PR 본문에 `Co-Authored-By`, `Claude-Session`, `Generated with Claude Code`, 세션 링크 같은 작성자/세션 표기를 넣지 않는다.
 
 ## 규칙
 - 스키마 변경은 반드시 Flyway 마이그레이션 파일로 (`ddl-auto`로 스키마 생성 금지, `validate`만 사용)
