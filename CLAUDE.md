@@ -32,10 +32,12 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - Normalizer 단계: 공통 모델(`RawArticle` → `NormalizedArticle`) + `ArticleNormalizer`/`DefaultArticleNormalizer`
   - Item 저장 단계: `ArticleStore`/`DefaultArticleStore` (`NormalizedArticle` → `item`, 중복은 건너뜀)
   - Fetcher(`HttpFetcher`) + Adapter(`RssAdapter`, RSS/Atom) + 단일 소스 수집(`SourceCollector`)
+  - Dispatcher: 수집 주기에 따른 자동 수집 (Flyway V2 수집 일정 컬럼, `@Scheduled` 대신 `SchedulingConfigurer`)
 - 다음 작업 후보 (미정, 다음에 논의):
-  - Dispatcher: 수집 주기에 따라 소스를 자동 수집 (+ 수집 주기 컬럼 마이그레이션, 조건부 요청 ETag/If-Modified-Since)
+  - 조건부 요청(ETag/If-Modified-Since): 바뀌지 않은 피드는 304로 받아 전송량과 파싱을 줄임
+  - 소스 관리 API (등록/수정/켜기·끄기, 수집 상태 조회)
 - 보류한 결정:
-  - 수집 주기 컬럼(`fetch_interval_minutes`, `last_fetched_at`)은 Dispatcher 구현 때 새 마이그레이션으로 추가
+  - 조건부 요청용 컬럼(`etag`, `last_modified`)은 해당 작업 때 새 마이그레이션으로 추가
 
 ## 도메인 결정 사항
 - 기사 중복 판별은 **전역**: `item.dedup_key`(정규화 URL의 SHA-256, 16진수 64자)에 unique. 다른 소스가 같은 기사를 가져와도 한 번만 저장
@@ -72,6 +74,18 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - RSS Adapter (`RssAdapter`): 값은 정리하지 않고 그대로 꺼냄
   - link(없으면 links 첫 번째), summary는 description(없으면 content), publishedAt은 published(없으면 updated)
   - ROME은 DOCTYPE 선언을 거부(XXE 방지). DOCTYPE이 있는 옛 RSS 0.91 피드는 읽지 못함
+- 수집 일정 (`Source`, Flyway V2):
+  - 컬럼: `fetch_interval_minutes`(기본 30, 5~1440 — 엔티티 검사와 DB `CHECK` 일치), `next_fetch_at`, `last_fetched_at`, `consecutive_failures`, `last_error`
+  - "다음 수집 시각(`next_fetch_at`)"을 저장하고 `next_fetch_at <= now`로 고른다. 주기·백오프 계산은 엔티티 메서드에만 두고 쿼리는 단순하게 유지 (`where enabled` 부분 인덱스)
+  - 새 소스는 DB 기본값 `now()`로 바로 수집 대상 (`@Generated`로 INSERT 후 다시 읽음)
+  - 성공: 실패 횟수/오류 초기화, 다음 = 지금 + 주기
+  - 실패: 실패 횟수 +1, `last_error`에 `예외클래스: 메시지`, 다음 = 지금 + 주기 × 2^실패횟수 (최대 24시간, 오버플로 없음)
+- Dispatcher (`Dispatcher.dispatchDue()`):
+  - 선점(`SourceScheduleService.claimDue`): `FOR UPDATE SKIP LOCKED`로 수집할 소스를 잠그고 `next_fetch_at`을 한 주기 뒤로 미룬 뒤 바로 커밋. 여러 인스턴스가 동시에 돌아도 같은 소스를 두 번 수집하지 않고, 수집 중 앱이 죽어도 한 주기 뒤 다시 대상이 됨
+  - 트랜잭션은 선점 / 소스별 결과 기록으로 짧게 나눔. HTTP 수집 동안 DB 연결과 행 잠금을 붙잡지 않음 (트랜잭션 메서드는 별도 빈에 둬야 프록시를 거침)
+  - 소스는 한 번에 하나씩 순서대로 수집. 한 소스의 어떤 `RuntimeException`도 실패로 기록하고 다음 소스로 계속
+  - 스케줄: `collector.scheduler.*` (enabled, fixed-delay 1분, batch-size 20). fixedDelay라 이전 실행이 끝나야 다음 실행이 시작됨
+  - 테스트에서는 스케줄러를 끔 (`build.gradle.kts`의 테스트 시스템 속성 `collector.scheduler.enabled=false`). 필요하면 `dispatchDue()`를 직접 호출
 - 현재 시각이 필요한 코드는 `Instant.now()` 대신 `Clock` 빈(`config/ClockConfig`)을 주입받는다 (테스트에서 `Clock.fixed`로 고정)
 
 ## 실행 방법
@@ -92,11 +106,11 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
       - `fetcher`: Fetcher 단계 (`Fetcher`, `HttpFetcher`, `FetchResult`)
       - `adapter`: Adapter 단계 (`SourceAdapter`, `RssAdapter`)
       - 루트: 단계를 잇는 `SourceCollector`, `CollectResult`
-      - `dispatcher`: 해당 단계 구현 시 추가
+      - `dispatcher`: Dispatcher 단계 (`Dispatcher`, `SourceScheduleService`, `DispatchResult`)
   - `repository`: Spring Data JPA 리포지토리
   - `domain`: JPA 엔티티
   - `dto`: 요청/응답 등 계층 간 전달 객체
-  - `config`: 설정 클래스
+  - `config`: 설정 클래스. 설정값은 `@ConfigurationProperties` record로 두고 `@ConfigurationPropertiesScan`이 등록
 - 마이그레이션: `src/main/resources/db/migration/V{번호}__{설명}.sql`
 - 테스트 지원: `support/TestHttpServer`(JDK 내장 HTTP 서버), 테스트용 가짜 피드는 `src/test/resources/feeds/` (실제 기사를 복사하지 않음)
 

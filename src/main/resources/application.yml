@@ -28,3 +28,11 @@ collector:
     max-body-size: 5MB
     # 상대 사이트가 요청 주체를 알 수 있게 밝힌다. (기본 User-Agent는 차단하는 사이트도 있다)
     user-agent: "NewsAggregator/0.1 (+https://github.com/HwangGwiMan/News-Aggregator)"
+
+  # 자동 수집 설정 (config.CollectorSchedulerProperties)
+  scheduler:
+    enabled: true
+    # 이전 실행이 끝난 뒤 다음 실행까지의 간격
+    fixed-delay: 1m
+    # 한 번 실행에서 수집할 최대 소스 수. 남은 소스는 다음 실행에서 처리한다.
+    batch-size: 20
