@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE rss [
+  <!ENTITY xxe SYSTEM "file:///etc/hostname">
+]>
+<rss version="2.0">
+  <channel>
+    <title>&xxe;</title>
+    <link>https://xxe.example.com/</link>
+    <description>외부 엔티티로 서버 파일을 읽으려는 피드</description>
+    <item>
+      <title>&xxe;</title>
+      <link>https://xxe.example.com/1</link>
+    </item>
+  </channel>
+</rss>
