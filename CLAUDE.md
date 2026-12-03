@@ -23,10 +23,18 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 각 단계는 인터페이스로 분리해서 독립적으로 테스트할 수 있게 유지한다.
 
 ## 현재 상태
-- 완료: Spring Boot 프로젝트 생성 + PostgreSQL/Flyway 연결 (마이그레이션 파일은 아직 없음)
+- 완료:
+  - Spring Boot 프로젝트 생성 + PostgreSQL/Flyway 연결
+  - 도메인 모델: `Source`, `Item` 엔티티 + Flyway V1 (`source`, `item` 테이블)
 - 다음 작업 후보:
-  1. 도메인 모델/JPA 엔티티 스캐폴딩 (Source, Item 등) + Flyway V1 마이그레이션
-  2. URL 정규화(Normalizer) 구현 + 단위 테스트
+  1. URL 정규화(Normalizer) 구현 + 단위 테스트 (`canonical_url`, `dedup_key` 생성)
+- 보류한 결정:
+  - 수집 주기 컬럼(`fetch_interval_minutes`, `last_fetched_at`)은 Dispatcher 구현 때 새 마이그레이션으로 추가
+
+## 도메인 결정 사항
+- 기사 중복 판별은 **전역**: `item.dedup_key`(정규화 URL의 SHA-256, 16진수 64자)에 unique. 다른 소스가 같은 기사를 가져와도 한 번만 저장
+- 시각은 `timestamptz` + Java `Instant`(UTC)로 저장하고, 표시할 때만 시간대 변환
+- `Item → Source`는 `@ManyToOne(fetch = LAZY)` 단방향. `Source`에 기사 컬렉션은 두지 않음
 
 ## 실행 방법
 - 로컬 DB 실행: `docker compose up -d`
@@ -54,7 +62,8 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 ## 브랜치 전략: GitHub Flow
 - `main`은 항상 빌드와 테스트가 통과하는 상태로 유지한다.
 - 작업마다 `main`에서 브랜치를 만든다. 이름은 `종류/작업내용` (예: `feat/project-setup`, `fix/url-normalizer`, `docs/readme`).
-- 작업이 끝나면 PR을 연다. Claude는 PR 생성까지만 하고, 리뷰와 합치기는 사용자가 GitHub에서 한다.
+- `main`에는 직접 커밋/푸시하지 않는다. 커밋과 푸시는 항상 작업 브랜치에서 한다.
+- PR은 사용자가 요청할 때만 Claude가 생성한다. 리뷰와 합치기는 사용자가 GitHub에서 한다.
 - 합치는 방식은 **Squash merge** (`main` 기록을 기능 하나 = 커밋 하나로 유지).
 - 합친 브랜치는 자동 삭제한다 (GitHub 저장소 설정, 적용 완료).
 - `main` 보호 규칙은 지금은 두지 않는다.
@@ -69,9 +78,11 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 ## 규칙
 - 스키마 변경은 반드시 Flyway 마이그레이션 파일로 (`ddl-auto`로 스키마 생성 금지, `validate`만 사용)
 - 이미 적용된 마이그레이션 파일은 수정하지 않고 새 버전을 추가
+- enum으로 저장하는 컬럼은 `EnumType.STRING` + DB `CHECK` 제약조건으로 허용 값을 똑같이 맞춘다. enum 값을 바꾸면 제약조건을 바꾸는 마이그레이션도 함께 추가 (`SourceTypeConstraintTest`처럼 둘이 일치하는지 테스트로 검증)
 - 큰 작업은 **코드 작성 전에 계획부터** 보여주고 확인받기
 - 작업 단위는 작게, 기능 하나마다 테스트 포함
-- 커밋은 요청할 때만
+- 커밋/푸시: 작업이 끝나고 `./gradlew build`(테스트 포함)가 통과하면 작업 브랜치에 커밋하고 푸시까지 진행한다. 테스트가 실패하면 커밋하지 않고 결과를 보고한다.
+- PR 생성: 별도 요청이 있을 때만
 
 ## 환경
 - Windows 개발 환경 (Git, SourceTree 사용)
