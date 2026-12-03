@@ -1,4 +1,4 @@
-package io.github.hwanggwiman.newsaggregator.service.collector;
+package io.github.hwanggwiman.newsaggregator.service.collector.normalizer;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;

@@ -1,4 +1,4 @@
-package io.github.hwanggwiman.newsaggregator.service.collector;
+package io.github.hwanggwiman.newsaggregator.service.collector.normalizer;
 
 /**
  * 정규화할 수 없는 URL일 때 던진다. (형식 오류, http/https가 아닌 scheme, host 없음 등)
