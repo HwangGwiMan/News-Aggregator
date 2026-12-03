@@ -27,9 +27,10 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - Spring Boot 프로젝트 생성 + PostgreSQL/Flyway 연결
   - 도메인 모델: `Source`, `Item` 엔티티 + Flyway V1 (`source`, `item` 테이블)
   - URL 정규화: `UrlNormalizer`(→ `canonical_url`), `DedupKeyGenerator`(→ `dedup_key`)
+  - Normalizer 단계: 공통 모델(`RawArticle` → `NormalizedArticle`) + `ArticleNormalizer`/`DefaultArticleNormalizer`
 - 다음 작업 후보 (미정, 다음에 논의):
-  - Adapter 공통 모델 정의 + Normalizer 단계 인터페이스로 `UrlNormalizer`/`DedupKeyGenerator` 연결
-  - Fetcher/Adapter: 첫 소스 유형(RSS) 수집
+  - Fetcher/Adapter: 첫 소스 유형(RSS) 수집 → `RawArticle` 생성
+  - Item 저장 단계: `NormalizedArticle` → `Item` 저장 (중복 처리)
 - 보류한 결정:
   - 수집 주기 컬럼(`fetch_interval_minutes`, `last_fetched_at`)은 Dispatcher 구현 때 새 마이그레이션으로 추가
 
@@ -43,6 +44,14 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 하지 않음: 경로 대소문자 통일, `m.` 등 모바일 도메인 제거
   - 추적 파라미터: `utm_*`, `fbclid`, `gclid`, `dclid`, `msclkid`, `yclid`, `igshid`, `mc_cid`, `mc_eid`, `_ga` (대소문자 무시). `ref`처럼 의미가 있을 수 있는 것은 제외
   - 정규화할 수 없는 URL은 `InvalidUrlException` → 파이프라인에서 해당 기사는 건너뛰고 기록
+- 기사 정리 규칙 (`DefaultArticleNormalizer`):
+  - url: 원본은 앞뒤 공백만 제거, 정규화 URL과 `dedup_key` 생성
+  - title: HTML 태그 제거(jsoup), 문자 엔티티 변환, 공백/줄바꿈/`&nbsp;` 정리. **비어 있으면 저장하지 않음**
+  - summary: title과 같은 정리, 비면 null. 길이는 자르지 않음(화면에서 조절)
+  - author: 공백 정리, 비면 null, 200자(문자 수 기준, DB `varchar(200)`)를 넘으면 자름
+  - publishedAt: 현재보다 10분 넘게 미래면 null (화면에서는 수집 시각으로 대체)
+  - 저장할 수 없는 기사는 `InvalidArticleException` (URL 오류는 cause로 감쌈) → 파이프라인은 이 예외 하나만 처리
+- 현재 시각이 필요한 코드는 `Instant.now()` 대신 `Clock` 빈(`config/ClockConfig`)을 주입받는다 (테스트에서 `Clock.fixed`로 고정)
 
 ## 실행 방법
 - 로컬 DB 실행: `docker compose up -d`
@@ -55,7 +64,10 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - **계층별 패키지 구조** (기본 패키지 아래):
   - `controller`: HTTP 요청/응답 처리
   - `service`: 비즈니스 로직, 트랜잭션 경계
-    - `service/collector`: 수집 파이프라인 (Dispatcher, Fetcher, Adapter, Normalizer)
+    - `service/collector`: 수집 파이프라인. 단계별 하위 패키지로 나눈다
+      - `model`: 단계 사이를 오가는 공통 모델 (`RawArticle`, `NormalizedArticle`)
+      - `normalizer`: Normalizer 단계 (`ArticleNormalizer`, `UrlNormalizer`, `DedupKeyGenerator` 등)
+      - `fetcher`, `adapter`, `dispatcher`: 해당 단계 구현 시 추가
   - `repository`: Spring Data JPA 리포지토리
   - `domain`: JPA 엔티티
   - `dto`: 요청/응답 등 계층 간 전달 객체

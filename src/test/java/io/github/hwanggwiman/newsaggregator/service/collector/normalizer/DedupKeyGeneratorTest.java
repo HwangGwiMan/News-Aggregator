@@ -1,4 +1,4 @@
-package io.github.hwanggwiman.newsaggregator.service.collector;
+package io.github.hwanggwiman.newsaggregator.service.collector.normalizer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
