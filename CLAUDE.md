@@ -28,9 +28,9 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 도메인 모델: `Source`, `Item` 엔티티 + Flyway V1 (`source`, `item` 테이블)
   - URL 정규화: `UrlNormalizer`(→ `canonical_url`), `DedupKeyGenerator`(→ `dedup_key`)
   - Normalizer 단계: 공통 모델(`RawArticle` → `NormalizedArticle`) + `ArticleNormalizer`/`DefaultArticleNormalizer`
+  - Item 저장 단계: `ArticleStore`/`DefaultArticleStore` (`NormalizedArticle` → `item`, 중복은 건너뜀)
 - 다음 작업 후보 (미정, 다음에 논의):
   - Fetcher/Adapter: 첫 소스 유형(RSS) 수집 → `RawArticle` 생성
-  - Item 저장 단계: `NormalizedArticle` → `Item` 저장 (중복 처리)
 - 보류한 결정:
   - 수집 주기 컬럼(`fetch_interval_minutes`, `last_fetched_at`)은 Dispatcher 구현 때 새 마이그레이션으로 추가
 
@@ -51,6 +51,13 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - author: 공백 정리, 비면 null, 200자(문자 수 기준, DB `varchar(200)`)를 넘으면 자름
   - publishedAt: 현재보다 10분 넘게 미래면 null (화면에서는 수집 시각으로 대체)
   - 저장할 수 없는 기사는 `InvalidArticleException` (URL 오류는 cause로 감쌈) → 파이프라인은 이 예외 하나만 처리
+- 기사 저장과 중복 처리 (`DefaultArticleStore`):
+  - `INSERT ... ON CONFLICT (dedup_key) DO NOTHING` 네이티브 쿼리(`ItemRepository.insertIfAbsent`). 판정과 저장을 DB가 한 문장으로 처리해 동시 수집에도 안전
+    - 쓰지 않는 방법: "조회 후 저장"(동시 실행 시 둘 다 저장 시도), "저장 후 예외 무시"(JPA는 DB 예외 시 트랜잭션 전체가 롤백 대상)
+  - 중복이면 기존 행을 바꾸지 않음 (먼저 수집한 기사와 소스가 남음)
+  - 소스 한 번 수집분 = 한 트랜잭션. 예상 못 한 오류면 전부 롤백하고 다음 수집에서 재시도
+  - 네이티브 쿼리는 JPA Auditing을 거치지 않으므로 `created_at`/`updated_at`은 `Clock` 시각을 직접 넣음 (한 번 수집분은 같은 시각)
+  - 결과는 `SaveResult(inserted, duplicates)`
 - 현재 시각이 필요한 코드는 `Instant.now()` 대신 `Clock` 빈(`config/ClockConfig`)을 주입받는다 (테스트에서 `Clock.fixed`로 고정)
 
 ## 실행 방법
@@ -67,6 +74,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
     - `service/collector`: 수집 파이프라인. 단계별 하위 패키지로 나눈다
       - `model`: 단계 사이를 오가는 공통 모델 (`RawArticle`, `NormalizedArticle`)
       - `normalizer`: Normalizer 단계 (`ArticleNormalizer`, `UrlNormalizer`, `DedupKeyGenerator` 등)
+      - `store`: Item 저장 단계 (`ArticleStore`, `SaveResult`)
       - `fetcher`, `adapter`, `dispatcher`: 해당 단계 구현 시 추가
   - `repository`: Spring Data JPA 리포지토리
   - `domain`: JPA 엔티티
