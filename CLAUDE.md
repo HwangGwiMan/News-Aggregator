@@ -26,8 +26,10 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - 완료:
   - Spring Boot 프로젝트 생성 + PostgreSQL/Flyway 연결
   - 도메인 모델: `Source`, `Item` 엔티티 + Flyway V1 (`source`, `item` 테이블)
-- 다음 작업 후보:
-  1. URL 정규화(Normalizer) 구현 + 단위 테스트 (`canonical_url`, `dedup_key` 생성)
+  - URL 정규화: `UrlNormalizer`(→ `canonical_url`), `DedupKeyGenerator`(→ `dedup_key`)
+- 다음 작업 후보 (미정, 다음에 논의):
+  - Adapter 공통 모델 정의 + Normalizer 단계 인터페이스로 `UrlNormalizer`/`DedupKeyGenerator` 연결
+  - Fetcher/Adapter: 첫 소스 유형(RSS) 수집
 - 보류한 결정:
   - 수집 주기 컬럼(`fetch_interval_minutes`, `last_fetched_at`)은 Dispatcher 구현 때 새 마이그레이션으로 추가
 
@@ -35,6 +37,12 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - 기사 중복 판별은 **전역**: `item.dedup_key`(정규화 URL의 SHA-256, 16진수 64자)에 unique. 다른 소스가 같은 기사를 가져와도 한 번만 저장
 - 시각은 `timestamptz` + Java `Instant`(UTC)로 저장하고, 표시할 때만 시간대 변환
 - `Item → Source`는 `@ManyToOne(fetch = LAZY)` 단방향. `Source`에 기사 컬렉션은 두지 않음
+- URL 정규화 규칙 (`UrlNormalizer`): 정규화 URL은 중복 판별용이고, 링크는 `item.url`의 원본을 쓴다
+  - 고정: 공백 제거, http/https만 허용, scheme/host 소문자, 한글 도메인 punycode, 기본 포트 제거, fragment 제거, 추적 파라미터 제거, `.`/`..` 정리, 퍼센트 인코딩 통일
+  - 선택(같은 기사로 보기로 한 것): http→https 통일, `www.` 제거, 쿼리 이름순 정렬(같은 이름끼리는 순서 유지), 경로 끝 `/` 제거
+  - 하지 않음: 경로 대소문자 통일, `m.` 등 모바일 도메인 제거
+  - 추적 파라미터: `utm_*`, `fbclid`, `gclid`, `dclid`, `msclkid`, `yclid`, `igshid`, `mc_cid`, `mc_eid`, `_ga` (대소문자 무시). `ref`처럼 의미가 있을 수 있는 것은 제외
+  - 정규화할 수 없는 URL은 `InvalidUrlException` → 파이프라인에서 해당 기사는 건너뛰고 기록
 
 ## 실행 방법
 - 로컬 DB 실행: `docker compose up -d`
