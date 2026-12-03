@@ -3,6 +3,8 @@ package io.github.hwanggwiman.newsaggregator.service.collector;
 import io.github.hwanggwiman.newsaggregator.domain.Source;
 import io.github.hwanggwiman.newsaggregator.domain.SourceType;
 import io.github.hwanggwiman.newsaggregator.service.collector.adapter.SourceAdapter;
+import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.CacheValidators;
+import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchOutcome;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchResult;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.Fetcher;
 import io.github.hwanggwiman.newsaggregator.service.collector.model.NormalizedArticle;
@@ -24,6 +26,9 @@ import org.springframework.stereotype.Service;
  *
  * <p>이 메서드 전체에는 트랜잭션을 걸지 않는다. HTTP 요청을 기다리는 동안 DB 연결을 붙잡지 않도록,
  * 트랜잭션은 저장 단계(ArticleStore)에서만 연다.
+ *
+ * <p>조건부 요청: 소스에 저장된 ETag / Last-Modified를 보내고, 서버가 304로 답하면 Adapter부터 뒤 단계는 건너뛴다.
+ * 새로 받은 값은 결과(CollectResult)에 담아 돌려줄 뿐 여기서 저장하지 않는다. 기사 저장이 끝난 뒤 Dispatcher가 기록한다.
  *
  * <p>실패 처리:
  * <ul>
@@ -69,7 +74,18 @@ public class SourceCollector {
             throw new IllegalStateException("지원하지 않는 소스 유형: " + source.getType());
         }
 
-        FetchResult fetched = fetcher.fetch(source.getUrl());
+        CacheValidators previous = new CacheValidators(source.getEtag(), source.getLastModified());
+        // 패턴 매칭 switch: FetchOutcome이 sealed라 두 경우를 모두 다루지 않으면 컴파일되지 않는다.
+        return switch (fetcher.fetch(source.getUrl(), previous)) {
+            case FetchOutcome.NotModified() -> {
+                log.info("변경 없음 (소스 id={}, {}): 304", source.getId(), source.getName());
+                yield CollectResult.notModifiedResult();
+            }
+            case FetchOutcome.Modified(FetchResult fetched) -> collectArticles(source, adapter, fetched);
+        };
+    }
+
+    private CollectResult collectArticles(Source source, SourceAdapter adapter, FetchResult fetched) {
         List<RawArticle> rawArticles = adapter.adapt(fetched);
 
         List<NormalizedArticle> articles = new ArrayList<>(rawArticles.size());
@@ -84,8 +100,8 @@ public class SourceCollector {
         }
 
         SaveResult saved = store.saveAll(source, articles);
-        CollectResult result = new CollectResult(
-                rawArticles.size(), skipped, saved.inserted(), saved.duplicates());
+        CollectResult result = CollectResult.modified(
+                rawArticles.size(), skipped, saved.inserted(), saved.duplicates(), fetched.validators());
         log.info("수집 완료 (소스 id={}, {}): {}", source.getId(), source.getName(), result);
         return result;
     }

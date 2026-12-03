@@ -31,6 +31,13 @@ class HttpFetcherTest {
         server.close();
     }
 
+    /** 조건부 요청 없이 받는다. 이때는 304가 올 수 없으므로 항상 본문이 있다. */
+    private FetchResult fetch(String url) {
+        FetchOutcome outcome = fetcher.fetch(url, CacheValidators.NONE);
+        assertThat(outcome).isInstanceOf(FetchOutcome.Modified.class);
+        return ((FetchOutcome.Modified) outcome).result();
+    }
+
     private static byte[] bytes(int size) {
         return "a".repeat(size).getBytes(StandardCharsets.US_ASCII);
     }
@@ -40,7 +47,7 @@ class HttpFetcherTest {
         byte[] body = "<rss/>".getBytes(StandardCharsets.UTF_8);
         server.respond("/feed", 200, "application/rss+xml; charset=UTF-8", body);
 
-        FetchResult result = fetcher.fetch(server.url("/feed"));
+        FetchResult result = fetch(server.url("/feed"));
 
         assertThat(result.body()).isEqualTo(body);
         assertThat(result.contentType()).isEqualTo("application/rss+xml;charset=UTF-8");
@@ -50,7 +57,7 @@ class HttpFetcherTest {
     void contentTypeIsNullWhenMissing() {
         server.respond("/feed", 200, null, bytes(10));
 
-        assertThat(fetcher.fetch(server.url("/feed")).contentType()).isNull();
+        assertThat(fetch(server.url("/feed")).contentType()).isNull();
     }
 
     @Test
@@ -58,7 +65,7 @@ class HttpFetcherTest {
         server.handle("/echo", exchange -> TestHttpServer.send(exchange, 200, "text/plain",
                 exchange.getRequestHeaders().getFirst("User-Agent").getBytes(StandardCharsets.UTF_8)));
 
-        assertThat(new String(fetcher.fetch(server.url("/echo")).body(), StandardCharsets.UTF_8))
+        assertThat(new String(fetch(server.url("/echo")).body(), StandardCharsets.UTF_8))
                 .isEqualTo("TestAgent/1.0");
     }
 
@@ -70,7 +77,7 @@ class HttpFetcherTest {
             TestHttpServer.send(exchange, 301, null, new byte[0]);
         });
 
-        assertThat(fetcher.fetch(server.url("/old")).body()).asString(StandardCharsets.UTF_8).isEqualTo("<moved/>");
+        assertThat(fetch(server.url("/old")).body()).asString(StandardCharsets.UTF_8).isEqualTo("<moved/>");
     }
 
     @Test
@@ -78,9 +85,9 @@ class HttpFetcherTest {
         server.respond("/missing", 404, "text/plain", bytes(3));
         server.respond("/error", 500, "text/plain", bytes(3));
 
-        assertThatThrownBy(() -> fetcher.fetch(server.url("/missing")))
+        assertThatThrownBy(() -> fetch(server.url("/missing")))
                 .isInstanceOf(FetchException.class).hasMessageContaining("HTTP 404");
-        assertThatThrownBy(() -> fetcher.fetch(server.url("/error")))
+        assertThatThrownBy(() -> fetch(server.url("/error")))
                 .isInstanceOf(FetchException.class).hasMessageContaining("HTTP 500");
     }
 
@@ -96,7 +103,7 @@ class HttpFetcherTest {
         });
 
         long start = System.nanoTime();
-        assertThatThrownBy(() -> fetcher.fetch(server.url("/slow"))).isInstanceOf(FetchException.class);
+        assertThatThrownBy(() -> fetch(server.url("/slow"))).isInstanceOf(FetchException.class);
         // 읽기 타임아웃(0.5초)에서 끊겨야 한다. 서버의 2초를 다 기다리지 않는다.
         assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofMillis(1500));
     }
@@ -105,14 +112,14 @@ class HttpFetcherTest {
     void bodyOfExactlyMaxSizeIsAccepted() {
         server.respond("/max", 200, "text/xml", bytes(MAX_BYTES));
 
-        assertThat(fetcher.fetch(server.url("/max")).body()).hasSize(MAX_BYTES);
+        assertThat(fetch(server.url("/max")).body()).hasSize(MAX_BYTES);
     }
 
     @Test
     void tooLargeBodyWithContentLengthFails() {
         server.respond("/big", 200, "text/xml", bytes(MAX_BYTES + 1));
 
-        assertThatThrownBy(() -> fetcher.fetch(server.url("/big")))
+        assertThatThrownBy(() -> fetch(server.url("/big")))
                 .isInstanceOf(FetchException.class).hasMessageContaining("크기 초과");
     }
 
@@ -126,7 +133,7 @@ class HttpFetcherTest {
             }
         });
 
-        assertThatThrownBy(() -> fetcher.fetch(server.url("/chunked")))
+        assertThatThrownBy(() -> fetch(server.url("/chunked")))
                 .isInstanceOf(FetchException.class).hasMessageContaining("크기 초과");
     }
 
@@ -135,12 +142,103 @@ class HttpFetcherTest {
         String url = server.url("/feed");
         server.close();
 
-        assertThatThrownBy(() -> fetcher.fetch(url)).isInstanceOf(FetchException.class);
+        assertThatThrownBy(() -> fetch(url)).isInstanceOf(FetchException.class);
     }
 
     @Test
     void invalidUrlFails() {
-        assertThatThrownBy(() -> fetcher.fetch("not a url")).isInstanceOf(FetchException.class);
-        assertThatThrownBy(() -> fetcher.fetch(null)).isInstanceOf(FetchException.class);
+        assertThatThrownBy(() -> fetch("not a url")).isInstanceOf(FetchException.class);
+        assertThatThrownBy(() -> fetch(null)).isInstanceOf(FetchException.class);
+    }
+
+    // ---- 조건부 요청 ----
+
+    private static final String ETAG = "W/\"v1\"";
+    private static final String LAST_MODIFIED = "Wed, 02 Dec 2026 10:00:00 GMT";
+
+    /** 요청에 실린 조건부 헤더를 "If-None-Match|If-Modified-Since" 형식으로 돌려준다. */
+    private void echoConditionalHeaders(String path) {
+        server.handle(path, exchange -> TestHttpServer.send(exchange, 200, "text/plain",
+                (exchange.getRequestHeaders().getFirst("If-None-Match") + "|"
+                        + exchange.getRequestHeaders().getFirst("If-Modified-Since"))
+                        .getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private static String bodyOf(FetchOutcome outcome) {
+        assertThat(outcome).isInstanceOf(FetchOutcome.Modified.class);
+        return new String(((FetchOutcome.Modified) outcome).result().body(), StandardCharsets.UTF_8);
+    }
+
+    @Test
+    void sendsStoredValidatorsUnchanged() {
+        echoConditionalHeaders("/echo");
+
+        assertThat(bodyOf(fetcher.fetch(server.url("/echo"), new CacheValidators(ETAG, LAST_MODIFIED))))
+                .isEqualTo(ETAG + "|" + LAST_MODIFIED);
+        assertThat(bodyOf(fetcher.fetch(server.url("/echo"), new CacheValidators(null, LAST_MODIFIED))))
+                .isEqualTo("null|" + LAST_MODIFIED);
+    }
+
+    @Test
+    void sendsNoConditionalHeadersWithoutValidators() {
+        echoConditionalHeaders("/echo");
+
+        assertThat(bodyOf(fetcher.fetch(server.url("/echo"), CacheValidators.NONE))).isEqualTo("null|null");
+        assertThat(bodyOf(fetcher.fetch(server.url("/echo"), null))).isEqualTo("null|null");
+    }
+
+    @Test
+    void returnsNotModifiedOn304() {
+        // ETag가 같으면 304, 다르면 200을 주는 서버
+        server.handle("/feed", exchange -> {
+            if (ETAG.equals(exchange.getRequestHeaders().getFirst("If-None-Match"))) {
+                TestHttpServer.send(exchange, 304, null, new byte[0]);
+            } else {
+                exchange.getResponseHeaders().set("ETag", ETAG);
+                TestHttpServer.send(exchange, 200, "text/xml", bytes(10));
+            }
+        });
+
+        assertThat(fetcher.fetch(server.url("/feed"), new CacheValidators(ETAG, null)))
+                .isEqualTo(new FetchOutcome.NotModified());
+        assertThat(fetcher.fetch(server.url("/feed"), new CacheValidators("\"old\"", null)))
+                .isInstanceOf(FetchOutcome.Modified.class);
+    }
+
+    @Test
+    void unexpected304WithoutConditionalRequestFails() {
+        server.respond("/feed", 304, null, new byte[0]);
+
+        assertThatThrownBy(() -> fetcher.fetch(server.url("/feed"), CacheValidators.NONE))
+                .isInstanceOf(FetchException.class).hasMessageContaining("HTTP 304");
+    }
+
+    @Test
+    void readsValidatorsFromResponse() {
+        server.handle("/feed", exchange -> {
+            exchange.getResponseHeaders().set("ETag", ETAG);
+            exchange.getResponseHeaders().set("Last-Modified", LAST_MODIFIED);
+            TestHttpServer.send(exchange, 200, "text/xml", bytes(10));
+        });
+
+        assertThat(fetch(server.url("/feed")).validators()).isEqualTo(new CacheValidators(ETAG, LAST_MODIFIED));
+    }
+
+    @Test
+    void validatorsAreNoneWhenResponseHasNone() {
+        server.respond("/feed", 200, "text/xml", bytes(10));
+
+        assertThat(fetch(server.url("/feed")).validators()).isEqualTo(CacheValidators.NONE);
+    }
+
+    @Test
+    void tooLongValidatorIsIgnored() {
+        server.handle("/feed", exchange -> {
+            exchange.getResponseHeaders().set("ETag", "\"" + "a".repeat(CacheValidators.MAX_LENGTH) + "\"");
+            exchange.getResponseHeaders().set("Last-Modified", LAST_MODIFIED);
+            TestHttpServer.send(exchange, 200, "text/xml", bytes(10));
+        });
+
+        assertThat(fetch(server.url("/feed")).validators()).isEqualTo(new CacheValidators(null, LAST_MODIFIED));
     }
 }

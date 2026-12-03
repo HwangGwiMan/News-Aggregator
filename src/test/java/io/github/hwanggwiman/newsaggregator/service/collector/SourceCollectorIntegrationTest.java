@@ -8,6 +8,7 @@ import io.github.hwanggwiman.newsaggregator.domain.Source;
 import io.github.hwanggwiman.newsaggregator.domain.SourceType;
 import io.github.hwanggwiman.newsaggregator.repository.ItemRepository;
 import io.github.hwanggwiman.newsaggregator.repository.SourceRepository;
+import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.CacheValidators;
 import io.github.hwanggwiman.newsaggregator.service.collector.normalizer.DedupKeyGenerator;
 import io.github.hwanggwiman.newsaggregator.support.TestHttpServer;
 import java.time.Instant;
@@ -55,7 +56,7 @@ class SourceCollectorIntegrationTest {
         CollectResult result = collector.collect(source);
 
         // 5건 중 제목 없음 1, 잘못된 링크 1은 건너뜀. 1번 기사의 다른 표기 1건은 중복.
-        assertThat(result).isEqualTo(new CollectResult(5, 2, 2, 1));
+        assertThat(result).isEqualTo(CollectResult.modified(5, 2, 2, 1, CacheValidators.NONE));
         List<Item> items = itemRepository.findAll();
         assertThat(items).extracting(Item::getCanonicalUrl).containsExactlyInAnyOrder(
                 "https://it.example.com/articles/1", "https://it.example.com/articles/2");
@@ -74,7 +75,7 @@ class SourceCollectorIntegrationTest {
 
         CollectResult second = collector.collect(source);
 
-        assertThat(second).isEqualTo(new CollectResult(5, 2, 0, 3));
+        assertThat(second).isEqualTo(CollectResult.modified(5, 2, 0, 3, CacheValidators.NONE));
         assertThat(itemRepository.count()).isEqualTo(2);
     }
 }

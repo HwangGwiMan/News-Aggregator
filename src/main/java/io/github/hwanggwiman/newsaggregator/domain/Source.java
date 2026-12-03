@@ -62,6 +62,14 @@ public class Source extends BaseTimeEntity {
     @Column(name = "last_error")
     private String lastError;
 
+    /** 마지막으로 성공한 200 응답의 ETag. 다음 요청의 If-None-Match로 보낸다. */
+    @Column(length = 1024)
+    private String etag;
+
+    /** 마지막으로 성공한 200 응답의 Last-Modified. 다음 요청의 If-Modified-Since로 보낸다. */
+    @Column(name = "last_modified", length = 1024)
+    private String lastModified;
+
     /** JPA 전용. Hibernate가 DB에서 읽은 값으로 객체를 만들 때 쓴다. */
     protected Source() {
     }
@@ -101,6 +109,15 @@ public class Source extends BaseTimeEntity {
         this.consecutiveFailures = 0;
         this.lastError = null;
         this.nextFetchAt = now.plus(fetchInterval());
+    }
+
+    /**
+     * 조건부 요청 값을 바꾼다. 받은 응답에 값이 없으면 null로 지운다.
+     * 기사를 저장한 뒤에만 불러야 한다. 먼저 바꿨다가 저장이 실패하면, 다음 요청이 304를 받아 그 기사들을 놓친다.
+     */
+    public void updateCacheValidators(String etag, String lastModified) {
+        this.etag = etag;
+        this.lastModified = lastModified;
     }
 
     /** 실패할 때마다 다음 수집까지의 간격을 두 배로 늘린다(지수 백오프). 고장 난 사이트에 요청을 쏟아붓지 않기 위해서다. */
@@ -166,5 +183,13 @@ public class Source extends BaseTimeEntity {
 
     public String getLastError() {
         return lastError;
+    }
+
+    public String getEtag() {
+        return etag;
+    }
+
+    public String getLastModified() {
+        return lastModified;
     }
 }

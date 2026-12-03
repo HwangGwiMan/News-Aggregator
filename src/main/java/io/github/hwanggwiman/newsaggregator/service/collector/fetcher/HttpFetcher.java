@@ -4,10 +4,13 @@ import io.github.hwanggwiman.newsaggregator.config.CollectorHttpProperties;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClient.RequestHeadersSpec.ConvertibleClientHttpResponse;
 import org.springframework.web.client.RestClientException;
 
 @Component
@@ -23,35 +26,65 @@ public class HttpFetcher implements Fetcher {
     }
 
     @Override
-    public FetchResult fetch(String url) {
+    public FetchOutcome fetch(String url, CacheValidators validators) {
         URI uri;
         try {
             uri = URI.create(url);
         } catch (IllegalArgumentException | NullPointerException e) {
             throw new FetchException(url, "잘못된 URL", e);
         }
+        CacheValidators previous = validators == null ? CacheValidators.NONE : validators;
 
         try {
             // exchange: 응답 본문을 스트림으로 직접 읽어서, 크기 제한을 넘는 순간 멈출 수 있게 한다.
-            return restClient.get().uri(uri).exchange((request, response) -> {
-                HttpStatusCode status = response.getStatusCode();
-                if (!status.is2xxSuccessful()) {
-                    throw new FetchException(url, "HTTP " + status.value());
-                }
-                // Content-Length가 있으면 본문을 읽기 전에 미리 거른다.
-                long contentLength = response.getHeaders().getContentLength();
-                if (contentLength > maxBodySize) {
-                    throw new FetchException(url, "응답 크기 초과 (" + contentLength + " bytes)");
-                }
-                MediaType contentType = response.getHeaders().getContentType();
-                return new FetchResult(readLimited(url, response.getBody()),
-                        contentType == null ? null : contentType.toString());
-            });
+            return restClient.get().uri(uri)
+                    .headers(headers -> addConditionalHeaders(headers, previous))
+                    .exchange((request, response) -> handle(url, previous, response));
         } catch (FetchException e) {
             throw e;
         } catch (RestClientException e) {
             // 연결 실패, 타임아웃 등. RestClient는 이를 ResourceAccessException(RestClientException의 하위)으로 감싼다.
             throw new FetchException(url, "요청 실패: " + e.getMessage(), e);
+        }
+    }
+
+    private FetchOutcome handle(String url, CacheValidators previous, ConvertibleClientHttpResponse response)
+            throws IOException {
+        HttpStatusCode status = response.getStatusCode();
+        if (status.value() == HttpStatus.NOT_MODIFIED.value()) {
+            // 조건부 헤더를 보내지 않았는데 온 304는 정상 응답이 아니다.
+            if (previous.isEmpty()) {
+                throw new FetchException(url, "HTTP 304 (조건부 요청을 보내지 않음)");
+            }
+            return new FetchOutcome.NotModified();
+        }
+        if (!status.is2xxSuccessful()) {
+            throw new FetchException(url, "HTTP " + status.value());
+        }
+        HttpHeaders headers = response.getHeaders();
+        // Content-Length가 있으면 본문을 읽기 전에 미리 거른다.
+        long contentLength = headers.getContentLength();
+        if (contentLength > maxBodySize) {
+            throw new FetchException(url, "응답 크기 초과 (" + contentLength + " bytes)");
+        }
+        MediaType contentType = headers.getContentType();
+        // 200 응답에 값이 없으면 NONE이 된다. 서버가 더 이상 지원하지 않는 것이므로 저장된 값도 지운다.
+        CacheValidators received = new CacheValidators(
+                headers.getFirst(HttpHeaders.ETAG), headers.getFirst(HttpHeaders.LAST_MODIFIED));
+        return new FetchOutcome.Modified(new FetchResult(readLimited(url, response.getBody()),
+                contentType == null ? null : contentType.toString(), received));
+    }
+
+    /**
+     * 받은 값을 손대지 않고 그대로 돌려보낸다. 약한 ETag(W/"...")도 그대로 보낸다.
+     * 둘 다 있으면 둘 다 보낸다. 서버는 If-None-Match를 우선해서 판단한다(RFC 9110).
+     */
+    private static void addConditionalHeaders(HttpHeaders headers, CacheValidators validators) {
+        if (validators.etag() != null) {
+            headers.set(HttpHeaders.IF_NONE_MATCH, validators.etag());
+        }
+        if (validators.lastModified() != null) {
+            headers.set(HttpHeaders.IF_MODIFIED_SINCE, validators.lastModified());
         }
     }
 
