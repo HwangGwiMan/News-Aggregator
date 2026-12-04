@@ -33,6 +33,15 @@ describe('ItemList', () => {
     expect(wrapper.text()).toContain('아직 수집한 기사가 없습니다.')
   })
 
+  it('빈 목록 문구를 바꿀 수 있고, 검색 단어는 기사 카드에 넘긴다', () => {
+    const empty = mountList({ loaded: true, emptyMessage: "'경제'에 맞는 기사가 없습니다." })
+    expect(empty.text()).toContain("'경제'에 맞는 기사가 없습니다.")
+    expect(empty.text()).not.toContain('아직 수집한 기사가 없습니다.')
+
+    const list = mountList({ items: [item(1, { title: '경제 기사' })], highlight: ['경제'] })
+    expect(list.get('mark').text()).toBe('경제')
+  })
+
   it('다음 페이지가 있으면 "더 보기" 버튼을 보여 주고, 누르면 loadMore를 알린다', async () => {
     const wrapper = mountList({ items: [item(1)], hasMore: true })
 

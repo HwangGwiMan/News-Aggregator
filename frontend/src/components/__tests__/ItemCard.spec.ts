@@ -15,6 +15,28 @@ describe('ItemCard', () => {
     expect(link.attributes('rel')).toBe('noopener noreferrer')
   })
 
+  it('검색 단어를 제목과 요약에서 <mark>로 표시하고, 글자는 그대로 둔다', () => {
+    const wrapper = mount(ItemCard, {
+      props: {
+        item: item(1, { title: '한국경제와 금리', summary: '<b>경제</b> 전망' }),
+        highlight: ['경제', '금리'],
+      },
+    })
+
+    expect(wrapper.get('h2 a').text()).toBe('한국경제와 금리')
+    expect(wrapper.findAll('h2 mark').map((m) => m.text())).toEqual(['경제', '금리'])
+    // 요약에 섞인 HTML도 강조할 때 태그가 되지 않는다.
+    expect(wrapper.get('.summary').text()).toBe('<b>경제</b> 전망')
+    expect(wrapper.findAll('.summary mark').map((m) => m.text())).toEqual(['경제'])
+    expect(wrapper.find('b').exists()).toBe(false)
+  })
+
+  it('검색 단어가 없으면 강조하지 않는다', () => {
+    const wrapper = mount(ItemCard, { props: { item: item(1) } })
+
+    expect(wrapper.find('mark').exists()).toBe(false)
+  })
+
   it('제목·요약·작성자·소스 이름에 섞인 HTML은 글자 그대로 보인다', () => {
     const script = '<script>alert(1)</script>'
     const wrapper = mount(ItemCard, {

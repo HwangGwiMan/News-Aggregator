@@ -39,12 +39,19 @@
   - 응답을 못 받으면(네트워크 끊김) `NetworkError`. 본문 없는 502/503/504도 앞단 프록시(개발 중에는 Vite)가 백엔드에 닿지 못한 것이므로 "서버에 연결할 수 없음"으로 안내한다
   - 예상하지 못한 오류(코드 버그 등)는 내부 메시지를 화면에 그대로 보여 주지 않는다
   - 취소한 요청(AbortController)은 오류가 아니므로 보여 주지 않는다
-- 기사 목록 (`GET /api/items?sourceId=&cursor=&size=`):
+- 기사 목록 (`GET /api/items?sourceId=&q=&cursor=&size=`):
   - `nextCursor`는 **열어 보지 않는 값**이다. 받은 그대로 다음 요청의 `cursor`로 보낸다. `null`이면 마지막 페이지
   - 정렬은 서버가 정한다 (표시 시각 최신순). 화면에서 다시 정렬하지 않는다
   - 같은 기사가 두 번 오지 않는 것이 keyset 페이지 나누기의 약속이지만, 화면은 `id`로 한 번 더 걸러 혹시 겹쳐도 깨지지 않게 한다
   - 다음 페이지는 **"더 보기" 버튼**으로 불러온다 (구현·테스트가 단순하고 키보드로도 쓸 수 있다. 스크롤 끝 자동 불러오기는 필요하면 버튼 위에 덧붙인다)
   - 필터를 바꾸면 진행 중인 요청을 취소하고 첫 페이지부터 다시 불러온다. 늦게 도착한 이전 응답은 버린다 (`useItems`)
+    - 조건은 `ItemFilter { sourceId, q }` 하나로 받고 **값이 같으면** 다시 불러오지 않는다 (조건 객체는 주소가 바뀔 때마다 새로 만들어지므로)
+    - 조건이 `null`이면 요청하지 않고 목록을 비운다 (화면이 "보내 봐야 실패"라고 판단한 경우. 예: 한도를 넘은 검색어)
+- 검색 `q` (#17): 검색은 "조건이 하나 더 붙은 목록"이라 정렬·keyset·응답 형식이 같다 (관련도순 아님, 전체 개수 없음)
+  - 서버는 유니코드 공백으로 단어를 나누고 중복을 뺀 뒤, 모든 단어가 제목이나 요약에 든 기사를 찾는다 (부분 일치, 대소문자 무시 `ilike`)
+  - 한도: 공백을 하나로 줄인 뒤 100자(문자 수), 5단어. 넘으면 400(`errors`에 `q`). 화면은 같은 규칙(`utils/searchQuery.ts`)으로 **보내기 전에** 막는다
+    - 공백은 `/\p{White_Space}+/u`(Java `\p{IsWhite_Space}`와 같은 집합), 길이는 코드 포인트(`[...text].length`). `maxlength`·`length`는 UTF-16 단위라 이모지를 2로 센다
+  - 2글자 이하 검색어는 서버가 인덱스를 못 쓰고 전체를 읽는다 (백엔드 메모). 그래서 입력할 때마다 검색하지 않는다
 - 소스 필터 목록은 `GET /api/sources`. 이름순이고 꺼진 소스도 "(꺼짐)"을 붙여 보여 준다 (그동안 수집한 기사가 있으므로)
   - 소스 목록을 못 불러와도 기사 목록("전체")은 그대로 보여 준다
   - 목록에 없는 소스가 선택돼 있으면(주소로 들어온 없는 id) "소스 #id"로 보여 준다. 선택이 말없이 "전체"로 바뀌어 보이지 않게
@@ -74,6 +81,10 @@
   - 값은 `utils/query.ts`의 `parsePositiveInt`로 읽는다 (양의 정수만. `abc`, `0`, `-1`, `1.5`, 너무 큰 수는 무효)
   - 무효한 값은 "전체"로 보고 `router.replace`로 주소에서 지운다 (뒤로 가기 기록을 남기지 않음)
   - 다른 쿼리 값은 건드리지 않고 그대로 둔다 (나중에 검색어 등이 붙어도 함께 유지)
+- 기사 목록의 검색어도 **주소의 `?q=`가 기준**이다. 소스 필터와 함께 쓰고(둘 다 맞는 기사), 바꾸면 `push`
+  - 주소의 검색어는 정리한 모양(단어를 공백 하나로)으로 `replace`한다. 공백뿐이면 지운다
+  - 한도를 넘은 검색어는 주소에 그대로 두고(사용자가 고칠 수 있게) 요청하지 않는다. 보내면 400이고 "다시 시도"해도 계속 실패하기 때문
+  - 주소 정리(잘못된 `sourceId`, 검색어)는 한 번의 `replace`로 한다. 따로 하면 둘 다 같은 옛 주소에서 시작해 한쪽 수정이 덮인다
 - 소스 관리의 소스 이름은 그 소스의 기사 목록(`/?sourceId=id`)으로 가는 링크다
 
 ## 화면 규칙
@@ -82,6 +93,16 @@
   - 원문 링크는 `target="_blank" rel="noopener noreferrer"`. 열린 페이지가 `window.opener`로 이 화면을 조작하지 못하게 한다
   - 링크 주소는 `item.url`(원본)을 쓴다. `canonical_url`은 중복 판별용이라 응답에 없다
   - http/https가 아닌 주소(`javascript:` 등)는 링크로 만들지 않는다 (`utils/url.ts`의 `safeHttpUrl`). Vue는 `:href` 값을 걸러 주지 않는다
+- 기사 검색 (`SearchBox`, `ItemsView`)
+  - 입력할 때마다가 아니라 Enter·"검색" 버튼으로 보낸다: 글자마다 요청이 나가지 않고, 뒤로 가기 기록이 검색 단위로 남는다
+  - `<form role="search">` + `<input type="search">`(브라우저 지우기 버튼). 비우고 보내면 검색을 지운다
+  - 한도를 넘으면 칠 때 칸 아래에 "지금 몇 단어·몇 자"를 알리고(`aria-live`, `aria-invalid`), `setCustomValidity`로 보내기를 막는다
+  - 목록 위에 "'경제' 검색 결과"와 "검색 지우기" 버튼. 안내 영역은 늘 두고 내용만 바꾼다(화면 낭독기가 바뀐 검색어를 읽음)
+  - 맞는 기사가 없으면 "'경제'에 맞는 기사가 없습니다." (`ItemList`의 `emptyMessage`. 검색이 아닐 때는 "아직 수집한 기사가 없습니다.")
+  - 검색 단어 강조: 제목·요약에서 맞은 부분을 `<mark>`로 (`HighlightedText`, `utils/highlight.ts`)
+    - **HTML 문자열을 만들지 않는다**: 글을 조각으로 나눠 조각마다 `{{ }}`로 출력하고 맞은 조각만 `<mark>`로 감싼다. `v-html` 금지 규칙을 그대로 지킨다
+    - 대소문자 무시(서버 `ilike`와 같게), 정규식 특수 문자는 이스케이프, 겹치면 긴 단어 먼저
+    - 한계: 요약은 3줄 제한이라 3줄 밖에서 맞은 단어는 보이지 않는다. PostgreSQL과 JS의 대소문자 규칙이 드물게 달라 강조가 빠질 수 있다 (검색 결과에는 영향 없음)
 - 시각 표시: `displayAt`을 보여 준다. `publishedAt`이 null이면(수집 시각으로 대체된 경우) "수집" 표시를 붙여 구분한다
 - 요약(`summary`)은 길이 제한 없이 오므로 화면에서 3줄로 제한한다 (CSS `line-clamp`)
 - 제목은 `word-break: keep-all`: 한국어 단어 중간에서 줄이 바뀌지 않게 한다
@@ -139,9 +160,9 @@ frontend/
     ├── views/                    # 주소 하나 = 화면 하나: ItemsView, SourcesView, SourceFormView(등록/수정), NotFoundView
     ├── assets/main.css           # 색 변수, 기본 글꼴
     ├── api/                      # client.ts(getJson, ApiError, NetworkError), items.ts, sources.ts, types.ts
-    ├── components/               # ItemList.vue(상태별 화면), ItemCard.vue(기사 하나), SourceFilter.vue, SourceCard.vue(소스 하나), SourceForm.vue(등록/수정 폼)
+    ├── components/               # ItemList.vue(상태별 화면), ItemCard.vue(기사 하나), HighlightedText.vue(검색어 강조), SearchBox.vue, SourceFilter.vue, SourceCard.vue(소스 하나), SourceForm.vue(등록/수정 폼)
     ├── composables/              # useItems.ts(기사 목록, 페이지, 요청 취소), useSources.ts(소스 목록), useSourceActions.ts(행별 켜기/끄기·지금 수집), flash.ts(다음 화면에 한 번 보여 줄 안내)
-    ├── utils/                    # formatTime, formatInterval, sourceStatus, sourceForm(폼 값·PATCH 계산·오류 나누기), htmlSelectors(선택자 칸 정의·정리·비교), query, url (순수 함수)
+    ├── utils/                    # formatTime, formatInterval, sourceStatus, sourceForm(폼 값·PATCH 계산·오류 나누기), htmlSelectors(선택자 칸 정의·정리·비교), searchQuery(검색어 나누기·한도), highlight(강조 조각), query, url (순수 함수)
     └── __tests__/                # App.spec.ts(메뉴 이동), support.ts(테스트 도우미: 가짜 fetch·서버, 예시 데이터, mountApp)
 ```
 - 테스트 파일은 대상 폴더의 `__tests__/`에 둔다 (`components/__tests__/ItemCard.spec.ts`)
@@ -183,9 +204,10 @@ frontend/
   - 소스 켜기/끄기, 지금 수집 (행별 진행 중/오류/안내)
   - 소스 등록/수정 폼 (RSS 등록, 공통 칸 수정)
   - HTML 소스 선택자 설정 (#19 API): 등록·수정 폼의 선택자 칸, 소스 카드의 선택자 표시
+  - 기사 검색 (#17 API): 검색어를 주소(`?q=`)에 유지, 소스 필터와 함께, 보내기 전 한도 확인, 검색어 강조
 - 다음 작업 후보 (미정):
   - 선택자 미리보기: 백엔드가 "선택자 미리보기 API"를 후보로 두고 있다. 생기면 폼에서 "이 선택자로 무엇이 뽑히는지" 보여 줄 수 있다
-  - 기사 검색 화면: 백엔드 API는 준비됨 (`GET /api/items?q=`, #17. 공백으로 나눈 단어 모두 포함, 최대 100자·5단어, 넘으면 400 `errors`에 `q`). 검색어도 주소(`?q=`)에 남기는 방향
+  - 검색 결과 개수: API에 없다. keyset 방식이라 개수를 세려면 쿼리가 하나 더 든다. 필요해지면 백엔드 세션에 요청
 - 나중에 정할 것:
   - 배포 방식: Spring 정적 리소스로 넣어 jar 하나로 배포 vs 따로 배포 (`./gradlew build`에 프론트 빌드를 묶을지도 이때 결정. 정해지면 백엔드 세션에 요청)
     - 어느 쪽이든 `createWebHistory` 때문에 `/api`가 아닌 알 수 없는 경로는 `index.html`로 돌려주는 설정이 필요하다 (SPA fallback)
