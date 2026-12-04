@@ -73,6 +73,29 @@ class ItemRepositoryTest {
     }
 
     @Test
+    void displayAtIsPublishedAtWhenPresent() {
+        Instant publishedAt = Instant.parse("2026-12-01T09:30:00Z");
+        Item saved = itemRepository.saveAndFlush(new Item(
+                rss, "제목", "https://example.com/news/1", "https://example.com/news/1",
+                DEDUP_KEY, null, null, publishedAt));
+
+        // @Generated: 저장 직후 DB가 계산한 값을 다시 읽어 온다.
+        assertThat(saved.getDisplayAt()).isEqualTo(publishedAt);
+    }
+
+    @Test
+    void displayAtFallsBackToCollectedAtWhenPublishedAtIsMissing() {
+        Instant collectedAt = Instant.parse("2026-12-02T00:00:00Z");
+        itemRepository.insertIfAbsent(rss.getId(), "제목", "https://example.com/news/1",
+                "https://example.com/news/1", DEDUP_KEY, null, null, null, collectedAt);
+
+        Item found = itemRepository.findByDedupKey(DEDUP_KEY).orElseThrow();
+
+        assertThat(found.getPublishedAt()).isNull();
+        assertThat(found.getDisplayAt()).isEqualTo(found.getCreatedAt()).isEqualTo(collectedAt);
+    }
+
+    @Test
     void rejectsDuplicateDedupKeyEvenFromDifferentSource() {
         itemRepository.saveAndFlush(new Item(
                 rss, "제목", "https://example.com/news/1", "https://example.com/news/1",
