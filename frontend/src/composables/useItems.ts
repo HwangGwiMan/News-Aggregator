@@ -2,14 +2,25 @@ import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 import { fetchItems } from '@/api/items'
 import type { ItemResponse } from '@/api/types'
 
+/** 목록 조건. 둘 다 null이면 전체 */
+export interface ItemFilter {
+  sourceId: number | null
+  q: string | null
+}
+
+const sameFilter = (a: ItemFilter | null | undefined, b: ItemFilter | null | undefined) =>
+  a === b || (!!a && !!b && a.sourceId === b.sourceId && a.q === b.q)
+
 /**
  * 기사 목록 상태와 페이지 불러오기. 화면 컴포넌트는 이 상태를 보여 주기만 한다.
  *
- * - sourceId가 바뀌면 목록을 비우고 첫 페이지부터 다시 불러온다 (처음에도 바로 불러온다)
+ * - 조건(filter)이 바뀌면 목록을 비우고 첫 페이지부터 다시 불러온다 (처음에도 바로 불러온다).
+ *   조건 객체가 새로 만들어져도 값이 같으면 다시 불러오지 않는다 (주소의 다른 쿼리만 바뀐 경우 등)
+ * - filter가 null이면 불러오지 않고 목록을 비운다 (화면이 요청을 보내면 안 된다고 판단한 경우. 예: 한도를 넘은 검색어)
  * - 새 요청을 보내면 진행 중인 이전 요청은 취소(AbortController)한다.
- *   필터를 빠르게 바꿀 때 먼저 보낸 요청의 응답이 늦게 도착해 새 목록을 덮어쓰는 것을 막는다
+ *   조건을 빠르게 바꿀 때 먼저 보낸 요청의 응답이 늦게 도착해 새 목록을 덮어쓰는 것을 막는다
  */
-export function useItems(sourceId: Readonly<Ref<number | null>>, pageSize = 20) {
+export function useItems(filter: Readonly<Ref<ItemFilter | null>>, pageSize = 20) {
   const items = ref<ItemResponse[]>([])
   const nextCursor = ref<string | null>(null)
   const loading = ref(false)
@@ -21,6 +32,16 @@ export function useItems(sourceId: Readonly<Ref<number | null>>, pageSize = 20) 
 
   async function load(reset: boolean): Promise<void> {
     inFlight?.abort()
+    const current = filter.value
+    if (current === null) {
+      inFlight = null
+      items.value = []
+      nextCursor.value = null
+      loaded.value = false
+      loading.value = false
+      error.value = null
+      return
+    }
     const request = new AbortController()
     inFlight = request
 
@@ -34,7 +55,7 @@ export function useItems(sourceId: Readonly<Ref<number | null>>, pageSize = 20) 
 
     try {
       const page = await fetchItems(
-        { sourceId: sourceId.value, cursor: nextCursor.value, size: pageSize },
+        { sourceId: current.sourceId, q: current.q, cursor: nextCursor.value, size: pageSize },
         request.signal,
       )
       // 취소됐는데 응답이 이미 와 있던 경우까지 확실히 버린다.
@@ -70,7 +91,13 @@ export function useItems(sourceId: Readonly<Ref<number | null>>, pageSize = 20) 
     return load(!loaded.value)
   }
 
-  watch(sourceId, () => load(true), { immediate: true })
+  watch(
+    filter,
+    (now, before) => {
+      if (before === undefined || !sameFilter(now, before)) void load(true)
+    },
+    { immediate: true },
+  )
   // 이 상태를 쓰는 컴포넌트가 사라지면 진행 중인 요청도 취소한다.
   onScopeDispose(() => inFlight?.abort())
 

@@ -3,8 +3,16 @@ import { computed } from 'vue'
 import type { ItemResponse } from '@/api/types'
 import { formatDateTime } from '@/utils/formatTime'
 import { safeHttpUrl } from '@/utils/url'
+import HighlightedText from './HighlightedText.vue'
 
-const props = defineProps<{ item: ItemResponse }>()
+const props = withDefaults(
+  defineProps<{
+    item: ItemResponse
+    /** 검색 단어. 제목과 요약에서 맞은 부분을 <mark>로 표시한다 */
+    highlight?: readonly string[]
+  }>(),
+  { highlight: () => [] },
+)
 
 const href = computed(() => safeHttpUrl(props.item.url))
 const displayTime = computed(() => formatDateTime(props.item.displayAt))
@@ -12,13 +20,16 @@ const displayTime = computed(() => formatDateTime(props.item.displayAt))
 
 <!--
   서버에서 온 문자열은 모두 {{ }}로 출력한다(v-html 금지). 수집한 외부 글이라 <script> 등이 섞여 있어도 글자로만 보인다.
+  검색어 강조(HighlightedText)도 HTML 문자열을 만들지 않고, 글을 조각으로 나눠 맞은 조각만 <mark>로 감싼다.
   원문 링크는 새 탭으로 열고 rel="noopener noreferrer": 열린 페이지가 window.opener로 이 화면을 조작하지 못하게 한다.
 -->
 <template>
   <article class="item-card">
     <h2 class="title">
-      <a v-if="href" :href="href" target="_blank" rel="noopener noreferrer">{{ item.title }}</a>
-      <span v-else>{{ item.title }}</span>
+      <a v-if="href" :href="href" target="_blank" rel="noopener noreferrer">
+        <HighlightedText :text="item.title" :words="highlight" />
+      </a>
+      <span v-else><HighlightedText :text="item.title" :words="highlight" /></span>
     </h2>
     <p class="meta">
       <span class="source">{{ item.source.name }}</span>
@@ -31,7 +42,9 @@ const displayTime = computed(() => formatDateTime(props.item.displayAt))
       >
       <span v-if="item.author" class="author">{{ item.author }}</span>
     </p>
-    <p v-if="item.summary" class="summary">{{ item.summary }}</p>
+    <p v-if="item.summary" class="summary">
+      <HighlightedText :text="item.summary" :words="highlight" />
+    </p>
   </article>
 </template>
 

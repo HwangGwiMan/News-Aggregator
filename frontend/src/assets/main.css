@@ -8,6 +8,7 @@
   --color-accent: #0969da;
   --color-error: #cf222e;
   --color-success: #1a7f37;
+  --color-mark: #fff1a8;
   color-scheme: light dark;
 }
 
@@ -21,6 +22,7 @@
     --color-accent: #4493f8;
     --color-error: #f85149;
     --color-success: #3fb950;
+    --color-mark: rgba(187, 128, 9, 0.45);
   }
 }
 

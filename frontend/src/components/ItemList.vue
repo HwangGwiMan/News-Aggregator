@@ -4,13 +4,20 @@ import type { ItemResponse } from '@/api/types'
 import { describeError } from '@/api/client'
 import ItemCard from './ItemCard.vue'
 
-const props = defineProps<{
-  items: ItemResponse[]
-  loading: boolean
-  error: unknown
-  loaded: boolean
-  hasMore: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    items: ItemResponse[]
+    loading: boolean
+    error: unknown
+    loaded: boolean
+    hasMore: boolean
+    /** 검색 단어 (기사 카드에서 강조) */
+    highlight?: readonly string[]
+    /** 기사가 하나도 없을 때 문구. 검색 중이면 "맞는 기사가 없다"고 바꿔 보여 준다 */
+    emptyMessage?: string
+  }>(),
+  { highlight: () => [], emptyMessage: '아직 수집한 기사가 없습니다.' },
+)
 
 const emit = defineEmits<{
   loadMore: []
@@ -23,7 +30,7 @@ const isEmpty = computed(() => props.loaded && props.items.length === 0 && !prop
 
 <template>
   <section class="item-list" :aria-busy="loading">
-    <ItemCard v-for="item in items" :key="item.id" :item="item" />
+    <ItemCard v-for="item in items" :key="item.id" :item="item" :highlight="highlight" />
 
     <!-- 상태 문구는 화면 낭독기가 바뀔 때마다 읽어 준다(aria-live). -->
     <div class="status" aria-live="polite">
@@ -32,7 +39,7 @@ const isEmpty = computed(() => props.loaded && props.items.length === 0 && !prop
         <button type="button" :disabled="loading" @click="emit('retry')">다시 시도</button>
       </div>
       <p v-else-if="loading && items.length === 0">불러오는 중…</p>
-      <p v-else-if="isEmpty">아직 수집한 기사가 없습니다.</p>
+      <p v-else-if="isEmpty">{{ emptyMessage }}</p>
       <button
         v-else-if="hasMore"
         type="button"

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, ref } from 'vue'
 import { flushPromises } from '@vue/test-utils'
-import { useItems } from '../useItems'
+import { useItems, type ItemFilter } from '../useItems'
 import {
   controllableFetch,
   jsonResponse,
@@ -18,10 +18,14 @@ afterEach(() => {
 function setup(options: { ignoreAbort?: boolean } = {}) {
   const { fetch, requests } = controllableFetch(options)
   vi.stubGlobal('fetch', fetch)
-  const sourceId = ref<number | null>(null)
+  const filter = ref<ItemFilter | null>({ sourceId: null, q: null })
   const scope = effectScope()
-  const state = scope.run(() => useItems(sourceId, 2))!
-  return { state, sourceId, requests, scope }
+  const state = scope.run(() => useItems(filter, 2))!
+  /** 소스만 바꾼다 (검색어는 그대로) */
+  const setSource = (sourceId: number | null) => {
+    filter.value = { sourceId, q: filter.value?.q ?? null }
+  }
+  return { state, filter, setSource, requests, scope }
 }
 
 async function respond(
@@ -72,10 +76,10 @@ describe('useItems', () => {
   })
 
   it('소스를 바꾸면 목록을 비우고 그 소스의 첫 페이지를 요청한다', async () => {
-    const { state, sourceId, requests } = setup()
+    const { state, setSource, requests } = setup()
     await respond(requests[0], jsonResponse(page([5, 4], 'C1')))
 
-    sourceId.value = 7
+    setSource(7)
     await nextTick()
 
     expect(state.items.value).toEqual([])
@@ -87,9 +91,9 @@ describe('useItems', () => {
   })
 
   it('소스를 바꾸면 진행 중인 이전 요청을 취소한다', async () => {
-    const { sourceId, requests } = setup()
+    const { setSource, requests } = setup()
 
-    sourceId.value = 7
+    setSource(7)
     await nextTick()
 
     expect(requests[0]!.signal?.aborted).toBe(true)
@@ -98,8 +102,8 @@ describe('useItems', () => {
 
   it('취소된 요청의 응답이 늦게 도착해도 새 목록을 덮어쓰지 않는다', async () => {
     // 취소 신호를 무시하는 fetch: 이전 요청의 응답이 새 요청보다 늦게 도착하는 상황
-    const { state, sourceId, requests } = setup({ ignoreAbort: true })
-    sourceId.value = 7
+    const { state, setSource, requests } = setup({ ignoreAbort: true })
+    setSource(7)
     await nextTick()
 
     await respond(requests[1], jsonResponse(page([9], null)))
@@ -108,6 +112,56 @@ describe('useItems', () => {
     expect(state.items.value.map((i) => i.id)).toEqual([9])
     expect(state.hasMore.value).toBe(false)
     expect(state.loading.value).toBe(false)
+  })
+
+  it('검색어를 함께 보내고, 검색어가 바뀌면 첫 페이지부터 다시 요청한다', async () => {
+    const { state, filter, requests } = setup()
+    await respond(requests[0], jsonResponse(page([5, 4], 'C1')))
+
+    filter.value = { sourceId: 7, q: '경제 금리' }
+    await nextTick()
+
+    expect(state.items.value).toEqual([])
+    expect(queryOf(requests[1]!.url)).toEqual({ sourceId: '7', q: '경제 금리', size: '2' })
+    await respond(requests[1], jsonResponse(page([9], 'C2')))
+
+    void state.loadMore()
+    expect(queryOf(requests[2]!.url)).toEqual({
+      sourceId: '7',
+      q: '경제 금리',
+      cursor: 'C2',
+      size: '2',
+    })
+  })
+
+  it('조건 객체가 새로 만들어져도 값이 같으면 다시 요청하지 않는다', async () => {
+    const { filter, requests } = setup()
+    await respond(requests[0], jsonResponse(page([5], null)))
+
+    filter.value = { sourceId: null, q: null }
+    await nextTick()
+
+    expect(requests).toHaveLength(1)
+  })
+
+  it('조건이 null이면 진행 중인 요청을 취소하고 목록을 비운 채 요청하지 않는다', async () => {
+    const { state, filter, requests } = setup()
+    await respond(requests[0], jsonResponse(page([5], 'C1')))
+    void state.loadMore()
+
+    filter.value = null
+    await nextTick()
+
+    expect(requests[1]!.signal?.aborted).toBe(true)
+    expect(requests).toHaveLength(2)
+    expect(state.items.value).toEqual([])
+    expect(state.loading.value).toBe(false)
+    expect(state.loaded.value).toBe(false)
+    expect(state.hasMore.value).toBe(false)
+
+    filter.value = { sourceId: null, q: '경제' }
+    await nextTick()
+    expect(queryOf(requests[2]!.url)).toEqual({ q: '경제', size: '2' })
   })
 
   it('첫 페이지가 실패하면 오류를 남기고, 다시 시도하면 첫 페이지를 다시 요청한다', async () => {
