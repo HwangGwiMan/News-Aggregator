@@ -7,6 +7,7 @@ import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.CacheValid
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchOutcome;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchResult;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.Fetcher;
+import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.RobotsPolicy;
 import io.github.hwanggwiman.newsaggregator.service.collector.model.NormalizedArticle;
 import io.github.hwanggwiman.newsaggregator.service.collector.model.RawArticle;
 import io.github.hwanggwiman.newsaggregator.service.collector.normalizer.ArticleNormalizer;
@@ -30,10 +31,13 @@ import org.springframework.stereotype.Service;
  * <p>조건부 요청: 소스에 저장된 ETag / Last-Modified를 보내고, 서버가 304로 답하면 Adapter부터 뒤 단계는 건너뛴다.
  * 새로 받은 값은 결과(CollectResult)에 담아 돌려줄 뿐 여기서 저장하지 않는다. 기사 저장이 끝난 뒤 Dispatcher가 기록한다.
  *
+ * <p>robots.txt: 확인 대상 유형(SourceType.respectsRobotsTxt, 지금은 HTML)이면 Fetcher보다 먼저 RobotsPolicy로 확인한다.
+ * 금지면 페이지를 요청하지 않고 RobotsDisallowedException(소스 실패)을 던진다.
+ *
  * <p>실패 처리:
  * <ul>
  *   <li>기사 하나가 잘못됨(InvalidArticleException): 그 기사만 건너뛰고 기록한 뒤 계속</li>
- *   <li>소스 전체 실패(FetchException, AdapterException): 아무것도 저장하지 않고 그대로 던짐</li>
+ *   <li>소스 전체 실패(RobotsDisallowedException, FetchException, AdapterException): 아무것도 저장하지 않고 그대로 던짐</li>
  * </ul>
  */
 @Service
@@ -42,14 +46,16 @@ public class SourceCollector {
     private static final Logger log = LoggerFactory.getLogger(SourceCollector.class);
 
     private final Fetcher fetcher;
+    private final RobotsPolicy robotsPolicy;
     private final Map<SourceType, SourceAdapter> adapters;
     private final ArticleNormalizer normalizer;
     private final ArticleStore store;
 
     /** 스프링이 등록된 모든 SourceAdapter 빈을 List로 넣어 준다. */
-    public SourceCollector(
-            Fetcher fetcher, List<SourceAdapter> adapters, ArticleNormalizer normalizer, ArticleStore store) {
+    public SourceCollector(Fetcher fetcher, RobotsPolicy robotsPolicy, List<SourceAdapter> adapters,
+            ArticleNormalizer normalizer, ArticleStore store) {
         this.fetcher = fetcher;
+        this.robotsPolicy = robotsPolicy;
         this.adapters = indexByType(adapters);
         this.normalizer = normalizer;
         this.store = store;
@@ -77,6 +83,10 @@ public class SourceCollector {
         SourceAdapter adapter = adapters.get(source.getType());
         if (adapter == null) {
             throw new IllegalStateException("지원하지 않는 소스 유형: " + source.getType());
+        }
+
+        if (source.getType().respectsRobotsTxt()) {
+            robotsPolicy.check(source.getUrl());
         }
 
         CacheValidators previous = new CacheValidators(source.getEtag(), source.getLastModified());

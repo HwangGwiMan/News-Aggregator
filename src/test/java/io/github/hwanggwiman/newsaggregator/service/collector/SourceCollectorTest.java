@@ -3,6 +3,7 @@ package io.github.hwanggwiman.newsaggregator.service.collector;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.github.hwanggwiman.newsaggregator.domain.HtmlSelectors;
 import io.github.hwanggwiman.newsaggregator.domain.Source;
 import io.github.hwanggwiman.newsaggregator.domain.SourceType;
 import io.github.hwanggwiman.newsaggregator.service.collector.adapter.SourceAdapter;
@@ -11,6 +12,8 @@ import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchExcep
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchOutcome;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchResult;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.Fetcher;
+import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.RobotsDisallowedException;
+import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.RobotsPolicy;
 import io.github.hwanggwiman.newsaggregator.service.collector.model.NormalizedArticle;
 import io.github.hwanggwiman.newsaggregator.service.collector.model.RawArticle;
 import io.github.hwanggwiman.newsaggregator.service.collector.normalizer.DedupKeyGenerator;
@@ -44,6 +47,9 @@ class SourceCollectorTest {
     private final Fetcher okFetcher = (url, validators) ->
             new FetchOutcome.Modified(new FetchResult(new byte[0], null, RECEIVED));
 
+    /** robots.txt 확인을 늘 통과시키는 가짜 정책. robots.txt 자체는 HttpRobotsPolicyTest에서 본다. */
+    private final RobotsPolicy allowAll = url -> { };
+
     private static SourceAdapter fixedAdapter(SourceType type, List<RawArticle> articles) {
         return new SourceAdapter() {
             @Override
@@ -64,7 +70,7 @@ class SourceCollectorTest {
                 new RawArticle("정상", "https://example.com/1", null, null, null),
                 new RawArticle("", "https://example.com/2", null, null, null),
                 new RawArticle("잘못된 링크", "javascript:alert(1)", null, null, null)));
-        SourceCollector collector = new SourceCollector(okFetcher, List.of(adapter), normalizer, recordingStore);
+        SourceCollector collector = new SourceCollector(okFetcher, allowAll, List.of(adapter), normalizer, recordingStore);
 
         CollectResult result = collector.collect(rssSource);
 
@@ -78,8 +84,7 @@ class SourceCollectorTest {
         Fetcher failingFetcher = (url, validators) -> {
             throw new FetchException(url, "HTTP 500");
         };
-        SourceCollector collector = new SourceCollector(
-                failingFetcher, List.of(fixedAdapter(SourceType.RSS, List.of())), normalizer, recordingStore);
+        SourceCollector collector = new SourceCollector(failingFetcher, allowAll, List.of(fixedAdapter(SourceType.RSS, List.of())), normalizer, recordingStore);
 
         assertThatThrownBy(() -> collector.collect(rssSource)).isInstanceOf(FetchException.class);
         assertThat(savedBatches).isEmpty();
@@ -87,8 +92,7 @@ class SourceCollectorTest {
 
     @Test
     void unsupportedSourceTypeFails() {
-        SourceCollector collector = new SourceCollector(
-                okFetcher, List.of(fixedAdapter(SourceType.RSS, List.of())), normalizer, recordingStore);
+        SourceCollector collector = new SourceCollector(okFetcher, allowAll, List.of(fixedAdapter(SourceType.RSS, List.of())), normalizer, recordingStore);
         Source apiSource = new Source("API 소스", SourceType.API, "https://example.com/");
 
         assertThatThrownBy(() -> collector.collect(apiSource))
@@ -96,12 +100,62 @@ class SourceCollectorTest {
                 .hasMessageContaining("API");
     }
 
+    // ---- robots.txt ----
+
+    private final Source htmlSource = new Source("HTML 소스", SourceType.HTML, "https://example.com/news",
+            new HtmlSelectors("li", null, null, null, null, null));
+
+    @Test
+    void htmlSourceIsCheckedAgainstRobotsBeforeFetching() {
+        List<String> events = new ArrayList<>();
+        RobotsPolicy recordingPolicy = url -> events.add("robots " + url);
+        Fetcher recordingFetcher = (url, validators) -> {
+            events.add("fetch " + url);
+            return okFetcher.fetch(url, validators);
+        };
+        SourceCollector collector = new SourceCollector(recordingFetcher, recordingPolicy,
+                List.of(fixedAdapter(SourceType.HTML, List.of())), normalizer, recordingStore);
+
+        collector.collect(htmlSource);
+
+        assertThat(events).containsExactly("robots https://example.com/news", "fetch https://example.com/news");
+    }
+
+    @Test
+    void disallowedPageIsNotRequested() {
+        List<String> fetched = new ArrayList<>();
+        Fetcher recordingFetcher = (url, validators) -> {
+            fetched.add(url);
+            return okFetcher.fetch(url, validators);
+        };
+        RobotsPolicy denyAll = url -> {
+            throw new RobotsDisallowedException("robots.txt가 이 페이지 수집을 허용하지 않음");
+        };
+        SourceCollector collector = new SourceCollector(recordingFetcher, denyAll,
+                List.of(fixedAdapter(SourceType.HTML, List.of())), normalizer, recordingStore);
+
+        assertThatThrownBy(() -> collector.collect(htmlSource)).isInstanceOf(RobotsDisallowedException.class);
+        assertThat(fetched).isEmpty();
+        assertThat(savedBatches).isEmpty();
+    }
+
+    @Test
+    void rssSourceIsNotCheckedAgainstRobots() {
+        RobotsPolicy denyAll = url -> {
+            throw new RobotsDisallowedException("호출되면 안 됨");
+        };
+        SourceCollector collector = new SourceCollector(okFetcher, denyAll,
+                List.of(fixedAdapter(SourceType.RSS, List.of())), normalizer, recordingStore);
+
+        assertThat(collector.collect(rssSource).notModified()).isFalse();
+    }
+
     @Test
     void twoAdaptersForSameTypeFailAtStartup() {
         List<SourceAdapter> adapters = List.of(
                 fixedAdapter(SourceType.RSS, List.of()), fixedAdapter(SourceType.RSS, List.of()));
 
-        assertThatThrownBy(() -> new SourceCollector(okFetcher, adapters, normalizer, recordingStore))
+        assertThatThrownBy(() -> new SourceCollector(okFetcher, allowAll, adapters, normalizer, recordingStore))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("RSS");
     }
@@ -125,8 +179,7 @@ class SourceCollectorTest {
             }
         };
         rssSource.updateCacheValidators("\"v1\"", "Wed, 02 Dec 2026 10:00:00 GMT");
-        SourceCollector collector = new SourceCollector(
-                notModifiedFetcher, List.of(failingAdapter), normalizer, recordingStore);
+        SourceCollector collector = new SourceCollector(notModifiedFetcher, allowAll, List.of(failingAdapter), normalizer, recordingStore);
 
         CollectResult result = collector.collect(rssSource);
 
