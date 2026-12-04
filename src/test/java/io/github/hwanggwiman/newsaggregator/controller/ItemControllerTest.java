@@ -10,12 +10,14 @@ import static org.mockito.Mockito.verify;
 import io.github.hwanggwiman.newsaggregator.dto.ItemCursor;
 import io.github.hwanggwiman.newsaggregator.dto.ItemPageResponse;
 import io.github.hwanggwiman.newsaggregator.dto.ItemResponse;
+import io.github.hwanggwiman.newsaggregator.dto.SearchTerms;
 import io.github.hwanggwiman.newsaggregator.service.ItemQueryService;
 import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -39,6 +41,11 @@ class ItemControllerTest {
         return mvc.get().uri("/api/items" + query).exchange();
     }
 
+    /** 검색어에는 공백이 들어가므로 param()으로 넘겨 인코딩을 맡긴다. */
+    private MvcTestResult search(String q) {
+        return mvc.get().uri("/api/items").param("q", q).exchange();
+    }
+
     /** 400 ProblemDetail이고, errors에 정확히 이 필드들이 들어 있는지. 서비스는 불리지 않아야 한다. */
     private void assertInvalidFields(MvcTestResult result, String... fields) {
         assertThat(result).hasStatus(HttpStatus.BAD_REQUEST)
@@ -46,7 +53,7 @@ class ItemControllerTest {
         assertThat(result).bodyJson().extractingPath("$.status").isEqualTo(400);
         assertThat(result).bodyJson().extractingPath("$.errors[*].field").asArray()
                 .containsExactlyInAnyOrder((Object[]) fields);
-        verify(service, never()).list(any(), any(), anyInt());
+        verify(service, never()).list(any(), any(), any(), anyInt());
     }
 
     @Test
@@ -55,7 +62,7 @@ class ItemControllerTest {
         ItemResponse item = new ItemResponse(
                 7L, "제목", "https://example.com/a", "요약", null, null, collected, collected,
                 new ItemResponse.SourceRef(3L, "뉴스"));
-        given(service.list(null, null, ItemQueryService.DEFAULT_PAGE_SIZE))
+        given(service.list(null, null, null, ItemQueryService.DEFAULT_PAGE_SIZE))
                 .willReturn(new ItemPageResponse(List.of(item), "NEXT"));
 
         MvcTestResult result = getItems("");
@@ -76,33 +83,65 @@ class ItemControllerTest {
     @Test
     void passesSourceIdCursorAndSize() {
         ItemCursor cursor = new ItemCursor(Instant.parse("2026-12-04T01:00:00.5Z"), 42L);
-        given(service.list(3L, cursor, 50)).willReturn(new ItemPageResponse(List.of(), null));
+        given(service.list(3L, null, cursor, 50)).willReturn(new ItemPageResponse(List.of(), null));
 
         MvcTestResult result = getItems("?sourceId=3&cursor=" + cursor.encode() + "&size=50");
 
         assertThat(result).hasStatusOk();
         assertThat(result).bodyJson().extractingPath("$.items").asArray().isEmpty();
         assertThat(result).bodyJson().extractingPath("$.nextCursor").isNull();
-        verify(service).list(3L, cursor, 50);
+        verify(service).list(3L, null, cursor, 50);
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"?cursor=", "?size=", "?cursor=&size="})
+    @ValueSource(strings = {"?cursor=", "?size=", "?cursor=&size=", "?q="})
     void emptyValuesMeanDefaults(String query) {
-        given(service.list(null, null, ItemQueryService.DEFAULT_PAGE_SIZE))
+        given(service.list(null, null, null, ItemQueryService.DEFAULT_PAGE_SIZE))
                 .willReturn(new ItemPageResponse(List.of(), null));
 
         assertThat(getItems(query)).hasStatusOk();
-        verify(service).list(null, null, ItemQueryService.DEFAULT_PAGE_SIZE);
+        verify(service).list(null, null, null, ItemQueryService.DEFAULT_PAGE_SIZE);
+    }
+
+    @Test
+    void passesSearchTerms() {
+        SearchTerms terms = new SearchTerms(List.of("경제", "성장"));
+        given(service.list(null, terms, null, ItemQueryService.DEFAULT_PAGE_SIZE))
+                .willReturn(new ItemPageResponse(List.of(), null));
+
+        assertThat(search(" 경제  성장 ")).hasStatusOk();
+        verify(service).list(null, terms, null, ItemQueryService.DEFAULT_PAGE_SIZE);
+    }
+
+    @Test
+    void blankSearchQueryMeansNoSearch() {
+        given(service.list(null, null, null, ItemQueryService.DEFAULT_PAGE_SIZE))
+                .willReturn(new ItemPageResponse(List.of(), null));
+
+        assertThat(search("   ")).hasStatusOk();
+        verify(service).list(null, null, null, ItemQueryService.DEFAULT_PAGE_SIZE);
+    }
+
+    static List<String> overLimitQueries() {
+        return List.of("가 나 다 라 마 바", "가".repeat(SearchTerms.MAX_LENGTH + 1));
+    }
+
+    @ParameterizedTest
+    @MethodSource("overLimitQueries")
+    void rejectsSearchQueryOverLimits(String q) {
+        MvcTestResult result = search(q);
+
+        assertInvalidFields(result, "q");
+        assertThat(result).bodyJson().extractingPath("$.errors[0].message").asString().contains("검색어");
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"1", "100"})
     void acceptsSizeAtBounds(String size) {
-        given(service.list(any(), any(), anyInt())).willReturn(new ItemPageResponse(List.of(), null));
+        given(service.list(any(), any(), any(), anyInt())).willReturn(new ItemPageResponse(List.of(), null));
 
         assertThat(getItems("?size=" + size)).hasStatusOk();
-        verify(service).list(null, null, Integer.parseInt(size));
+        verify(service).list(null, null, null, Integer.parseInt(size));
     }
 
     @ParameterizedTest
