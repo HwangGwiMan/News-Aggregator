@@ -10,7 +10,7 @@
 - HTTP 클라이언트: Spring `RestClient` (수집기 전용 빈 `collectorRestClient`, JDK HttpClient 기반)
 - RSS/Atom 파싱: ROME 2.1.0 (마지막 릴리스 2023-03. 형식이 안정된 분야라 채택), HTML 정리: jsoup
 - DB 마이그레이션: **Flyway** (Liquibase 검토 후 Flyway로 결정 — SQL 기반이라 단순하고 PostgreSQL 단일 DB에 충분)
-- 프론트엔드(예정): Vue 3
+- 프론트엔드(예정): Vue 3 + Vite. 같은 저장소의 `frontend/`에 둔다 (API와 화면을 한 PR로 바꾸고 함께 리뷰하기 위해. 클라이언트가 늘거나 배포 주기가 갈라지면 그때 분리)
 
 ## 아키텍처: 수집 파이프라인
 ```
@@ -34,6 +34,9 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - Fetcher(`HttpFetcher`) + Adapter(`RssAdapter`, RSS/Atom) + 단일 소스 수집(`SourceCollector`)
   - Dispatcher: 수집 주기에 따른 자동 수집 (Flyway V2 수집 일정 컬럼, `@Scheduled` 대신 `SchedulingConfigurer`)
   - 조건부 요청(ETag/If-Modified-Since): 바뀌지 않은 피드는 304로 받아 뒤 단계를 건너뜀 (Flyway V3)
+  - 기사 목록 조회 API `GET /api/items` (표시 시각 최신순, keyset 페이지 나누기, 소스 필터. Flyway V4)
+- 다음 작업:
+  - 뷰어 2단계: `frontend/`에 Vue 3 뷰어 (개발 중에는 Vite 프록시로 `/api`를 8080에 넘겨 CORS 설정 없이)
 - 다음 작업 후보 (미정, 다음에 논의):
   - 소스 관리 API (등록/수정/켜기·끄기, 수집 상태 조회)
 - 보류한 결정:
@@ -94,6 +97,21 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 소스는 한 번에 하나씩 순서대로 수집. 한 소스의 어떤 `RuntimeException`도 실패로 기록하고 다음 소스로 계속
   - 스케줄: `collector.scheduler.*` (enabled, fixed-delay 1분, batch-size 20). fixedDelay라 이전 실행이 끝나야 다음 실행이 시작됨
   - 테스트에서는 스케줄러를 끔 (`build.gradle.kts`의 테스트 시스템 속성 `collector.scheduler.enabled=false`). 필요하면 `dispatchDue()`를 직접 호출
+- 기사 목록 조회 (`GET /api/items?sourceId=&cursor=&size=`, `ItemController` → `ItemQueryService` → `ItemRepository.findPage`):
+  - 정렬: **표시 시각(`item.display_at`) 내림차순, 같으면 `id` 내림차순**. 한 수집분은 `created_at`이 같아 동률이 흔하므로 `id`가 필수
+  - 표시 시각 = `coalesce(published_at, created_at)`. DB 생성 컬럼(Flyway V4, `STORED`)으로 규칙을 한 곳에 둔다. 엔티티에서는 `@Generated` 읽기 전용
+    - PostgreSQL 18은 생성 컬럼 기본이 `VIRTUAL`이고 VIRTUAL에는 인덱스를 못 건다. 그래서 `STORED`를 명시
+  - 페이지 나누기는 **keyset**: `(display_at, id) < (:at, :id)` 행 비교. offset을 쓰지 않음(새 기사가 맨 위에 들어오면 중복·누락)
+    - 커서는 `(displayAt, id)`를 Base64URL로 감싼 문자열(`dto/ItemCursor`). 클라이언트는 받은 `nextCursor`를 그대로 돌려주기만 함
+    - `size+1`개를 읽어 다음 페이지 유무를 판단(개수 세는 쿼리 없음). 마지막 페이지면 `nextCursor: null`
+  - 인덱스(V4): `(display_at desc, id desc)`, `(source_id, display_at desc, id desc)`. 후자가 외래 키 조회도 맡으므로 V1의 `item_source_id_idx`는 삭제
+  - 조건이 있을 때만 where 절을 붙이는 JPQL(`ItemListQueryImpl`). `(:p is null or ...)`로 합치지 않음(범용 실행 계획에서 인덱스 조건을 못 씀)
+  - 결과는 JPQL `select new`로 `ItemListRow`(평평한 record)를 받아 서비스가 `ItemResponse`(소스는 `{id, name}`로 중첩)로 바꿈. join 한 번이라 N+1 없음
+  - `size`는 기본 20, 1~100. 범위 밖·해석 못 하는 커서·숫자가 아닌 값은 400. 없는 `sourceId`는 빈 목록
+  - 요청 값 검사와 400 변환은 컨트롤러(`ResponseStatusException`)에서. 서비스는 HTTP를 모른다
+  - 시각은 UTC ISO-8601 문자열로 응답(`publishedAt`은 null일 수 있음, `collectedAt` = `created_at`, `displayAt`). 시간대 변환은 화면에서
+  - 오류 응답은 ProblemDetail(`application/problem+json`, `spring.mvc.problemdetails.enabled`)
+  - 화면 규칙: `summary`/`title`은 일반 텍스트이므로 Vue에서 `{{ }}`로만 출력하고 `v-html`은 쓰지 않는다. 원문 링크는 `rel="noopener noreferrer"`
 - 현재 시각이 필요한 코드는 `Instant.now()` 대신 `Clock` 빈(`config/ClockConfig`)을 주입받는다 (테스트에서 `Clock.fixed`로 고정)
 
 ## 실행 방법
@@ -115,11 +133,12 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
       - `adapter`: Adapter 단계 (`SourceAdapter`, `RssAdapter`)
       - 루트: 단계를 잇는 `SourceCollector`, `CollectResult`
       - `dispatcher`: Dispatcher 단계 (`Dispatcher`, `SourceScheduleService`, `DispatchResult`)
-  - `repository`: Spring Data JPA 리포지토리
+  - `repository`: Spring Data JPA 리포지토리. 쿼리를 직접 조립해야 하면 조각 인터페이스 + `~Impl` 구현 (`ItemListQuery`/`ItemListQueryImpl`)
   - `domain`: JPA 엔티티
   - `dto`: 요청/응답 등 계층 간 전달 객체
   - `config`: 설정 클래스. 설정값은 `@ConfigurationProperties` record로 두고 `@ConfigurationPropertiesScan`이 등록
 - 마이그레이션: `src/main/resources/db/migration/V{번호}__{설명}.sql`
+- 컨트롤러 테스트는 `@WebMvcTest` + `@MockitoBean` 서비스로 HTTP 계층만 본다 (`spring-boot-starter-webmvc-test`). 조회 로직은 실제 DB로 서비스 테스트
 - 테스트 지원: `support/TestHttpServer`(JDK 내장 HTTP 서버), 테스트용 가짜 피드는 `src/test/resources/feeds/` (실제 기사를 복사하지 않음)
 
 ## 코드 작성 규칙
