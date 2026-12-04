@@ -18,12 +18,6 @@ spring:
   flyway:
     locations: classpath:db/migration
 
-  # 오류 응답을 표준 형식(RFC 9457 ProblemDetail, application/problem+json)으로 보낸다.
-  # 프론트가 오류마다 다른 모양을 처리하지 않아도 된다.
-  mvc:
-    problemdetails:
-      enabled: true
-
 # 수집기 HTTP 설정 (config.CollectorHttpProperties)
 collector:
   http:

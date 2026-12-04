@@ -25,7 +25,7 @@ public class ItemController {
      *
      * <p>잘못된 요청 값은 여기서 400으로 바꾼다. HTTP를 아는 곳은 컨트롤러뿐이라서,
      * 서비스는 HTTP와 무관하게 두고 검사된 값만 받는다.
-     * 오류 본문은 ProblemDetail(RFC 9457) 형식 (`spring.mvc.problemdetails.enabled`).
+     * 오류 본문은 ProblemDetail(RFC 9457) 형식으로 나간다 (controller.ApiExceptionHandler).
      */
     @GetMapping
     public ItemPageResponse list(
