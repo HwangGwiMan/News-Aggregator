@@ -51,7 +51,9 @@ nav a:hover {
   color: var(--color-text);
 }
 
-nav a[aria-current='page'] {
+/* aria-current: 지금 화면. router-link-active: 그 아래 화면(/sources/new 등)에서 "소스 관리" */
+nav a[aria-current='page'],
+nav a.router-link-active {
   color: var(--color-text);
   font-weight: 600;
   border-bottom-color: var(--color-accent);

@@ -30,7 +30,8 @@
 
 ## API 사용 규칙
 - 호출은 모두 `src/api/`를 거친다. 컴포넌트에서 `fetch`를 직접 부르지 않는다 (오류 처리와 타입을 한 곳에서 관리)
-- 응답 타입(`src/api/types.ts`)은 백엔드 dto와 이름·필드를 맞춘다 (`ItemResponse`, `ItemPageResponse`, `SourceResponse`). null이 올 수 있는 필드는 `| null`로 적는다
+- 응답 타입(`src/api/types.ts`)은 백엔드 dto와 이름·필드를 맞춘다 (`ItemResponse`, `ItemPageResponse`, `SourceResponse`, `HtmlSelectors` 등). null이 올 수 있는 필드는 `| null`로 적는다
+  - 백엔드가 dto를 바꾸면(예: #19의 `SourceResponse.html`) 화면에서 쓰지 않더라도 타입을 맞춰 둔다
 - 시각은 UTC ISO-8601 문자열로 온다. 화면에 보일 때만 브라우저 시간대로 바꾼다 (`Intl.DateTimeFormat`)
 - 오류 응답은 모두 ProblemDetail(`application/problem+json`): `title`, `status`, `detail`, 검증 실패면 `errors: [{field, message}]`
   - `client.ts`가 2xx가 아닌 응답을 `ApiError`(status, problem, errors)로 바꿔 던진다. 화면은 메시지(`detail`)를 보여 준다 (`describeError`)
@@ -49,13 +50,22 @@
   - 목록에 없는 소스가 선택돼 있으면(주소로 들어온 없는 id) "소스 #id"로 보여 준다. 선택이 말없이 "전체"로 바뀌어 보이지 않게
 - 상태를 바꾸는 요청은 `client.ts`의 `sendJson(method, path, body?)`. 오류 처리는 `getJson`과 같다(공통 `request`)
   - 본문이 있을 때만 `Content-Type: application/json`을 붙인다 (`fetch-now`처럼 본문 없는 POST에는 붙이지 않음)
-- 소스 수정(`PATCH /api/sources/{id}`)은 **바꿀 필드만** 보낸다. 빠진 필드는 서버가 그대로 둔다 (`SourceUpdateRequest`의 필드는 모두 선택)
+- 소스 등록(`POST /api/sources`, 201)과 하나 조회(`GET /api/sources/{id}`, 없으면 404)
+  - URL 중복은 **409**이고 `errors` 없이 `detail`("이미 등록된 URL: …")만 온다 → 화면은 URL 칸에 보여 준다
+  - 이름·URL은 화면에서 앞뒤 공백을 지우고 보낸다. 서버의 URL 검증(`@HttpUrl`)은 공백을 지우기 전에 돌아서 `" https://..."`를 400으로 거절한다
+  - HTML 소스는 `html`(선택자 설정, `itemSelector` 필수) 필수, 다른 유형은 보내면 400. API 유형은 수집기가 없어 400
+- 소스 수정(`PATCH /api/sources/{id}`)은 **바꿀 필드만** 보낸다. 빠진 필드는 서버가 그대로 둔다 (`SourceUpdateRequest`의 필드는 모두 선택). **유형은 바꿀 수 없다**
+  - URL이나 `html`을 바꾸면 수집 기록(조건부 요청 값, 실패 기록)이 초기화되고 바로 수집 대상이 된다
+  - `html`은 보내면 설정 **전체**를 바꾼다 (일부 필드만 보내지 않음)
 - 지금 수집(`POST /api/sources/{id}/fetch-now`, 202)은 다음 수집 시각을 당기기만 한다. 실제 수집은 백엔드 Dispatcher가 1분 안에 한다
   - **꺼진 소스에 보내면 202를 받지만 수집되지 않는다** (Dispatcher는 켜진 소스만 고름). 그래서 화면에서 버튼을 막는다
 - 소스 목록(`useSources`)은 화면마다 따로 불러온다 (기사 목록의 필터, 소스 관리). 함께 쓰는 상태 저장소(Pinia)는 아직 두지 않는다
 
 ## 주소(라우트) 규칙
 - `/`: 기사 목록 (`ItemsView`), `/sources`: 소스 관리 (`SourcesView`), 그 밖의 주소: "페이지를 찾을 수 없습니다" (`NotFoundView`)
+- `/sources/new`: 소스 추가, `/sources/:id/edit`: 소스 수정 (둘 다 `SourceFormView`). `/sources` 아래 자식 라우트로 묶어 상단 메뉴 "소스 관리"가 `router-link-active`로 활성 표시된다
+  - id가 양의 정수가 아니면(`abc`, `0`) 요청 없이, 서버에 없으면(404) "소스를 찾을 수 없습니다"
+  - 모달 대신 별도 화면: 뒤로 가기가 자연스럽고, 포커스 관리가 쉽고, 주소로 바로 들어갈 수 있다
 - 기사 목록의 선택한 소스는 **주소의 `?sourceId=`가 기준**이다. 새로 고치거나 링크를 공유해도 같은 목록이 보인다
   - 필터를 고르면 `router.push`로 주소를 바꾼다. 브라우저 뒤로 가기로 이전 필터로 돌아갈 수 있다
   - 값은 `utils/query.ts`의 `parsePositiveInt`로 읽는다 (양의 정수만. `abc`, `0`, `-1`, `1.5`, 너무 큰 수는 무효)
@@ -76,7 +86,7 @@
 - 로딩 중, 빈 목록, 오류 상태를 각각 보여 준다. 오류가 나면 다시 시도할 수 있게 한다
 - 상단 메뉴(`App.vue`)는 `RouterLink`. 지금 화면은 vue-router가 붙이는 `aria-current="page"`로 표시한다 (스크린 리더도 같은 정보를 읽음)
 - 소스 상태 (`utils/sourceStatus.ts`, 위에서부터 먼저 맞는 것): 꺼짐(`enabled=false`) → 실패 중 n회 연속(`consecutiveFailures>0`) → 수집 대기(`lastFetchedAt=null`) → 정상
-  - 마지막 오류(`lastError`)는 값이 있을 때만 보여 준다 (수집에 성공하면 서버가 지운다).
+  - 마지막 오류(`lastError`)는 값이 있을 때만 보여 준다 (수집에 성공하면 서버가 지운다). 수집 주기는 "1시간 30분"처럼 (`utils/formatInterval.ts`)
 - 다음 수집: 꺼져 있으면 "꺼져 있음", 켜져 있고 시각이 이미 지났으면 "곧 수집 (1분 안)"(`isFetchDue`), 아니면 시각
   - 지금 수집 직후나 오래 꺼 두었다 다시 켠 소스는 지난 시각이 되는데, 그대로 보여 주면 헷갈린다
 - 소스 행의 버튼(켜기/끄기, 지금 수집, `useSourceActions`):
@@ -86,8 +96,19 @@
   - 새로 고침하면 이전 안내·오류는 지운다. 화면을 떠나면 기다리던 응답은 버린다(abort)
   - 꺼진 소스의 "지금 수집"은 막고 "꺼진 소스는 수집하지 않습니다"를 `aria-describedby`로 연결한다
   - 끄기 확인창은 두지 않는다 (다시 켜면 되는 동작)
+- 소스 등록/수정 폼 (`SourceForm` = 입력·표시, `SourceFormView` = 불러오기·저장·이동, 값 계산은 `utils/sourceForm.ts`)
+  - 검증은 두 겹: 브라우저 기본 검증(`required`, `maxlength=100`, `type=url`, `min=5`/`max=1440`)으로 보내기 전에 알리고, 최종 판단은 서버
+    - 브라우저가 못 잡는 규칙은 `setCustomValidity`로 더한다: 공백만 있는 이름, http/https가 아닌 주소(`type=url`은 `ftp://`도 통과)
+  - 서버 오류: `errors`는 칸 아래(`aria-invalid` + `aria-describedby`), 409는 URL 칸, 폼에 없는 필드(`html` 등)와 그 밖의 오류는 폼 위쪽 `role="alert"`. **첫 번째 틀린 칸으로 포커스를 옮긴다**. 그 칸을 고치면 그 칸의 오류만 지운다
+  - 수정은 바뀐 필드만 PATCH (`buildSourcePatch`, 공백만 다르면 안 바뀐 것). 바뀐 것이 없으면 저장 버튼을 막는다. URL을 바꾸면 "수집 기록이 초기화된다"고 칸 아래에 알린다
+  - 유형: 등록할 때 RSS만 고를 수 있다 (HTML은 선택자 입력 칸이 생기는 다음 PR에서 연다, API는 준비 중). 수정할 때는 글자로만 보여 준다
+  - 저장 중에는 버튼을 막는다(두 번 보내기 방지). 저장 중에 화면을 떠났으면 응답이 와도 목록으로 끌고 가지 않는다
+  - 저장하면 목록으로 돌아가 결과 안내("'경향' 소스를 등록했습니다.")를 **한 번만** 보여 준다 (`composables/flash.ts`)
+    - 주소(`?saved=`)나 `history.state`에 넣지 않는다: 새로 고침·뒤로 가기 때 다시 뜬다. 모듈 변수는 페이지를 새로 읽으면 사라진다
+    - 안내로 포커스를 옮긴다 (SPA는 화면이 바뀌어도 포커스가 그대로라 화면 낭독기가 결과를 놓친다)
+  - 넣지 않은 것: 삭제 버튼(API 없음, 끄기로 대신), 저장하지 않고 떠날 때 확인창(칸이 적은 폼. 필요하면 `onBeforeRouteLeave`)
 - 같은 글자의 버튼이 여러 행에 있으면 `aria-label`에 대상 이름을 넣는다 ("경향 끄기"). 스크린 리더로 버튼만 훑어도 구분된다
-- 결과 안내 영역(`aria-live="polite"`)은 늘 두고 내용만 바꾼다. 영역이 내용과 함께 생기면 스크린 리더가 읽지 않을 수 있다. 오류는 `role="alert"` 수집 주기는 "1시간 30분"처럼 (`utils/formatInterval.ts`)
+- 결과 안내 영역(`aria-live="polite"`)은 늘 두고 내용만 바꾼다. 영역이 내용과 함께 생기면 스크린 리더가 읽지 않을 수 있다. 오류는 `role="alert"`
 
 ## 코드 작성 규칙
 - 컴포넌트는 `<script setup lang="ts">`. 컴포넌트 파일 이름은 PascalCase (`ItemList.vue`)
@@ -105,12 +126,12 @@ frontend/
 └── src/
     ├── main.ts, App.vue          # App: 상단 메뉴 + RouterView
     ├── router/index.ts           # routes, createAppRouter(history) (테스트는 메모리 history로 만든다)
-    ├── views/                    # 주소 하나 = 화면 하나: ItemsView, SourcesView, NotFoundView
+    ├── views/                    # 주소 하나 = 화면 하나: ItemsView, SourcesView, SourceFormView(등록/수정), NotFoundView
     ├── assets/main.css           # 색 변수, 기본 글꼴
     ├── api/                      # client.ts(getJson, ApiError, NetworkError), items.ts, sources.ts, types.ts
-    ├── components/               # ItemList.vue(상태별 화면), ItemCard.vue(기사 하나), SourceFilter.vue, SourceCard.vue(소스 하나)
-    ├── composables/              # useItems.ts(기사 목록, 페이지, 요청 취소), useSources.ts(소스 목록), useSourceActions.ts(행별 켜기/끄기·지금 수집)
-    ├── utils/                    # formatTime, formatInterval, sourceStatus, query, url (순수 함수)
+    ├── components/               # ItemList.vue(상태별 화면), ItemCard.vue(기사 하나), SourceFilter.vue, SourceCard.vue(소스 하나), SourceForm.vue(등록/수정 폼)
+    ├── composables/              # useItems.ts(기사 목록, 페이지, 요청 취소), useSources.ts(소스 목록), useSourceActions.ts(행별 켜기/끄기·지금 수집), flash.ts(다음 화면에 한 번 보여 줄 안내)
+    ├── utils/                    # formatTime, formatInterval, sourceStatus, sourceForm(폼 값·PATCH 계산·오류 나누기), query, url (순수 함수)
     └── __tests__/                # App.spec.ts(메뉴 이동), support.ts(테스트 도우미: 가짜 fetch·서버, 예시 데이터, mountApp)
 ```
 - 테스트 파일은 대상 폴더의 `__tests__/`에 둔다 (`components/__tests__/ItemCard.spec.ts`)
@@ -121,6 +142,7 @@ frontend/
 - 컴포넌트: 마운트해서 사용자가 보는 결과를 확인한다 (보이는 글자, 링크 속성, 상태별 화면). 내부 구현(변수 값)을 직접 검사하지 않는다
 - API 호출은 실제 서버 없이 `fetch`를 가짜로 바꿔(`vi.stubGlobal`) 테스트한다. ProblemDetail 오류, 네트워크 오류도 테스트한다
   - 응답 순서가 중요한 테스트(늦게 온 응답, 처리 중 화면 등)는 `support.ts`의 `controllableFetch`로 응답 시점을 테스트가 정한다. 시간(`setTimeout`)으로 맞추지 않는다. 요청마다 `method`, `body`(JSON 파싱)도 남는다
+  - 같은 경로에 GET·POST·PATCH가 섞이는 화면(등록/수정)은 `stubApi(handler)`로 메서드·경로를 보고 응답하고, 받은 요청(`calls`)을 확인한다
 - 현재 시각에 따라 표시가 바뀌는 테스트는 `vi.useFakeTimers({ now, toFake: ['Date'] })`로 `Date`만 고정한다 (타이머까지 바꾸면 `flushPromises` 등이 멈출 수 있다)
 - `<select>`에서 `:value="null"` 옵션은 `value` 속성이 없어서 `setValue('')`로 고를 수 없다. 테스트에서는 `selectedIndex`를 바꾸고 `change`를 보낸다
 - 화면(`views/`)과 주소 동작은 `support.ts`의 `mountApp(path)`로 실제 라우터(메모리 history)와 App 전체를 띄워 확인한다. 라우터를 가짜로 바꾸지 않는다
@@ -149,11 +171,14 @@ frontend/
   - 기사 목록 뷰어 1단계: `create-vue` 프로젝트 + Vite 프록시, 최신순 목록, "더 보기", 소스 필터, 로딩/빈 목록/오류 상태, 다크 모드
   - Vue Router + 선택한 소스를 주소(`?sourceId=`)에 유지 + 소스 관리 화면(읽기 전용 목록: 상태, 주기, 마지막/다음 수집, 마지막 오류)
   - 소스 켜기/끄기, 지금 수집 (행별 진행 중/오류/안내)
-- 진행 중: 소스 관리 화면 (PR 3개로 나눔)
-  - 다음: 등록/수정 폼 (하나의 폼 공유, 브라우저 검증 + 서버 `errors`를 필드별로, 409는 URL 칸에. PATCH는 바뀐 필드만, URL을 바꾸면 수집 기록이 초기화된다고 안내. 유형은 RSS만 선택 가능. 삭제 버튼 없음)
+  - 소스 등록/수정 폼 (RSS 등록, 공통 칸 수정. HTML 소스도 이름·URL·주기는 수정 가능)
+- 진행 중: 소스 관리 화면
+  - 다음: HTML 소스 선택자 설정 (#19 API). 등록 폼에서 HTML을 열고 선택자 입력 칸(`itemSelector` 필수, 나머지 선택, 시간대), 소스 카드에 선택자 표시
+    - 백엔드가 "선택자 미리보기 API"를 후보로 두고 있다. 생기면 폼에서 "이 선택자로 무엇이 뽑히는지" 보여 줄 수 있다
 - 다음 작업 후보 (미정):
   - 기사 검색 화면: 백엔드 API는 준비됨 (`GET /api/items?q=`, #17. 공백으로 나눈 단어 모두 포함, 최대 100자·5단어, 넘으면 400 `errors`에 `q`). 검색어도 주소(`?q=`)에 남기는 방향
 - 나중에 정할 것:
   - 배포 방식: Spring 정적 리소스로 넣어 jar 하나로 배포 vs 따로 배포 (`./gradlew build`에 프론트 빌드를 묶을지도 이때 결정. 정해지면 백엔드 세션에 요청)
     - 어느 쪽이든 `createWebHistory` 때문에 `/api`가 아닌 알 수 없는 경로는 `index.html`로 돌려주는 설정이 필요하다 (SPA fallback)
   - API 인증: 지금 API에는 인증이 없어 소스 등록·수정을 누구나 할 수 있다. 공개 배포 전에 백엔드와 함께 정한다
+  - 한글 도메인 소스 URL(`https://한글.kr/rss`): 서버 URL 검증이 Java `URI`라 `getHost()`가 null이 되어 거부할 가능성이 있다 (코드로만 추정, 실행해 보지 않음). 필요해지면 확인 후 백엔드 세션에 요청

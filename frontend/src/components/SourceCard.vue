@@ -102,6 +102,12 @@ const hintId = computed(() => `source-${props.source.id}-fetch-hint`)
       >
         {{ fetchNowLabel }}
       </button>
+      <RouterLink
+        class="edit"
+        :to="{ name: 'source-edit', params: { id: String(source.id) } }"
+        :aria-label="`${source.name} 수정`"
+        >수정</RouterLink
+      >
       <span v-if="!source.enabled" :id="hintId" class="hint">꺼진 소스는 수집하지 않습니다</span>
     </div>
 
@@ -227,6 +233,11 @@ dd {
 .actions button:disabled {
   cursor: default;
   opacity: 0.6;
+}
+
+.actions .edit {
+  font-size: 0.875rem;
+  color: var(--color-accent);
 }
 
 .hint {

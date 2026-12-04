@@ -34,12 +34,28 @@ export interface ItemPageResponse {
 /** SourceType enum */
 export type SourceType = 'RSS' | 'HTML' | 'API'
 
+/**
+ * HTML 소스의 CSS 선택자 설정 (HtmlSelectorsDto). itemSelector만 필수이고, 나머지는 null이면 기본값을 쓴다.
+ * 등록/수정 요청과 응답이 같은 모양이다.
+ */
+export interface HtmlSelectors {
+  itemSelector: string
+  linkSelector: string | null
+  titleSelector: string | null
+  summarySelector: string | null
+  publishedAtSelector: string | null
+  /** 발행 시각에 시간대가 없을 때 쓸 시간대 (예: Asia/Seoul) */
+  timeZone: string | null
+}
+
 /** 소스 (SourceResponse) */
 export interface SourceResponse {
   id: number
   name: string
   type: SourceType
   url: string
+  /** HTML 소스만 있고 다른 유형은 null */
+  html: HtmlSelectors | null
   enabled: boolean
   fetchIntervalMinutes: number
   nextFetchAt: string
@@ -50,12 +66,25 @@ export interface SourceResponse {
   updatedAt: string
 }
 
-/** 소스 부분 수정 요청 (SourceUpdateRequest, PATCH). 보낸 필드만 바뀌고 빠진 필드는 그대로다 */
+/** 소스 등록 요청 (SourceCreateRequest, POST) */
+export interface SourceCreateRequest {
+  name: string
+  type: SourceType
+  url: string
+  /** 생략하면 30분 */
+  fetchIntervalMinutes?: number
+  /** HTML이면 필수, 다른 유형이면 보내지 않는다 */
+  html?: HtmlSelectors
+}
+
+/** 소스 부분 수정 요청 (SourceUpdateRequest, PATCH). 보낸 필드만 바뀌고 빠진 필드는 그대로다. 유형은 바꿀 수 없다 */
 export interface SourceUpdateRequest {
   name?: string
   url?: string
   fetchIntervalMinutes?: number
   enabled?: boolean
+  /** 보내면 설정 전체를 바꾼다 (HTML 소스만) */
+  html?: HtmlSelectors
 }
 
 /** 검증 실패 시 틀린 필드 하나 (ApiExceptionHandler) */
