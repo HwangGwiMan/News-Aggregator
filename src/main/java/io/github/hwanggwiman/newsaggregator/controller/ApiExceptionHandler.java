@@ -1,0 +1,74 @@
+package io.github.hwanggwiman.newsaggregator.controller;
+
+import io.github.hwanggwiman.newsaggregator.service.source.DuplicateSourceUrlException;
+import io.github.hwanggwiman.newsaggregator.service.source.SourceNotFoundException;
+import io.github.hwanggwiman.newsaggregator.service.source.UnsupportedSourceTypeException;
+import java.util.List;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
+
+/**
+ * API 오류를 모두 ProblemDetail(RFC 9457, Content-Type: application/problem+json)로 응답한다.
+ * <pre>
+ * { "type": "about:blank", "title": "Not Found", "status": 404, "detail": "소스를 찾을 수 없음: id=1", "instance": "/api/sources/1" }
+ * </pre>
+ *
+ * <p>ResponseEntityExceptionHandler를 상속하면 스프링 MVC 자체 오류(잘못된 JSON, 없는 enum 값, 지원하지 않는 메서드 등)도
+ * 같은 형식으로 나간다. 서비스의 예외는 HTTP를 모르게 두고, 상태 코드는 여기서만 정한다.
+ */
+@RestControllerAdvice
+public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
+
+    /** 검증 실패 한 건: 어느 필드가 왜 틀렸는지. */
+    public record FieldViolation(String field, String message) {
+    }
+
+    @ExceptionHandler(SourceNotFoundException.class)
+    public ProblemDetail handleNotFound(SourceNotFoundException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
+    }
+
+    @ExceptionHandler(DuplicateSourceUrlException.class)
+    public ProblemDetail handleDuplicateUrl(DuplicateSourceUrlException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+    }
+
+    @ExceptionHandler(UnsupportedSourceTypeException.class)
+    public ProblemDetail handleUnsupportedType(UnsupportedSourceTypeException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
+    }
+
+    /** @Valid 검증 실패: 틀린 필드를 모두 errors에 담아 한 번에 알려 준다. */
+    @Override
+    protected ResponseEntity<Object> handleMethodArgumentNotValid(
+            MethodArgumentNotValidException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        ProblemDetail body = ex.getBody();
+        body.setDetail("입력값이 올바르지 않습니다");
+        List<FieldViolation> errors = ex.getBindingResult().getFieldErrors().stream()
+                .map(error -> new FieldViolation(error.getField(), error.getDefaultMessage()))
+                .toList();
+        body.setProperty("errors", errors);
+        return handleExceptionInternal(ex, body, headers, status, request);
+    }
+
+    /**
+     * JSON 문법 오류, 없는 enum 값(예: "type": "PODCAST") 등 본문을 객체로 바꾸지 못한 경우.
+     * 파서의 원래 메시지에는 내부 클래스 이름이 섞여 있어 그대로 내보내지 않는다.
+     */
+    @Override
+    protected ResponseEntity<Object> handleHttpMessageNotReadable(
+            HttpMessageNotReadableException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        ProblemDetail body = ProblemDetail.forStatusAndDetail(status,
+                "요청 본문을 읽을 수 없습니다. JSON 형식과 값(예: type은 RSS, HTML, API 중 하나)을 확인하세요");
+        return handleExceptionInternal(ex, body, headers, status, request);
+    }
+}

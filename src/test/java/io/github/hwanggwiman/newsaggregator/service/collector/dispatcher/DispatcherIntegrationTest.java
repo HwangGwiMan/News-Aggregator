@@ -7,12 +7,15 @@ import io.github.hwanggwiman.newsaggregator.config.CollectorSchedulerConfig;
 import io.github.hwanggwiman.newsaggregator.domain.Source;
 import io.github.hwanggwiman.newsaggregator.domain.SourceType;
 import io.github.hwanggwiman.newsaggregator.repository.ItemRepository;
+import io.github.hwanggwiman.newsaggregator.dto.SourceUpdateRequest;
 import io.github.hwanggwiman.newsaggregator.repository.SourceRepository;
+import io.github.hwanggwiman.newsaggregator.service.source.SourceService;
 import io.github.hwanggwiman.newsaggregator.support.TestHttpServer;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -43,6 +46,9 @@ class DispatcherIntegrationTest {
 
     @Autowired
     JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    SourceService sourceService;
 
     private final TestHttpServer server = new TestHttpServer()
             .respondWithResource("/feed.xml", "application/rss+xml", "/feeds/collector-feed.xml")
@@ -168,6 +174,49 @@ class DispatcherIntegrationTest {
         assertThat(dispatcher.dispatchDue()).isEqualTo(new DispatchResult(1, 0, 1));
 
         assertThat(sourceRepository.findById(id).orElseThrow().getEtag()).isEqualTo("\"v1\"");
+    }
+
+    /**
+     * 피드 서버가 응답하기 직전에 API로 URL을 바꾼다 = "수집하는 도중 URL이 바뀐" 상황.
+     * 받은 결과는 옛 URL의 것이므로 기록하지 않고, 새 URL은 바로 수집 대상으로 남아 있어야 한다.
+     */
+    private void changeUrlThenRespond(String path, AtomicLong sourceId, int status, byte[] body) {
+        server.handle(path, exchange -> {
+            sourceService.update(sourceId.get(), new SourceUpdateRequest(null, server.url("/feed.xml"), null, null));
+            exchange.getResponseHeaders().set("ETag", "\"old-url\"");
+            TestHttpServer.send(exchange, status, "application/rss+xml", body);
+        });
+    }
+
+    @Test
+    void successForPreviousUrlIsNotRecorded() {
+        AtomicLong id = new AtomicLong();
+        changeUrlThenRespond("/moving.xml", id, 200, TestHttpServer.readResource("/feeds/collector-feed.xml"));
+        id.set(save("이사 중", SourceType.RSS, server.url("/moving.xml")).getId());
+        Instant before = Instant.now();
+
+        dispatcher.dispatchDue();
+
+        Source source = sourceRepository.findById(id.get()).orElseThrow();
+        assertThat(source.getUrl()).isEqualTo(server.url("/feed.xml"));
+        assertThat(source.getEtag()).isNull();               // 옛 URL의 ETag를 새 URL에 붙이지 않음
+        assertThat(source.getLastFetchedAt()).isNull();
+        assertThat(source.getNextFetchAt()).isBetween(before, Instant.now()); // URL을 바꿀 때 당긴 그대로
+        // 그래서 다음 실행에서 새 URL을 바로 수집한다
+        assertThat(dispatcher.dispatchDue()).isEqualTo(new DispatchResult(1, 1, 0));
+    }
+
+    @Test
+    void failureForPreviousUrlIsNotRecorded() {
+        AtomicLong id = new AtomicLong();
+        changeUrlThenRespond("/moving.xml", id, 500, new byte[0]);
+        id.set(save("이사 중", SourceType.RSS, server.url("/moving.xml")).getId());
+
+        assertThat(dispatcher.dispatchDue()).isEqualTo(new DispatchResult(1, 0, 1));
+
+        Source source = sourceRepository.findById(id.get()).orElseThrow();
+        assertThat(source.getConsecutiveFailures()).isZero(); // 옛 URL의 실패를 새 URL의 실패로 세지 않음
+        assertThat(source.getLastError()).isNull();
     }
 
     @Test

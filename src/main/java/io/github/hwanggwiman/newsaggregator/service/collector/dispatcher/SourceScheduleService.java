@@ -5,6 +5,8 @@ import io.github.hwanggwiman.newsaggregator.repository.SourceRepository;
 import io.github.hwanggwiman.newsaggregator.service.collector.CollectResult;
 import java.time.Instant;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,6 +21,8 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class SourceScheduleService {
+
+    private static final Logger log = LoggerFactory.getLogger(SourceScheduleService.class);
 
     private final SourceRepository sourceRepository;
 
@@ -40,23 +44,47 @@ public class SourceScheduleService {
     /**
      * 304면 조건부 요청 값은 그대로 두고, 200이면 응답에서 받은 값으로 바꾼다(없었으면 지움).
      * 기사 저장(별도 트랜잭션)이 커밋된 뒤에 불리므로, 여기서 실패해도 다음 수집이 전체를 다시 받을 뿐 기사를 놓치지 않는다.
+     *
+     * @param fetchedUrl 실제로 수집한 URL. 그 사이 API로 URL이 바뀌었으면 이 결과는 기록하지 않는다
      */
     @Transactional
-    public void recordSuccess(Long sourceId, Instant now, CollectResult result) {
-        Source source = find(sourceId);
+    public void recordSuccess(Long sourceId, String fetchedUrl, Instant now, CollectResult result) {
+        Source source = lock(sourceId);
+        if (urlChangedDuringCollection(source, fetchedUrl)) {
+            return;
+        }
         source.recordSuccess(now);
         if (!result.notModified()) {
             source.updateCacheValidators(result.validators().etag(), result.validators().lastModified());
         }
     }
 
+    /** @param fetchedUrl 실제로 수집한 URL. 그 사이 API로 URL이 바뀌었으면 이 실패는 기록하지 않는다 */
     @Transactional
-    public void recordFailure(Long sourceId, Instant now, String error) {
-        find(sourceId).recordFailure(now, error);
+    public void recordFailure(Long sourceId, String fetchedUrl, Instant now, String error) {
+        Source source = lock(sourceId);
+        if (urlChangedDuringCollection(source, fetchedUrl)) {
+            return;
+        }
+        source.recordFailure(now, error);
     }
 
-    private Source find(Long sourceId) {
-        return sourceRepository.findById(sourceId)
+    /**
+     * 수집하는 동안 URL이 바뀌었다면, 이 결과는 옛 URL의 것이다. 새 URL에 옛 ETag를 붙이거나
+     * 옛 URL의 실패를 새 URL의 실패로 세지 않도록 버린다. (URL을 바꿀 때 새 URL은 이미 바로 수집 대상이 됐다)
+     */
+    private static boolean urlChangedDuringCollection(Source source, String fetchedUrl) {
+        if (source.getUrl().equals(fetchedUrl)) {
+            return false;
+        }
+        log.info("수집 중 URL이 바뀌어 결과를 기록하지 않음 (소스 id={}): {} → {}",
+                source.getId(), fetchedUrl, source.getUrl());
+        return true;
+    }
+
+    /** 결과 기록과 API 수정이 겹쳐도 서로의 변경을 덮어쓰지 않도록 행을 잠그고 읽는다. */
+    private Source lock(Long sourceId) {
+        return sourceRepository.findByIdForUpdate(sourceId)
                 .orElseThrow(() -> new IllegalStateException("소스 없음: id=" + sourceId));
     }
 }

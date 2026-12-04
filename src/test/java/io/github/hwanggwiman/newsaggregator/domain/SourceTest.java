@@ -97,4 +97,83 @@ class SourceTest {
         assertThatThrownBy(() -> source.changeFetchInterval(minutes))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    // ---- 소스 관리 (API) ----
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "http://example.com",
+            "HTTPS://Example.com/rss?lang=ko",
+            "http://127.0.0.1:8080/feed.xml",
+            "https://example.com/한글/피드",
+    })
+    void acceptsHttpUrls(String url) {
+        assertThat(Source.isHttpUrl(url)).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "",
+            "   ",
+            "ftp://example.com/feed.xml",
+            "example.com/feed.xml",
+            "/feed.xml",
+            "https://",
+            "http:///no-host",
+            " https://example.com/rss",   // 앞뒤 공백은 서비스가 미리 지운다. 엔티티는 지운 값만 받는다
+            "https://exa mple.com/rss",
+    })
+    void rejectsNonHttpUrls(String url) {
+        assertThat(Source.isHttpUrl(url)).isFalse();
+        assertThatThrownBy(() -> new Source("소스", SourceType.RSS, url)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void renameRejectsBlankOrTooLongName() {
+        source.rename("새 이름");
+        assertThat(source.getName()).isEqualTo("새 이름");
+
+        assertThatThrownBy(() -> source.rename("  ")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> source.rename("가".repeat(Source.MAX_NAME_LENGTH + 1)))
+                .isInstanceOf(IllegalArgumentException.class);
+        source.rename("가".repeat(Source.MAX_NAME_LENGTH));
+    }
+
+    @Test
+    void changeUrlResetsStateOfPreviousUrl() {
+        source.recordFailure(NOW, "HTTP 500");
+        source.updateCacheValidators("\"v1\"", "Wed, 02 Dec 2026 10:00:00 GMT");
+        Instant later = NOW.plus(Duration.ofMinutes(5));
+
+        source.changeUrl("https://example.com/new-rss", later);
+
+        assertThat(source.getUrl()).isEqualTo("https://example.com/new-rss");
+        assertThat(source.getEtag()).isNull();
+        assertThat(source.getLastModified()).isNull();
+        assertThat(source.getConsecutiveFailures()).isZero();
+        assertThat(source.getLastError()).isNull();
+        assertThat(source.getNextFetchAt()).isEqualTo(later);
+    }
+
+    @Test
+    void changeUrlToSameUrlKeepsState() {
+        source.recordFailure(NOW, "HTTP 500");
+        source.updateCacheValidators("\"v1\"", null);
+
+        source.changeUrl("https://example.com/rss", NOW.plus(Duration.ofMinutes(5)));
+
+        assertThat(source.getEtag()).isEqualTo("\"v1\"");
+        assertThat(source.getConsecutiveFailures()).isEqualTo(1);
+        assertThat(source.getNextFetchAt()).isEqualTo(NOW.plus(Duration.ofMinutes(60)));
+    }
+
+    @Test
+    void fetchNowMovesNextFetchToNow() {
+        source.recordSuccess(NOW);
+        Instant later = NOW.plus(Duration.ofMinutes(1));
+
+        source.fetchNow(later);
+
+        assertThat(source.getNextFetchAt()).isEqualTo(later);
+    }
 }
