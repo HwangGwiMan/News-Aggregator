@@ -14,6 +14,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 import org.hibernate.annotations.Generated;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 /** 뉴스를 가져올 곳. 수집 주기와 실패 기록도 함께 관리한다. */
 @Entity
@@ -75,14 +77,36 @@ public class Source extends BaseTimeEntity {
     @Column(name = "last_modified", length = 1024)
     private String lastModified;
 
+    /**
+     * HTML 소스의 선택자 설정. jsonb 컬럼에 JSON으로 저장되고, Hibernate가 Jackson으로 record와 서로 바꾼다.
+     * HTML 소스에만 있고 다른 유형은 null (DB CHECK 제약조건 source_html_selectors_check와 같은 규칙).
+     */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "html_selectors")
+    private HtmlSelectors htmlSelectors;
+
     /** JPA 전용. Hibernate가 DB에서 읽은 값으로 객체를 만들 때 쓴다. */
     protected Source() {
     }
 
+    /** 선택자 설정이 필요 없는 유형(RSS 등)용. */
     public Source(String name, SourceType type, String url) {
+        this(name, type, url, null);
+    }
+
+    /** @param htmlSelectors HTML 소스는 필수, 다른 유형은 null */
+    public Source(String name, SourceType type, String url, HtmlSelectors htmlSelectors) {
         this.name = requireName(name);
         this.type = Objects.requireNonNull(type, "type");
         this.url = requireHttpUrl(url);
+        this.htmlSelectors = requireSelectorsMatchType(this.type, htmlSelectors);
+    }
+
+    private static HtmlSelectors requireSelectorsMatchType(SourceType type, HtmlSelectors selectors) {
+        if ((type == SourceType.HTML) != (selectors != null)) {
+            throw new IllegalArgumentException("선택자 설정은 HTML 소스에만, 그리고 HTML 소스에는 반드시 있어야 함: " + type);
+        }
+        return selectors;
     }
 
     /**
@@ -134,11 +158,35 @@ public class Source extends BaseTimeEntity {
             return;
         }
         this.url = newUrl;
+        resetCollectState(now);
+    }
+
+    /**
+     * 선택자를 바꾸면 URL을 바꿀 때처럼 조건부 요청 값과 실패 기록을 지우고 바로 수집 대상으로 만든다.
+     * 조건부 요청 값을 남겨 두면 페이지가 바뀌지 않는 동안 304를 받아, 새 선택자가 적용되지 않는다.
+     * 같은 설정이면 아무것도 바꾸지 않는다.
+     */
+    public void changeHtmlSelectors(HtmlSelectors selectors, Instant now) {
+        requireSelectorsMatchType(type, Objects.requireNonNull(selectors, "selectors"));
+        if (selectors.equals(this.htmlSelectors)) {
+            return;
+        }
+        this.htmlSelectors = selectors;
+        resetCollectState(now);
+    }
+
+    /** 수집 설정이 바뀌면 이전 설정으로 쌓은 기록은 의미가 없다. 지우고 다음 수집 시각을 지금으로 당긴다. */
+    private void resetCollectState(Instant now) {
         this.etag = null;
         this.lastModified = null;
         this.consecutiveFailures = 0;
         this.lastError = null;
         this.nextFetchAt = now;
+    }
+
+    /** 지금 설정으로 수집하면 결과가 어떤 설정의 것인지. 결과를 기록할 때 설정이 바뀌었는지 비교하는 데 쓴다. */
+    public CollectSettings collectSettings() {
+        return new CollectSettings(url, htmlSelectors);
     }
 
     /** 다음 수집 시각을 지금으로 당긴다. 실제 수집은 Dispatcher가 다음 실행 때 한다. */
@@ -257,5 +305,9 @@ public class Source extends BaseTimeEntity {
 
     public String getLastModified() {
         return lastModified;
+    }
+
+    public HtmlSelectors getHtmlSelectors() {
+        return htmlSelectors;
     }
 }

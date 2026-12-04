@@ -1,6 +1,7 @@
 package io.github.hwanggwiman.newsaggregator.controller;
 
 import io.github.hwanggwiman.newsaggregator.service.source.DuplicateSourceUrlException;
+import io.github.hwanggwiman.newsaggregator.service.source.HtmlSelectorsNotAllowedException;
 import io.github.hwanggwiman.newsaggregator.service.source.SourceNotFoundException;
 import io.github.hwanggwiman.newsaggregator.service.source.UnsupportedSourceTypeException;
 import java.util.List;
@@ -41,6 +42,14 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(DuplicateSourceUrlException.class)
     public ProblemDetail handleDuplicateUrl(DuplicateSourceUrlException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+    }
+
+    /** 요청 검증으로는 알 수 없는(현재 소스 유형을 봐야 하는) 필드 오류. 검증 실패와 같은 errors 형식으로 알려 준다. */
+    @ExceptionHandler(HtmlSelectorsNotAllowedException.class)
+    public ProblemDetail handleHtmlSelectorsNotAllowed(HtmlSelectorsNotAllowedException e) {
+        ProblemDetail body = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "입력값이 올바르지 않습니다");
+        body.setProperty("errors", List.of(new FieldViolation("html", e.getMessage())));
+        return body;
     }
 
     @ExceptionHandler(UnsupportedSourceTypeException.class)

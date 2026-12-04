@@ -4,10 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.hwanggwiman.newsaggregator.TestcontainersConfiguration;
 import io.github.hwanggwiman.newsaggregator.config.CollectorSchedulerConfig;
+import io.github.hwanggwiman.newsaggregator.domain.HtmlSelectors;
 import io.github.hwanggwiman.newsaggregator.domain.Source;
 import io.github.hwanggwiman.newsaggregator.domain.SourceType;
-import io.github.hwanggwiman.newsaggregator.repository.ItemRepository;
+import io.github.hwanggwiman.newsaggregator.dto.HtmlSelectorsDto;
 import io.github.hwanggwiman.newsaggregator.dto.SourceUpdateRequest;
+import io.github.hwanggwiman.newsaggregator.repository.ItemRepository;
 import io.github.hwanggwiman.newsaggregator.repository.SourceRepository;
 import io.github.hwanggwiman.newsaggregator.service.source.SourceService;
 import io.github.hwanggwiman.newsaggregator.support.TestHttpServer;
@@ -52,6 +54,7 @@ class DispatcherIntegrationTest {
 
     private final TestHttpServer server = new TestHttpServer()
             .respondWithResource("/feed.xml", "application/rss+xml", "/feeds/collector-feed.xml")
+            .respondWithResource("/list/today", "text/html; charset=UTF-8", "/pages/news-list.html")
             .respond("/gone.xml", 404, "text/plain", new byte[0]);
 
     @AfterEach
@@ -75,7 +78,7 @@ class DispatcherIntegrationTest {
         Long okId = save("정상", SourceType.RSS, server.url("/feed.xml")).getId();
         Long goneId = save("404", SourceType.RSS, server.url("/gone.xml")).getId();
         // 아직 Adapter가 없는 유형: 예상 못 한 오류도 실패로 기록되고 다른 소스 수집은 계속돼야 한다.
-        Long htmlId = save("HTML", SourceType.HTML, server.url("/page.html")).getId();
+        Long apiId = save("API", SourceType.API, server.url("/api.json")).getId();
         Source disabled = save("꺼짐", SourceType.RSS, server.url("/feed.xml?disabled"));
         disabled.disable();
         sourceRepository.save(disabled);
@@ -99,9 +102,9 @@ class DispatcherIntegrationTest {
         // 실패 1회: 주기(30분) × 2
         assertThat(gone.getNextFetchAt()).isBetween(before.plus(minutes(60)), after.plus(minutes(60)));
 
-        Source html = sourceRepository.findById(htmlId).orElseThrow();
-        assertThat(html.getConsecutiveFailures()).isEqualTo(1);
-        assertThat(html.getLastError()).contains("지원하지 않는 소스 유형");
+        Source api = sourceRepository.findById(apiId).orElseThrow();
+        assertThat(api.getConsecutiveFailures()).isEqualTo(1);
+        assertThat(api.getLastError()).contains("지원하지 않는 소스 유형");
     }
 
     /** 다음 수집 시각을 지나간 것으로 바꿔, 주기를 기다리지 않고 다시 수집 대상이 되게 한다. */
@@ -182,7 +185,7 @@ class DispatcherIntegrationTest {
      */
     private void changeUrlThenRespond(String path, AtomicLong sourceId, int status, byte[] body) {
         server.handle(path, exchange -> {
-            sourceService.update(sourceId.get(), new SourceUpdateRequest(null, server.url("/feed.xml"), null, null));
+            sourceService.update(sourceId.get(), new SourceUpdateRequest(null, server.url("/feed.xml"), null, null, null));
             exchange.getResponseHeaders().set("ETag", "\"old-url\"");
             TestHttpServer.send(exchange, status, "application/rss+xml", body);
         });
@@ -217,6 +220,69 @@ class DispatcherIntegrationTest {
         Source source = sourceRepository.findById(id.get()).orElseThrow();
         assertThat(source.getConsecutiveFailures()).isZero(); // 옛 URL의 실패를 새 URL의 실패로 세지 않음
         assertThat(source.getLastError()).isNull();
+    }
+
+    // ---- HTML 소스 ----
+
+    private static final HtmlSelectors SELECTORS =
+            new HtmlSelectors("ul.news > li", "a.headline", null, "p.lead", "time", "Asia/Seoul");
+
+    @Test
+    void collectsHtmlSource() {
+        Long id = sourceRepository.save(
+                new Source("HTML", SourceType.HTML, server.url("/list/today"), SELECTORS)).getId();
+
+        assertThat(dispatcher.dispatchDue()).isEqualTo(new DispatchResult(1, 1, 0));
+
+        // 기사 요소 4개 중 링크 없는 하나는 Normalizer가 건너뛴다. 제목의 &amp;는 Normalizer가 &로 바꾼다.
+        assertThat(jdbcTemplate.queryForList("select title from item", String.class))
+                .containsExactlyInAnyOrder("첫 번째 & 기사", "두 번째 기사", "상대 경로 기사");
+        assertThat(jdbcTemplate.queryForObject(
+                "select url from item where title = '상대 경로 기사'", String.class))
+                .isEqualTo(server.url("/list/detail/4"));
+        assertThat(jdbcTemplate.queryForObject(
+                "select summary from item where title = '첫 번째 & 기사'", String.class))
+                .isEqualTo("첫 기사 요약");
+        assertThat(sourceRepository.findById(id).orElseThrow().getConsecutiveFailures()).isZero();
+    }
+
+    @Test
+    void noMatchingItemsIsRecordedAsFailure() {
+        HtmlSelectors wrong = new HtmlSelectors("div.article-list > article", null, null, null, null, null);
+        Long id = sourceRepository.save(new Source("HTML", SourceType.HTML, server.url("/list/today"), wrong)).getId();
+
+        assertThat(dispatcher.dispatchDue()).isEqualTo(new DispatchResult(1, 0, 1));
+
+        Source source = sourceRepository.findById(id).orElseThrow();
+        assertThat(source.getConsecutiveFailures()).isEqualTo(1);
+        assertThat(source.getLastError()).contains("AdapterException").contains("div.article-list > article");
+        assertThat(itemRepository.count()).isZero();
+    }
+
+    /**
+     * 페이지를 응답하기 직전에 API로 선택자를 바꾼다. 받은 결과는 옛 선택자로 해석한 것이므로 기록하지 않는다.
+     * 기록하면 옛 ETag가 남아, 다음 요청이 304를 받고 새 선택자는 페이지가 바뀔 때까지 적용되지 않는다.
+     */
+    @Test
+    void resultForPreviousSelectorsIsNotRecorded() {
+        AtomicLong id = new AtomicLong();
+        HtmlSelectorsDto changed = new HtmlSelectorsDto("ul.news li", "a.headline", null, null, null, null);
+        server.handle("/changing.html", exchange -> {
+            sourceService.update(id.get(), new SourceUpdateRequest(null, null, null, null, changed));
+            exchange.getResponseHeaders().set("ETag", "\"old-selectors\"");
+            TestHttpServer.send(exchange, 200, "text/html", TestHttpServer.readResource("/pages/news-list.html"));
+        });
+        id.set(sourceRepository.save(
+                new Source("HTML", SourceType.HTML, server.url("/changing.html"), SELECTORS)).getId());
+        Instant before = Instant.now();
+
+        dispatcher.dispatchDue();
+
+        Source source = sourceRepository.findById(id.get()).orElseThrow();
+        assertThat(source.getHtmlSelectors()).isEqualTo(changed.toDomain());
+        assertThat(source.getEtag()).isNull();
+        assertThat(source.getLastFetchedAt()).isNull();
+        assertThat(source.getNextFetchAt()).isBetween(before, Instant.now()); // 선택자를 바꿀 때 당긴 그대로
     }
 
     @Test

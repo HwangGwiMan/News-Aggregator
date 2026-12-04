@@ -54,6 +54,51 @@ Content-Type: application/json
 ### 지금 수집 → 202 Accepted. nextFetchAt이 지금으로 당겨지고 1분 안에 수집된다
 POST {{host}}/api/sources/1/fetch-now
 
+### HTML 소스 등록 (RSS가 없는 사이트): CSS 선택자로 기사를 찾는다. url과 선택자를 실제 사이트에 맞게 바꿔서 실행
+# 이용 약관이 수집을 허용하는 사이트만 등록할 것. JavaScript로 그리는 페이지는 수집할 수 없다(받은 HTML만 본다).
+# - itemSelector(필수): 기사 하나를 감싸는 요소. 나머지 선택자는 그 요소 안에서 찾는다
+# - linkSelector: 없으면 첫 a[href] / titleSelector: 없으면 링크의 글자 / summarySelector: 없으면 요약 없음
+# - publishedAtSelector: datetime/content 속성 또는 글자의 ISO-8601 값만 읽는다("3시간 전" 등은 무시)
+# - timeZone: 시간대 없는 시각(2026-12-04 10:00)을 해석할 시간대. 없으면 그런 값은 버린다
+# 선택자에 맞는 기사가 하나도 없으면 수집 실패로 기록된다(lastError 확인)
+POST {{host}}/api/sources
+Content-Type: application/json
+
+{
+  "name": "예제 뉴스",
+  "type": "HTML",
+  "url": "https://example.com/news",
+  "html": {
+    "itemSelector": "ul.news > li",
+    "linkSelector": "a.headline",
+    "summarySelector": "p.lead",
+    "publishedAtSelector": "time",
+    "timeZone": "Asia/Seoul"
+  }
+}
+
+### HTML 선택자 변경: 설정 전체를 바꾼다. 조건부 요청 값과 실패 기록이 초기화되고 바로 수집 대상이 된다
+PATCH {{host}}/api/sources/2
+Content-Type: application/json
+
+{
+  "html": {
+    "itemSelector": "div.article-list article",
+    "linkSelector": "h2 a"
+  }
+}
+
+### 오류 예시: HTML인데 html이 없음, 선택자 문법 오류, 모르는 시간대 → 400 (errors에 html, html.itemSelector 등)
+POST {{host}}/api/sources
+Content-Type: application/json
+
+{
+  "name": "예제 뉴스",
+  "type": "HTML",
+  "url": "https://example.com/news2",
+  "html": { "itemSelector": "ul >", "timeZone": "Mars/Base" }
+}
+
 ### 오류 예시: 검증 실패 → 400, errors에 틀린 필드 목록
 POST {{host}}/api/sources
 Content-Type: application/json
@@ -65,13 +110,13 @@ Content-Type: application/json
   "fetchIntervalMinutes": 4
 }
 
-### 오류 예시: 아직 수집할 수 없는 유형 → 400
+### 오류 예시: 아직 수집할 수 없는 유형(API) → 400
 POST {{host}}/api/sources
 Content-Type: application/json
 
 {
-  "name": "HTML 소스",
-  "type": "HTML",
+  "name": "API 소스",
+  "type": "API",
   "url": "https://example.com/"
 }
 

@@ -1,5 +1,6 @@
 package io.github.hwanggwiman.newsaggregator.service.collector.adapter;
 
+import io.github.hwanggwiman.newsaggregator.domain.Source;
 import io.github.hwanggwiman.newsaggregator.domain.SourceType;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchResult;
 import io.github.hwanggwiman.newsaggregator.service.collector.model.RawArticle;
@@ -17,7 +18,9 @@ public interface SourceAdapter {
     /**
      * 값의 검증과 정리는 하지 않는다(Normalizer의 일). 꺼낸 값을 그대로 담는다.
      *
-     * @throws AdapterException 원본 형식이 깨져 읽을 수 없을 때
+     * @param source  수집하는 소스. 소스별 설정(HTML 선택자)과 상대 링크의 기준 URL이 필요한 Adapter가 쓴다
+     * @param fetched Fetcher가 받은 응답
+     * @throws AdapterException 원본 형식이 깨져 읽을 수 없거나 기사를 찾을 수 없을 때
      */
-    List<RawArticle> adapt(FetchResult fetched);
+    List<RawArticle> adapt(Source source, FetchResult fetched);
 }
