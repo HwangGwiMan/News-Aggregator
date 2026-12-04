@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { takeFlash } from '@/composables/flash'
 import { describeError } from '@/api/client'
 import { useSourceActions } from '@/composables/useSourceActions'
 import { useSources } from '@/composables/useSources'
@@ -8,6 +9,12 @@ import SourceCard from '@/components/SourceCard.vue'
 const { sources, loading, error, loaded, reload, replace } = useSources()
 // 버튼 요청의 응답(바뀐 소스)으로 그 행만 바꾼다.
 const actions = useSourceActions(replace)
+
+// 등록/수정 화면에서 저장하고 넘어왔으면 그 결과 안내를 한 번 보여 준다.
+const flash = takeFlash()
+const flashEl = ref<HTMLElement>()
+// 화면이 바뀌어도 포커스는 그대로라서, 안내로 옮겨 화면 낭독기가 결과를 읽게 한다.
+onMounted(() => flashEl.value?.focus())
 
 function refresh(): void {
   actions.clearMessages()
@@ -24,10 +31,14 @@ const errorMessage = computed(() => (error.value ? describeError(error.value) : 
 <template>
   <div class="toolbar">
     <h2>소스 관리</h2>
-    <button type="button" :disabled="loading || actions.busy.value" @click="refresh">
-      {{ loading ? '불러오는 중…' : '새로 고침' }}
-    </button>
+    <div class="toolbar-actions">
+      <RouterLink :to="{ name: 'source-new' }" class="add">소스 추가</RouterLink>
+      <button type="button" :disabled="loading || actions.busy.value" @click="refresh">
+        {{ loading ? '불러오는 중…' : '새로 고침' }}
+      </button>
+    </div>
   </div>
+  <p v-if="flash" ref="flashEl" class="flash" role="status" tabindex="-1">{{ flash }}</p>
 
   <section :aria-busy="loading">
     <SourceCard
@@ -59,6 +70,28 @@ const errorMessage = computed(() => (error.value ? describeError(error.value) : 
   gap: 0.75rem;
   padding: 0.75rem 0;
   border-bottom: 1px solid var(--color-border);
+}
+
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.add {
+  color: var(--color-accent);
+}
+
+.flash {
+  margin: 0.75rem 0 0;
+  padding: 0.5rem 0.75rem;
+  color: var(--color-success);
+  border: 1px solid currentColor;
+  border-radius: 6px;
+}
+
+.flash:focus {
+  outline: none;
 }
 
 h2 {

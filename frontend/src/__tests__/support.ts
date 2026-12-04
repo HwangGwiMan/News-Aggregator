@@ -52,6 +52,7 @@ export function source(
     name,
     type: 'RSS',
     url: `https://source${id}.example.com/rss`,
+    html: null,
     enabled,
     fetchIntervalMinutes: 30,
     nextFetchAt: '2026-12-04T02:00:00Z',
@@ -117,6 +118,33 @@ export function stubServer(handlers: {
   })
   vi.stubGlobal('fetch', fetch)
   return fetch
+}
+
+export interface ApiCall {
+  method: string
+  /** 쿼리를 포함한 요청 주소 */
+  path: string
+  /** 보낸 JSON 본문(파싱한 값). 없으면 undefined */
+  body: unknown
+}
+
+/**
+ * 메서드·경로를 보고 응답하는 가짜 서버. 등록/수정처럼 같은 경로에 GET·POST·PATCH가 섞일 때 쓴다.
+ * 받은 요청은 calls에 순서대로 쌓인다.
+ */
+export function stubApi(handler: (call: ApiCall) => Response | Promise<Response>) {
+  const calls: ApiCall[] = []
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+    const call: ApiCall = {
+      method: init?.method ?? 'GET',
+      path: String(input),
+      body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+    }
+    calls.push(call)
+    return handler(call)
+  })
+  vi.stubGlobal('fetch', fetch)
+  return calls
 }
 
 /** 기사 목록 요청들의 쿼리. 페이지 크기(size)는 화면마다 고정이라 빼고 비교한다 (소스 목록 요청도 뺀다) */

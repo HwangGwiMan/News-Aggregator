@@ -1,12 +1,21 @@
 import { createRouter, createWebHistory, type RouterHistory, type RouteRecordRaw } from 'vue-router'
 import ItemsView from '@/views/ItemsView.vue'
 import SourcesView from '@/views/SourcesView.vue'
+import SourceFormView from '@/views/SourceFormView.vue'
 import NotFoundView from '@/views/NotFoundView.vue'
 
 export const routes: RouteRecordRaw[] = [
   // 기사 목록. 선택한 소스는 주소에 남긴다: /?sourceId=3
   { path: '/', name: 'items', component: ItemsView },
-  { path: '/sources', name: 'sources', component: SourcesView },
+  // 소스 화면들을 /sources 아래에 묶는다. 등록/수정 화면에서도 상단 메뉴의 "소스 관리"가 활성으로 보인다.
+  {
+    path: '/sources',
+    children: [
+      { path: '', name: 'sources', component: SourcesView },
+      { path: 'new', name: 'source-new', component: SourceFormView },
+      { path: ':id/edit', name: 'source-edit', component: SourceFormView },
+    ],
+  },
   { path: '/:pathMatch(.*)*', name: 'not-found', component: NotFoundView },
 ]
 
