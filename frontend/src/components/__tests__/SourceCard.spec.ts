@@ -1,8 +1,17 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, RouterLinkStub } from '@vue/test-utils'
 import SourceCard from '../SourceCard.vue'
+import type { SourceRowState } from '@/composables/useSourceActions'
 import { source } from '@/__tests__/support'
 import { formatDateTime } from '@/utils/formatTime'
+
+// "다음 수집"은 현재 시각과 비교하므로 시각을 고정한다. 타이머는 그대로 두고 Date만 바꾼다.
+beforeEach(() => {
+  vi.useFakeTimers({ now: new Date('2026-12-04T01:30:00Z'), toFake: ['Date'] })
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 // RouterLinkStub: 라우터 없이 RouterLink가 받은 to 값만 확인한다.
 function mountCard(...args: Parameters<typeof source>) {
@@ -11,6 +20,20 @@ function mountCard(...args: Parameters<typeof source>) {
     global: { stubs: { RouterLink: RouterLinkStub } },
   })
 }
+
+function mountWithState(enabled: boolean, state: Partial<SourceRowState> = {}, locked = false) {
+  return mount(SourceCard, {
+    props: {
+      source: source(1, '경향', enabled),
+      state: { busy: null, error: null, notice: null, ...state },
+      locked,
+    },
+    global: { stubs: { RouterLink: RouterLinkStub } },
+  })
+}
+
+const button = (wrapper: { findAll: ReturnType<typeof mountCard>['findAll'] }, label: string) =>
+  wrapper.findAll('button').find((b) => b.attributes('aria-label') === label)!
 
 const field = (wrapper: ReturnType<typeof mountCard>, label: string) => {
   const dts = wrapper.findAll('dt')
@@ -43,6 +66,12 @@ describe('SourceCard', () => {
       '2026-12-04T02:30:00Z',
     )
     expect(wrapper.get('.status').text()).toBe('정상')
+  })
+
+  it('켜져 있고 다음 수집 시각이 지났으면 "곧 수집"으로 보여 준다', () => {
+    const wrapper = mountCard(1, '뉴스', true, { nextFetchAt: '2026-12-04T01:29:00Z' })
+
+    expect(field(wrapper, '다음 수집').text()).toBe('곧 수집 (1분 안)')
   })
 
   it('아직 수집 전이면 "아직 없음"과 "수집 대기"를 보여 준다', () => {
@@ -80,5 +109,56 @@ describe('SourceCard', () => {
     expect(link.attributes('rel')).toBe('noopener noreferrer')
     expect(field(bad, '주소').find('a').exists()).toBe(false)
     expect(field(bad, '주소').text()).toBe('javascript:alert(1)')
+  })
+
+  describe('버튼', () => {
+    it('켜진 소스는 "끄기"와 "지금 수집". 이름표에 소스 이름이 들어간다', async () => {
+      const wrapper = mountWithState(true)
+
+      await button(wrapper, '경향 끄기').trigger('click')
+      await button(wrapper, '경향 지금 수집').trigger('click')
+
+      expect(wrapper.emitted()).toHaveProperty('toggle-enabled')
+      expect(wrapper.emitted()).toHaveProperty('fetch-now')
+      expect(button(wrapper, '경향 끄기').text()).toBe('끄기')
+      expect(wrapper.find('.hint').exists()).toBe(false)
+    })
+
+    it('꺼진 소스는 "켜기"만 누를 수 있고, 지금 수집은 막고 이유를 알린다', () => {
+      const wrapper = mountWithState(false)
+
+      const fetchNow = button(wrapper, '경향 지금 수집')
+      expect(button(wrapper, '경향 켜기').attributes('disabled')).toBeUndefined()
+      expect(fetchNow.attributes('disabled')).toBeDefined()
+      const hint = wrapper.get('.hint')
+      expect(hint.text()).toBe('꺼진 소스는 수집하지 않습니다')
+      expect(fetchNow.attributes('aria-describedby')).toBe(hint.attributes('id'))
+    })
+
+    it('처리 중이면 그 행의 버튼을 모두 막고 진행 중임을 보여 준다', () => {
+      const wrapper = mountWithState(true, { busy: 'toggle' })
+
+      const toggle = button(wrapper, '경향 처리 중…')
+      expect(toggle.text()).toBe('처리 중…')
+      expect(toggle.attributes('disabled')).toBeDefined()
+      expect(button(wrapper, '경향 지금 수집').attributes('disabled')).toBeDefined()
+    })
+
+    it('목록을 다시 받는 중(locked)에도 버튼을 막는다', () => {
+      const wrapper = mountWithState(true, {}, true)
+
+      expect(wrapper.findAll('button').every((b) => b.attributes('disabled') !== undefined)).toBe(
+        true,
+      )
+    })
+
+    it('안내와 오류를 보여 준다. 오류는 alert로 알린다', () => {
+      const ok = mountWithState(true, { notice: '1분 안에 수집됩니다.' })
+      const failed = mountWithState(true, { error: '서버에 연결할 수 없습니다.' })
+
+      expect(ok.get('.result .notice').text()).toBe('1분 안에 수집됩니다.')
+      expect(failed.get('.result [role="alert"]').text()).toBe('서버에 연결할 수 없습니다.')
+      expect(ok.get('.result').attributes('aria-live')).toBe('polite')
+    })
   })
 })

@@ -65,4 +65,17 @@ describe('useSources', () => {
 
     expect(requests[0]!.signal?.aborted).toBe(true)
   })
+
+  it('replace는 같은 id의 행만 응답으로 바꾼다', async () => {
+    const { state, requests } = setup()
+    requests[0]!.respond(jsonResponse([source(1, '하나'), source(2, '둘')]))
+    await flushPromises()
+
+    state.replace(source(2, '둘', false))
+
+    expect(state.sources.value.map((s) => [s.name, s.enabled])).toEqual([
+      ['하나', true],
+      ['둘', false],
+    ])
+  })
 })

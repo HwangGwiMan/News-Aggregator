@@ -37,8 +37,13 @@ export function useSources() {
     }
   }
 
+  /** 수정 요청의 응답(바뀐 소스)으로 그 행만 바꾼다. 목록 전체를 다시 받지 않아도 된다 */
+  function replace(updated: SourceResponse): void {
+    sources.value = sources.value.map((s) => (s.id === updated.id ? updated : s))
+  }
+
   void reload()
   onScopeDispose(() => inFlight?.abort())
 
-  return { sources, loading, error, loaded, reload }
+  return { sources, loading, error, loaded, reload, replace }
 }

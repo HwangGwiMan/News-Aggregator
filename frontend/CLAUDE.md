@@ -47,6 +47,11 @@
 - 소스 필터 목록은 `GET /api/sources`. 이름순이고 꺼진 소스도 "(꺼짐)"을 붙여 보여 준다 (그동안 수집한 기사가 있으므로)
   - 소스 목록을 못 불러와도 기사 목록("전체")은 그대로 보여 준다
   - 목록에 없는 소스가 선택돼 있으면(주소로 들어온 없는 id) "소스 #id"로 보여 준다. 선택이 말없이 "전체"로 바뀌어 보이지 않게
+- 상태를 바꾸는 요청은 `client.ts`의 `sendJson(method, path, body?)`. 오류 처리는 `getJson`과 같다(공통 `request`)
+  - 본문이 있을 때만 `Content-Type: application/json`을 붙인다 (`fetch-now`처럼 본문 없는 POST에는 붙이지 않음)
+- 소스 수정(`PATCH /api/sources/{id}`)은 **바꿀 필드만** 보낸다. 빠진 필드는 서버가 그대로 둔다 (`SourceUpdateRequest`의 필드는 모두 선택)
+- 지금 수집(`POST /api/sources/{id}/fetch-now`, 202)은 다음 수집 시각을 당기기만 한다. 실제 수집은 백엔드 Dispatcher가 1분 안에 한다
+  - **꺼진 소스에 보내면 202를 받지만 수집되지 않는다** (Dispatcher는 켜진 소스만 고름). 그래서 화면에서 버튼을 막는다
 - 소스 목록(`useSources`)은 화면마다 따로 불러온다 (기사 목록의 필터, 소스 관리). 함께 쓰는 상태 저장소(Pinia)는 아직 두지 않는다
 
 ## 주소(라우트) 규칙
@@ -71,7 +76,18 @@
 - 로딩 중, 빈 목록, 오류 상태를 각각 보여 준다. 오류가 나면 다시 시도할 수 있게 한다
 - 상단 메뉴(`App.vue`)는 `RouterLink`. 지금 화면은 vue-router가 붙이는 `aria-current="page"`로 표시한다 (스크린 리더도 같은 정보를 읽음)
 - 소스 상태 (`utils/sourceStatus.ts`, 위에서부터 먼저 맞는 것): 꺼짐(`enabled=false`) → 실패 중 n회 연속(`consecutiveFailures>0`) → 수집 대기(`lastFetchedAt=null`) → 정상
-  - 마지막 오류(`lastError`)는 값이 있을 때만 보여 준다 (수집에 성공하면 서버가 지운다). 수집 주기는 "1시간 30분"처럼 (`utils/formatInterval.ts`)
+  - 마지막 오류(`lastError`)는 값이 있을 때만 보여 준다 (수집에 성공하면 서버가 지운다).
+- 다음 수집: 꺼져 있으면 "꺼져 있음", 켜져 있고 시각이 이미 지났으면 "곧 수집 (1분 안)"(`isFetchDue`), 아니면 시각
+  - 지금 수집 직후나 오래 꺼 두었다 다시 켠 소스는 지난 시각이 되는데, 그대로 보여 주면 헷갈린다
+- 소스 행의 버튼(켜기/끄기, 지금 수집, `useSourceActions`):
+  - 화면은 **서버 응답으로만** 바꾼다(`useSources.replace`). 낙관적 갱신(먼저 바꾸고 실패하면 되돌리기)은 하지 않는다. 버튼 하나 누르고 기다리는 화면이라 단순한 쪽이 낫다
+  - 상태(진행 중, 오류, 안내)는 행마다 따로. 처리 중인 행은 두 버튼을 모두 막고(두 번 누르기·요청 엇갈림 방지), 다른 행은 계속 쓸 수 있다
+  - 버튼이 처리 중이면 "새로 고침"을, 목록을 받는 중이면 버튼을 막는다. 늦게 도착한 목록이 방금 바꾼 행을 옛 값으로 덮지 않게
+  - 새로 고침하면 이전 안내·오류는 지운다. 화면을 떠나면 기다리던 응답은 버린다(abort)
+  - 꺼진 소스의 "지금 수집"은 막고 "꺼진 소스는 수집하지 않습니다"를 `aria-describedby`로 연결한다
+  - 끄기 확인창은 두지 않는다 (다시 켜면 되는 동작)
+- 같은 글자의 버튼이 여러 행에 있으면 `aria-label`에 대상 이름을 넣는다 ("경향 끄기"). 스크린 리더로 버튼만 훑어도 구분된다
+- 결과 안내 영역(`aria-live="polite"`)은 늘 두고 내용만 바꾼다. 영역이 내용과 함께 생기면 스크린 리더가 읽지 않을 수 있다. 오류는 `role="alert"` 수집 주기는 "1시간 30분"처럼 (`utils/formatInterval.ts`)
 
 ## 코드 작성 규칙
 - 컴포넌트는 `<script setup lang="ts">`. 컴포넌트 파일 이름은 PascalCase (`ItemList.vue`)
@@ -93,7 +109,7 @@ frontend/
     ├── assets/main.css           # 색 변수, 기본 글꼴
     ├── api/                      # client.ts(getJson, ApiError, NetworkError), items.ts, sources.ts, types.ts
     ├── components/               # ItemList.vue(상태별 화면), ItemCard.vue(기사 하나), SourceFilter.vue, SourceCard.vue(소스 하나)
-    ├── composables/              # useItems.ts(기사 목록, 페이지, 요청 취소), useSources.ts(소스 목록)
+    ├── composables/              # useItems.ts(기사 목록, 페이지, 요청 취소), useSources.ts(소스 목록), useSourceActions.ts(행별 켜기/끄기·지금 수집)
     ├── utils/                    # formatTime, formatInterval, sourceStatus, query, url (순수 함수)
     └── __tests__/                # App.spec.ts(메뉴 이동), support.ts(테스트 도우미: 가짜 fetch·서버, 예시 데이터, mountApp)
 ```
@@ -104,7 +120,8 @@ frontend/
 ## 테스트
 - 컴포넌트: 마운트해서 사용자가 보는 결과를 확인한다 (보이는 글자, 링크 속성, 상태별 화면). 내부 구현(변수 값)을 직접 검사하지 않는다
 - API 호출은 실제 서버 없이 `fetch`를 가짜로 바꿔(`vi.stubGlobal`) 테스트한다. ProblemDetail 오류, 네트워크 오류도 테스트한다
-  - 응답 순서가 중요한 테스트(늦게 온 응답 등)는 `support.ts`의 `controllableFetch`로 응답 시점을 테스트가 정한다. 시간(`setTimeout`)으로 맞추지 않는다
+  - 응답 순서가 중요한 테스트(늦게 온 응답, 처리 중 화면 등)는 `support.ts`의 `controllableFetch`로 응답 시점을 테스트가 정한다. 시간(`setTimeout`)으로 맞추지 않는다. 요청마다 `method`, `body`(JSON 파싱)도 남는다
+- 현재 시각에 따라 표시가 바뀌는 테스트는 `vi.useFakeTimers({ now, toFake: ['Date'] })`로 `Date`만 고정한다 (타이머까지 바꾸면 `flushPromises` 등이 멈출 수 있다)
 - `<select>`에서 `:value="null"` 옵션은 `value` 속성이 없어서 `setValue('')`로 고를 수 없다. 테스트에서는 `selectedIndex`를 바꾸고 `change`를 보낸다
 - 화면(`views/`)과 주소 동작은 `support.ts`의 `mountApp(path)`로 실제 라우터(메모리 history)와 App 전체를 띄워 확인한다. 라우터를 가짜로 바꾸지 않는다
   - 링크만 그리는 작은 컴포넌트(`SourceCard`)는 `RouterLinkStub`으로 충분하다
@@ -131,11 +148,11 @@ frontend/
 - 완료:
   - 기사 목록 뷰어 1단계: `create-vue` 프로젝트 + Vite 프록시, 최신순 목록, "더 보기", 소스 필터, 로딩/빈 목록/오류 상태, 다크 모드
   - Vue Router + 선택한 소스를 주소(`?sourceId=`)에 유지 + 소스 관리 화면(읽기 전용 목록: 상태, 주기, 마지막/다음 수집, 마지막 오류)
+  - 소스 켜기/끄기, 지금 수집 (행별 진행 중/오류/안내)
 - 진행 중: 소스 관리 화면 (PR 3개로 나눔)
-  - 다음: 켜기/끄기(PATCH `{enabled}`)와 지금 수집(POST, 202 → "1분 안에 수집됩니다"). 서버 응답으로만 화면을 바꾸고(낙관적 갱신 없음) 행마다 진행 중/오류 표시
-  - 그다음: 등록/수정 폼 (하나의 폼 공유, 브라우저 검증 + 서버 `errors`를 필드별로, 409는 URL 칸에. PATCH는 바뀐 필드만, URL을 바꾸면 수집 기록이 초기화된다고 안내. 유형은 RSS만 선택 가능. 삭제 버튼 없음)
+  - 다음: 등록/수정 폼 (하나의 폼 공유, 브라우저 검증 + 서버 `errors`를 필드별로, 409는 URL 칸에. PATCH는 바뀐 필드만, URL을 바꾸면 수집 기록이 초기화된다고 안내. 유형은 RSS만 선택 가능. 삭제 버튼 없음)
 - 다음 작업 후보 (미정):
-  - 기사 검색 (백엔드 API가 생기면)
+  - 기사 검색 화면: 백엔드 API는 준비됨 (`GET /api/items?q=`, #17. 공백으로 나눈 단어 모두 포함, 최대 100자·5단어, 넘으면 400 `errors`에 `q`). 검색어도 주소(`?q=`)에 남기는 방향
 - 나중에 정할 것:
   - 배포 방식: Spring 정적 리소스로 넣어 jar 하나로 배포 vs 따로 배포 (`./gradlew build`에 프론트 빌드를 묶을지도 이때 결정. 정해지면 백엔드 세션에 요청)
     - 어느 쪽이든 `createWebHistory` 때문에 `/api`가 아닌 알 수 없는 경로는 `index.html`로 돌려주는 설정이 필요하다 (SPA fallback)

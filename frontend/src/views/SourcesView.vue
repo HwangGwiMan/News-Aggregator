@@ -1,10 +1,18 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { describeError } from '@/api/client'
+import { useSourceActions } from '@/composables/useSourceActions'
 import { useSources } from '@/composables/useSources'
 import SourceCard from '@/components/SourceCard.vue'
 
-const { sources, loading, error, loaded, reload } = useSources()
+const { sources, loading, error, loaded, reload, replace } = useSources()
+// 버튼 요청의 응답(바뀐 소스)으로 그 행만 바꾼다.
+const actions = useSourceActions(replace)
+
+function refresh(): void {
+  actions.clearMessages()
+  void reload()
+}
 
 // 기사 화면의 필터와 같은 순서(이름순)로 보여 준다.
 const sortedSources = computed(() =>
@@ -16,18 +24,26 @@ const errorMessage = computed(() => (error.value ? describeError(error.value) : 
 <template>
   <div class="toolbar">
     <h2>소스 관리</h2>
-    <button type="button" :disabled="loading" @click="reload">
+    <button type="button" :disabled="loading || actions.busy.value" @click="refresh">
       {{ loading ? '불러오는 중…' : '새로 고침' }}
     </button>
   </div>
 
   <section :aria-busy="loading">
-    <SourceCard v-for="source in sortedSources" :key="source.id" :source="source" />
+    <SourceCard
+      v-for="source in sortedSources"
+      :key="source.id"
+      :source="source"
+      :state="actions.stateOf(source.id)"
+      :locked="loading"
+      @toggle-enabled="actions.toggleEnabled(source)"
+      @fetch-now="actions.fetchNow(source)"
+    />
 
     <div class="status" aria-live="polite">
       <div v-if="errorMessage" class="error" role="alert">
         <p>{{ errorMessage }}</p>
-        <button type="button" :disabled="loading" @click="reload">다시 시도</button>
+        <button type="button" :disabled="loading" @click="refresh">다시 시도</button>
       </div>
       <p v-else-if="loading && !loaded">불러오는 중…</p>
       <p v-else-if="loaded && sources.length === 0">등록된 소스가 없습니다.</p>

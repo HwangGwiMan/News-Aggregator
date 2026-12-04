@@ -28,3 +28,11 @@ export function sourceStatusLabel(source: SourceResponse): string {
       return '정상'
   }
 }
+
+/**
+ * 켜져 있고 다음 수집 시각이 이미 지났는지. 백엔드 Dispatcher가 1분마다 이런 소스를 골라 수집한다.
+ * "지금 수집" 직후나 오래 꺼 두었다 다시 켠 소스가 여기에 해당한다. 지난 시각을 그대로 보여 주면 헷갈리므로 "곧"으로 표시한다.
+ */
+export function isFetchDue(source: SourceResponse, now: number = Date.now()): boolean {
+  return source.enabled && Date.parse(source.nextFetchAt) <= now
+}

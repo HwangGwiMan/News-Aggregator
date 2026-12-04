@@ -1,8 +1,20 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
-import { jsonResponse, mountApp, problemResponse, source, stubServer } from '@/__tests__/support'
+import {
+  controllableFetch,
+  jsonResponse,
+  mountApp,
+  problemResponse,
+  source,
+  stubServer,
+} from '@/__tests__/support'
 
+// "다음 수집"이 현재 시각과 비교하므로 Date만 고정한다 (source()의 기본 다음 수집은 02:00).
+beforeEach(() => {
+  vi.useFakeTimers({ now: new Date('2026-12-04T01:30:00Z'), toFake: ['Date'] })
+})
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -66,5 +78,101 @@ describe('SourcesView', () => {
 
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     expect(names(wrapper)).toEqual(['뉴스'])
+  })
+
+  describe('켜기/끄기, 지금 수집', () => {
+    type Wrapper = Awaited<ReturnType<typeof mountApp>>['wrapper']
+    const button = (wrapper: Wrapper, label: string) =>
+      wrapper.findAll('button').find((b) => b.attributes('aria-label') === label)!
+    const card = (wrapper: Wrapper, name: string) =>
+      wrapper.findAll('article').find((a) => a.get('h3').text() === name)!
+    const refreshButton = (wrapper: Wrapper) => wrapper.get('.toolbar button')
+
+    /** 응답 시점을 테스트가 정하는 서버로 소스 관리 화면을 띄운다. 첫 목록은 바로 응답한다 */
+    async function setup() {
+      const { fetch, requests } = controllableFetch()
+      vi.stubGlobal('fetch', fetch)
+      const mounted = mountApp('/sources')
+      await flushPromises()
+      requests[0]!.respond(jsonResponse([source(1, '경향'), source(2, '한겨레')]))
+      const { wrapper } = await mounted
+      await flushPromises()
+      return { wrapper, requests }
+    }
+
+    it('끄기: 처리 중에는 그 행과 새로 고침을 막고, 응답으로 행을 바꾼다', async () => {
+      const { wrapper, requests } = await setup()
+
+      await button(wrapper, '경향 끄기').trigger('click')
+
+      expect(requests[1]).toMatchObject({
+        url: '/api/sources/1',
+        method: 'PATCH',
+        body: { enabled: false },
+      })
+      expect(button(wrapper, '경향 처리 중…').attributes('disabled')).toBeDefined()
+      expect(button(wrapper, '경향 지금 수집').attributes('disabled')).toBeDefined()
+      expect(refreshButton(wrapper).attributes('disabled')).toBeDefined()
+      // 다른 소스는 계속 조작할 수 있다.
+      expect(button(wrapper, '한겨레 끄기').attributes('disabled')).toBeUndefined()
+
+      requests[1]!.respond(jsonResponse(source(1, '경향', false)))
+      await flushPromises()
+
+      const row = card(wrapper, '경향')
+      expect(row.get('.status').text()).toBe('꺼짐')
+      expect(row.get('.result').text()).toBe('수집을 껐습니다.')
+      expect(button(wrapper, '경향 켜기').attributes('disabled')).toBeUndefined()
+      expect(button(wrapper, '경향 지금 수집').attributes('disabled')).toBeDefined()
+      expect(refreshButton(wrapper).attributes('disabled')).toBeUndefined()
+    })
+
+    it('지금 수집: 202 응답이면 "1분 안에 수집됩니다"와 "곧 수집"을 보여 준다', async () => {
+      const { wrapper, requests } = await setup()
+
+      await button(wrapper, '한겨레 지금 수집').trigger('click')
+      expect(button(wrapper, '한겨레 요청 중…').exists()).toBe(true)
+      expect(requests[1]).toMatchObject({ url: '/api/sources/2/fetch-now', method: 'POST' })
+
+      requests[1]!.respond(
+        jsonResponse(source(2, '한겨레', true, { nextFetchAt: '2026-12-04T01:30:00Z' }), 202),
+      )
+      await flushPromises()
+
+      const row = card(wrapper, '한겨레')
+      expect(row.get('.result').text()).toBe('1분 안에 수집됩니다.')
+      expect(row.text()).toContain('곧 수집 (1분 안)')
+    })
+
+    it('실패하면 그 행에만 오류를 보여 주고 행은 그대로 둔다', async () => {
+      const { wrapper, requests } = await setup()
+
+      await button(wrapper, '경향 끄기').trigger('click')
+      requests[1]!.fail(new TypeError('Failed to fetch'))
+      await flushPromises()
+
+      const row = card(wrapper, '경향')
+      expect(row.get('[role="alert"]').text()).toBe('서버에 연결할 수 없습니다.')
+      expect(row.get('.status').text()).toBe('수집 대기')
+      expect(button(wrapper, '경향 끄기').attributes('disabled')).toBeUndefined()
+      expect(card(wrapper, '한겨레').find('[role="alert"]').exists()).toBe(false)
+    })
+
+    it('새로 고침하면 안내를 지우고, 받는 동안에는 버튼을 막는다', async () => {
+      const { wrapper, requests } = await setup()
+      await button(wrapper, '경향 지금 수집').trigger('click')
+      requests[1]!.respond(jsonResponse(source(1, '경향'), 202))
+      await flushPromises()
+      expect(card(wrapper, '경향').get('.result').text()).toBe('1분 안에 수집됩니다.')
+
+      await refreshButton(wrapper).trigger('click')
+
+      expect(card(wrapper, '경향').get('.result').text()).toBe('')
+      expect(button(wrapper, '경향 끄기').attributes('disabled')).toBeDefined()
+
+      requests[2]!.respond(jsonResponse([source(1, '경향'), source(2, '한겨레')]))
+      await flushPromises()
+      expect(button(wrapper, '경향 끄기').attributes('disabled')).toBeUndefined()
+    })
   })
 })

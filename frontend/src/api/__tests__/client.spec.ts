@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, NetworkError, describeError, getJson, isAbortError } from '../client'
+import { ApiError, NetworkError, describeError, getJson, isAbortError, sendJson } from '../client'
 import { jsonResponse, problemResponse } from '@/__tests__/support'
 
 afterEach(() => {
@@ -139,5 +139,46 @@ describe('describeError', () => {
     expect(describeError(new Error('Cannot read properties of undefined'))).toBe(
       '알 수 없는 오류가 발생했습니다.',
     )
+  })
+})
+
+describe('sendJson', () => {
+  it('메서드와 JSON 본문, Content-Type을 보낸다', async () => {
+    const fetch = stubFetch(async () => jsonResponse({ id: 1 }))
+
+    await expect(sendJson('PATCH', '/api/sources/1', { enabled: false })).resolves.toEqual({
+      id: 1,
+    })
+
+    const [url, init] = fetch.mock.calls[0]!
+    const headers = new Headers(init?.headers)
+    expect(url).toBe('/api/sources/1')
+    expect(init?.method).toBe('PATCH')
+    expect(init?.body).toBe('{"enabled":false}')
+    expect(headers.get('Content-Type')).toBe('application/json')
+    expect(headers.get('Accept')).toContain('application/problem+json')
+  })
+
+  it('본문이 없으면 Content-Type도 보내지 않는다', async () => {
+    const fetch = stubFetch(async () => jsonResponse({ id: 1 }, 202))
+
+    await expect(sendJson('POST', '/api/sources/1/fetch-now')).resolves.toEqual({ id: 1 })
+
+    const init = fetch.mock.calls[0]![1]
+    expect(init?.body).toBeUndefined()
+    expect(new Headers(init?.headers).has('Content-Type')).toBe(false)
+  })
+
+  it('오류 응답과 네트워크 오류는 getJson과 같이 바꾼다', async () => {
+    stubFetch(async () => problemResponse(404, '소스를 찾을 수 없습니다: 9'))
+    const apiError = await sendJson('POST', '/api/sources/9/fetch-now').catch((e: unknown) => e)
+    expect(apiError).toBeInstanceOf(ApiError)
+    expect((apiError as ApiError).status).toBe(404)
+    expect((apiError as ApiError).message).toBe('소스를 찾을 수 없습니다: 9')
+
+    stubFetch(async () => {
+      throw new TypeError('Failed to fetch')
+    })
+    await expect(sendJson('PATCH', '/api/sources/1', {})).rejects.toBeInstanceOf(NetworkError)
   })
 })
