@@ -40,7 +40,6 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - HTML Adapter (RSS가 없는 사이트 수집)
   - 기사 검색 (제목/요약 키워드)
   - 운영 준비 (Dockerfile, 프로필별 설정)
-  - 스타일 통일: `/api/items`의 요청 검사(`ResponseStatusException`)와 컨트롤러 테스트(`MockMvc`)를 `/api/sources` 방식(Bean Validation, `MockMvcTester`)에 맞출지
 - 프론트엔드(Vue 3)는 별도 세션에서 진행 (아래 "프론트엔드 작업" 참고)
 
 ## 도메인 결정 사항
@@ -117,8 +116,8 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 인덱스(V4): `(display_at desc, id desc)`, `(source_id, display_at desc, id desc)`. 후자가 외래 키 조회도 맡으므로 V1의 `item_source_id_idx`는 삭제
   - 조건이 있을 때만 where 절을 붙이는 JPQL(`ItemListQueryImpl`). `(:p is null or ...)`로 합치지 않음(범용 실행 계획에서 인덱스 조건을 못 씀)
   - 결과는 JPQL `select new`로 `ItemListRow`(평평한 record)를 받아 서비스가 `ItemResponse`(소스는 `{id, name}`로 중첩)로 바꿈. join 한 번이라 N+1 없음
-  - `size`는 기본 20, 1~100. 범위 밖·해석 못 하는 커서·숫자가 아닌 값은 400. 없는 `sourceId`는 빈 목록
-  - 요청 값 검사와 400 변환은 컨트롤러(`ResponseStatusException`)에서. 서비스는 HTTP를 모른다
+  - `size`는 기본 20, 1~100. 범위 밖·해석 못 하는 커서·숫자가 아닌 값은 400(`errors`에 해당 필드). 없는 `sourceId`는 빈 목록. 빈 값(`?cursor=`, `?size=`)은 기본값
+  - 요청 값은 `dto/ItemListRequest`(record, `@Valid @ModelAttribute`)로 받아 검증: `@Min/@Max`(size), `@ItemCursorFormat`(커서, `ItemCursor.decode`로 판단). 서비스는 HTTP를 모른다
   - 시각은 UTC ISO-8601 문자열로 응답(`publishedAt`은 null일 수 있음, `collectedAt` = `created_at`, `displayAt`). 시간대 변환은 화면에서
   - 오류 응답은 ProblemDetail(`application/problem+json`, `ApiExceptionHandler`가 `ResponseStatusException`도 같은 형식으로 바꿈)
   - 화면 규칙: `summary`/`title`은 일반 텍스트이므로 Vue에서 `{{ }}`로만 출력하고 `v-html`은 쓰지 않는다. 원문 링크는 `rel="noopener noreferrer"`
@@ -132,6 +131,9 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - 오류 응답은 모두 `ProblemDetail`(RFC 9457, `application/problem+json`): `controller/ApiExceptionHandler`(`ResponseEntityExceptionHandler` 상속)
   - 서비스 예외는 HTTP를 모르는 일반 예외로 두고, 상태 코드는 `ApiExceptionHandler`에서만 정함
   - 검증 실패는 `errors: [{field, message}]`로 틀린 필드를 한 번에 알려 줌. 본문을 읽지 못하면(잘못된 JSON, 없는 enum 값) 파서 메시지를 숨기고 안내 문구로
+- 조회 조건(쿼리 파라미터)도 `@Valid @ModelAttribute` record로 받는다. 범위 오류·형식 오류·타입 변환 실패가 모두 같은 `errors` 형식으로 나옴 (`@RequestParam`에 제약을 직접 달면 오류 종류마다 예외가 갈라짐)
+  - record는 생성자로 값을 받으므로 타입 변환 실패가 하나라도 있으면 나머지 검증은 실행되지 않는다 (형식 오류가 먼저 보고됨)
+  - 타입 변환 실패 메시지는 내부 클래스 이름이 섞여 있어 "형식이 올바르지 않습니다"로 바꿈 (`ApiExceptionHandler`)
 - 입력 검증: 요청 record에 Bean Validation(`@Valid`). 숫자/길이 제한은 엔티티 상수(`Source.MAX_NAME_LENGTH` 등)를 그대로 써서 엔티티/DB 규칙과 맞춤. 엔티티 검사는 마지막 방어선으로 유지
   - 기본 검증 메시지는 요청의 `Accept-Language`/서버 로케일을 따름 (직접 만든 제약은 한국어 메시지)
 - 테스트: HTTP 계약은 `@WebMvcTest` + `@MockitoBean` 서비스 + `MockMvcTester`, 규칙은 `@SpringBootTest` + Testcontainers 통합 테스트
@@ -142,7 +144,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - 앱 실행: `./gradlew bootRun` (Windows: `gradlew.bat bootRun`)
 - 빌드+테스트: `./gradlew build` (테스트는 Testcontainers가 PostgreSQL을 직접 띄우므로 Docker 필요)
 - DB 접속 정보는 환경변수 `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`로 덮어쓸 수 있음
-- API 수동 테스트: 앱 실행 후 `http/sources.http`의 요청 실행 (소스 등록 → 1분 안에 자동 수집)
+- API 수동 테스트: 앱 실행 후 `http/sources.http`(소스 등록 → 1분 안에 자동 수집), `http/items.http`(기사 목록)의 요청 실행
 
 ## 구조
 - 기본 패키지: `io.github.hwanggwiman.newsaggregator`
@@ -160,7 +162,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
       - `dispatcher`: Dispatcher 단계 (`Dispatcher`, `SourceScheduleService`, `DispatchResult`)
   - `repository`: Spring Data JPA 리포지토리. 쿼리를 직접 조립해야 하면 조각 인터페이스 + `~Impl` 구현 (`ItemListQuery`/`ItemListQueryImpl`)
   - `domain`: JPA 엔티티
-  - `dto`: 요청/응답 등 계층 간 전달 객체. `dto/validation`: 직접 만든 검증 어노테이션(`@HttpUrl`)
+  - `dto`: 요청/응답 등 계층 간 전달 객체. `dto/validation`: 직접 만든 검증 어노테이션(`@HttpUrl`, `@ItemCursorFormat`)
   - `config`: 설정 클래스. 설정값은 `@ConfigurationProperties` record로 두고 `@ConfigurationPropertiesScan`이 등록
 - 마이그레이션: `src/main/resources/db/migration/V{번호}__{설명}.sql`
 - 테스트 지원: `support/TestHttpServer`(JDK 내장 HTTP 서버), `support/LockWaits`(동시성 테스트에서 잠금 대기를 `pg_stat_activity`로 확인), 테스트용 가짜 피드는 `src/test/resources/feeds/` (실제 기사를 복사하지 않음)

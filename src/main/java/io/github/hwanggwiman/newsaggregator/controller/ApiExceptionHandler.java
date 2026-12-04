@@ -10,6 +10,7 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -54,10 +55,19 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         ProblemDetail body = ex.getBody();
         body.setDetail("입력값이 올바르지 않습니다");
         List<FieldViolation> errors = ex.getBindingResult().getFieldErrors().stream()
-                .map(error -> new FieldViolation(error.getField(), error.getDefaultMessage()))
+                .map(ApiExceptionHandler::toViolation)
                 .toList();
         body.setProperty("errors", errors);
         return handleExceptionInternal(ex, body, headers, status, request);
+    }
+
+    /**
+     * 바인딩 실패(예: 숫자 자리에 "abc")는 스프링의 기본 메시지에 내부 클래스 이름이 섞여 있어(Failed to convert ...
+     * java.lang.Integer) 그대로 내보내지 않는다. 검증 실패는 제약에 적힌 메시지를 그대로 쓴다.
+     */
+    private static FieldViolation toViolation(FieldError error) {
+        String message = error.isBindingFailure() ? "형식이 올바르지 않습니다" : error.getDefaultMessage();
+        return new FieldViolation(error.getField(), message);
     }
 
     /**

@@ -27,7 +27,7 @@ public class ItemQueryService {
      *
      * @param sourceId 이 소스의 기사만. null이면 전체. 없는 소스면 빈 목록
      * @param after    앞 페이지가 준 커서. null이면 첫 페이지
-     * @param size     1~{@value #MAX_PAGE_SIZE}. 요청 값 검사는 컨트롤러가 하고, 여기서는 잘못된 호출만 막는다
+     * @param size     1~{@value #MAX_PAGE_SIZE}. 요청 값 검사는 dto.ItemListRequest가 하고, 여기서는 잘못된 호출만 막는다
      */
     @Transactional(readOnly = true)
     public ItemPageResponse list(Long sourceId, ItemCursor after, int size) {

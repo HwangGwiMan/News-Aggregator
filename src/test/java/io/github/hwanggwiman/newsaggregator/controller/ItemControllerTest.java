@@ -1,15 +1,11 @@
 package io.github.hwanggwiman.newsaggregator.controller;
 
-import static org.hamcrest.Matchers.containsString;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import io.github.hwanggwiman.newsaggregator.dto.ItemCursor;
 import io.github.hwanggwiman.newsaggregator.dto.ItemPageResponse;
@@ -19,98 +15,132 @@ import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.assertj.MockMvcTester;
+import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 /** HTTP 계층만: 요청 값 해석, 응답 JSON 모양, 잘못된 요청의 400. 조회 로직은 ItemQueryServiceTest가 본다. */
 @WebMvcTest(ItemController.class)
 class ItemControllerTest {
 
     @Autowired
-    MockMvc mvc;
+    MockMvcTester mvc;
 
     @MockitoBean
     ItemQueryService service;
 
+    private MvcTestResult getItems(String query) {
+        return mvc.get().uri("/api/items" + query).exchange();
+    }
+
+    /** 400 ProblemDetail이고, errors에 정확히 이 필드들이 들어 있는지. 서비스는 불리지 않아야 한다. */
+    private void assertInvalidFields(MvcTestResult result, String... fields) {
+        assertThat(result).hasStatus(HttpStatus.BAD_REQUEST)
+                .hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
+        assertThat(result).bodyJson().extractingPath("$.status").isEqualTo(400);
+        assertThat(result).bodyJson().extractingPath("$.errors[*].field").asArray()
+                .containsExactlyInAnyOrder((Object[]) fields);
+        verify(service, never()).list(any(), any(), anyInt());
+    }
+
     @Test
-    void returnsPageAsJson() throws Exception {
+    void returnsPageAsJson() {
         Instant collected = Instant.parse("2026-12-04T01:05:00Z");
         ItemResponse item = new ItemResponse(
                 7L, "제목", "https://example.com/a", "요약", null, null, collected, collected,
                 new ItemResponse.SourceRef(3L, "뉴스"));
-        when(service.list(null, null, ItemQueryService.DEFAULT_PAGE_SIZE))
-                .thenReturn(new ItemPageResponse(List.of(item), "NEXT"));
+        given(service.list(null, null, ItemQueryService.DEFAULT_PAGE_SIZE))
+                .willReturn(new ItemPageResponse(List.of(item), "NEXT"));
 
-        mvc.perform(get("/api/items"))
-                .andExpect(status().isOk())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.items[0].id").value(7))
-                .andExpect(jsonPath("$.items[0].title").value("제목"))
-                .andExpect(jsonPath("$.items[0].url").value("https://example.com/a"))
-                // 시각은 ISO-8601 문자열(UTC). 시간대 변환은 화면에서 한다.
-                .andExpect(jsonPath("$.items[0].collectedAt").value("2026-12-04T01:05:00Z"))
-                .andExpect(jsonPath("$.items[0].displayAt").value("2026-12-04T01:05:00Z"))
-                .andExpect(jsonPath("$.items[0].publishedAt").isEmpty())
-                .andExpect(jsonPath("$.items[0].source.id").value(3))
-                .andExpect(jsonPath("$.items[0].source.name").value("뉴스"))
-                .andExpect(jsonPath("$.nextCursor").value("NEXT"));
+        MvcTestResult result = getItems("");
+
+        assertThat(result).hasStatusOk().hasContentTypeCompatibleWith(MediaType.APPLICATION_JSON);
+        assertThat(result).bodyJson().extractingPath("$.items[0].id").isEqualTo(7);
+        assertThat(result).bodyJson().extractingPath("$.items[0].title").isEqualTo("제목");
+        assertThat(result).bodyJson().extractingPath("$.items[0].url").isEqualTo("https://example.com/a");
+        // 시각은 ISO-8601 문자열(UTC). 시간대 변환은 화면에서 한다.
+        assertThat(result).bodyJson().extractingPath("$.items[0].collectedAt").isEqualTo("2026-12-04T01:05:00Z");
+        assertThat(result).bodyJson().extractingPath("$.items[0].displayAt").isEqualTo("2026-12-04T01:05:00Z");
+        assertThat(result).bodyJson().extractingPath("$.items[0].publishedAt").isNull();
+        assertThat(result).bodyJson().extractingPath("$.items[0].source.id").isEqualTo(3);
+        assertThat(result).bodyJson().extractingPath("$.items[0].source.name").isEqualTo("뉴스");
+        assertThat(result).bodyJson().extractingPath("$.nextCursor").isEqualTo("NEXT");
     }
 
     @Test
-    void passesSourceIdCursorAndSize() throws Exception {
+    void passesSourceIdCursorAndSize() {
         ItemCursor cursor = new ItemCursor(Instant.parse("2026-12-04T01:00:00.5Z"), 42L);
-        when(service.list(3L, cursor, 50)).thenReturn(new ItemPageResponse(List.of(), null));
+        given(service.list(3L, cursor, 50)).willReturn(new ItemPageResponse(List.of(), null));
 
-        mvc.perform(get("/api/items")
-                        .param("sourceId", "3")
-                        .param("cursor", cursor.encode())
-                        .param("size", "50"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items").isEmpty())
-                .andExpect(jsonPath("$.nextCursor").isEmpty());
+        MvcTestResult result = getItems("?sourceId=3&cursor=" + cursor.encode() + "&size=50");
 
+        assertThat(result).hasStatusOk();
+        assertThat(result).bodyJson().extractingPath("$.items").asArray().isEmpty();
+        assertThat(result).bodyJson().extractingPath("$.nextCursor").isNull();
         verify(service).list(3L, cursor, 50);
     }
 
-    @Test
-    void blankCursorMeansFirstPage() throws Exception {
-        when(service.list(null, null, ItemQueryService.DEFAULT_PAGE_SIZE))
-                .thenReturn(new ItemPageResponse(List.of(), null));
+    @ParameterizedTest
+    @ValueSource(strings = {"?cursor=", "?size=", "?cursor=&size="})
+    void emptyValuesMeanDefaults(String query) {
+        given(service.list(null, null, ItemQueryService.DEFAULT_PAGE_SIZE))
+                .willReturn(new ItemPageResponse(List.of(), null));
 
-        mvc.perform(get("/api/items").param("cursor", "")).andExpect(status().isOk());
+        assertThat(getItems(query)).hasStatusOk();
+        verify(service).list(null, null, ItemQueryService.DEFAULT_PAGE_SIZE);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"1", "100"})
+    void acceptsSizeAtBounds(String size) {
+        given(service.list(any(), any(), anyInt())).willReturn(new ItemPageResponse(List.of(), null));
+
+        assertThat(getItems("?size=" + size)).hasStatusOk();
+        verify(service).list(null, null, Integer.parseInt(size));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"0", "-1", "101"})
-    void rejectsSizeOutOfRange(String size) throws Exception {
-        mvc.perform(get("/api/items").param("size", size))
-                .andExpect(status().isBadRequest())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-                .andExpect(jsonPath("$.status").value(400))
-                .andExpect(jsonPath("$.detail").value(containsString("size")));
-
-        verify(service, never()).list(any(), any(), anyInt());
+    void rejectsSizeOutOfRange(String size) {
+        assertInvalidFields(getItems("?size=" + size), "size");
     }
 
     @Test
-    void rejectsInvalidCursor() throws Exception {
-        mvc.perform(get("/api/items").param("cursor", "not-a-cursor!"))
-                .andExpect(status().isBadRequest())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-                .andExpect(jsonPath("$.detail").value(containsString("cursor")));
+    void rejectsInvalidCursor() {
+        MvcTestResult result = getItems("?cursor=not-a-cursor!");
 
-        verify(service, never()).list(any(), any(), anyInt());
+        assertInvalidFields(result, "cursor");
+        assertThat(result).bodyJson().extractingPath("$.errors[0].message").asString().contains("nextCursor");
     }
 
+    /** 타입 변환 실패도 같은 errors 형식으로. 스프링 기본 메시지(내부 클래스 이름 포함)는 내보내지 않는다. */
     @ParameterizedTest
-    @ValueSource(strings = {"size=abc", "sourceId=abc"})
-    void rejectsNonNumericParameters(String query) throws Exception {
-        mvc.perform(get("/api/items?" + query))
-                .andExpect(status().isBadRequest())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+    @CsvSource({"size=abc, size", "sourceId=abc, sourceId", "size=1.5, size"})
+    void rejectsNonNumericParameters(String query, String field) throws Exception {
+        MvcTestResult result = getItems("?" + query);
+
+        assertInvalidFields(result, field);
+        assertThat(result).bodyJson().extractingPath("$.errors[0].message").isEqualTo("형식이 올바르지 않습니다");
+        assertThat(result.getResponse().getContentAsString()).doesNotContain("java.lang");
+    }
+
+    @Test
+    void reportsAllValidationErrorsAtOnce() {
+        assertInvalidFields(getItems("?size=0&cursor=broken"), "size", "cursor");
+    }
+
+    /**
+     * record는 생성자로 값을 받으므로, 형식 오류(타입 변환 실패)가 하나라도 있으면 객체를 만들지 못해
+     * 나머지 검증(@Min, 커서 형식)은 실행되지 않는다. 형식 오류를 먼저 알려 주고, 고치면 다음 오류가 보인다.
+     */
+    @Test
+    void formatErrorsAreReportedBeforeValidationErrors() {
+        assertInvalidFields(getItems("?size=0&cursor=broken&sourceId=x"), "sourceId");
     }
 }
