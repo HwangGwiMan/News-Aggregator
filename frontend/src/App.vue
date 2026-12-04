@@ -1,42 +1,16 @@
-<script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { fetchSources } from '@/api/sources'
-import type { SourceResponse } from '@/api/types'
-import { useItems } from '@/composables/useItems'
-import ItemList from '@/components/ItemList.vue'
-import SourceFilter from '@/components/SourceFilter.vue'
-
-const sourceId = ref<number | null>(null)
-const { items, loading, error, loaded, hasMore, loadMore, retry } = useItems(sourceId)
-
-// 소스 목록은 필터에만 쓴다. 불러오지 못해도 기사 목록("전체")은 그대로 볼 수 있게 한다.
-const sources = ref<SourceResponse[]>([])
-const sourcesUnavailable = ref(false)
-
-onMounted(async () => {
-  try {
-    sources.value = await fetchSources()
-  } catch {
-    sourcesUnavailable.value = true
-  }
-})
-</script>
+<script setup lang="ts"></script>
 
 <template>
   <header class="app-header">
-    <h1>News Aggregator</h1>
-    <SourceFilter v-model="sourceId" :sources="sources" :unavailable="sourcesUnavailable" />
+    <h1><RouterLink to="/">News Aggregator</RouterLink></h1>
+    <!-- RouterLink는 지금 화면의 링크에 aria-current="page"를 붙인다. 화면 낭독기도 현재 위치를 알 수 있다. -->
+    <nav aria-label="주 메뉴">
+      <RouterLink to="/">기사</RouterLink>
+      <RouterLink to="/sources">소스 관리</RouterLink>
+    </nav>
   </header>
   <main>
-    <ItemList
-      :items="items"
-      :loading="loading"
-      :error="error"
-      :loaded="loaded"
-      :has-more="hasMore"
-      @load-more="loadMore"
-      @retry="retry"
-    />
+    <RouterView />
   </main>
 </template>
 
@@ -54,5 +28,32 @@ onMounted(async () => {
 h1 {
   margin: 0;
   font-size: 1.4rem;
+}
+
+h1 a {
+  color: inherit;
+  text-decoration: none;
+}
+
+nav {
+  display: flex;
+  gap: 1rem;
+}
+
+nav a {
+  color: var(--color-muted);
+  text-decoration: none;
+  padding-bottom: 0.15rem;
+  border-bottom: 2px solid transparent;
+}
+
+nav a:hover {
+  color: var(--color-text);
+}
+
+nav a[aria-current='page'] {
+  color: var(--color-text);
+  font-weight: 600;
+  border-bottom-color: var(--color-accent);
 }
 </style>

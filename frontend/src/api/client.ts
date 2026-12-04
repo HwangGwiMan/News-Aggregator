@@ -53,7 +53,12 @@ export function isAbortError(error: unknown): boolean {
 
 /** 화면에 보여 줄 오류 문구. 예상하지 못한 오류는 내부 메시지를 그대로 보여 주지 않는다. */
 export function describeError(error: unknown): string {
-  if (error instanceof ApiError || error instanceof NetworkError) {
+  if (error instanceof ApiError) {
+    // 검증 실패면 detail은 "입력값이 올바르지 않습니다"뿐이므로, 어느 값이 왜 틀렸는지 덧붙인다.
+    const fields = error.errors.map((e) => `${e.field}: ${e.message}`)
+    return fields.length > 0 ? `${error.message} (${fields.join(', ')})` : error.message
+  }
+  if (error instanceof NetworkError) {
     return error.message
   }
   return '알 수 없는 오류가 발생했습니다.'

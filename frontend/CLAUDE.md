@@ -17,11 +17,13 @@
 - TypeScript: API 응답 타입을 백엔드 dto와 맞춰 두면, 필드 이름을 틀리거나 null 처리를 빠뜨린 것을 컴파일 단계에서 잡는다
 - 테스트: Vitest + Vue Test Utils (jsdom)
 - 코드 검사: ESLint + Prettier (`create-vue` 기본 설정)
+- 라우터: Vue Router (`createWebHistory`, 주소에 `#`이 없는 방식). 화면이 기사 목록과 소스 관리 둘이 되어 도입
+  - 이 방식은 `/sources`를 새로 고치면 서버가 그 경로로 `index.html`을 돌려줘야 한다(SPA fallback). 개발 서버(Vite)는 자동으로 하고, 배포 때는 따로 설정해야 한다 ("나중에 정할 것" 참고)
+  - vue-router 5가 선택 의존성으로 적어 둔 `pinia`/`@pinia/colada`는 설치하지 않는다 (쓰지 않음)
 - 패키지 관리: npm. `package-lock.json`을 커밋하고, 설치는 `npm ci`로 해서 모두 같은 버전을 쓴다
 - Node.js: LTS 권장 (지금 26). 최소 버전은 `package.json`의 `engines` (`create-vue` 기본값)
   - npm 10.9(Node 22 기본)에서는 lockfile 없이 처음 설치할 때 npm 자체 오류(`Cannot read properties of null (reading 'edgesOut')`)가 난 적이 있다. lockfile이 있는 `npm ci`는 문제없다. 의존성을 추가·갱신할 때는 npm 11 이상을 쓴다
 - 처음에는 넣지 않는 것 (필요해지면 그때 결정):
-  - Vue Router: 화면이 기사 목록 하나뿐이다. 소스 관리 화면 등 두 번째 화면이 생기면 추가
   - Pinia: 여러 컴포넌트가 함께 쓰는 상태가 아직 없다. 컴포저블(`useXxx`)로 충분
   - axios: `fetch`로 충분하다. 공통 처리는 `src/api/client.ts` 한 곳에 둔다
   - UI 라이브러리/CSS 프레임워크: 화면이 작아서 컴포넌트별 `<style scoped>`로 시작
@@ -32,6 +34,7 @@
 - 시각은 UTC ISO-8601 문자열로 온다. 화면에 보일 때만 브라우저 시간대로 바꾼다 (`Intl.DateTimeFormat`)
 - 오류 응답은 모두 ProblemDetail(`application/problem+json`): `title`, `status`, `detail`, 검증 실패면 `errors: [{field, message}]`
   - `client.ts`가 2xx가 아닌 응답을 `ApiError`(status, problem, errors)로 바꿔 던진다. 화면은 메시지(`detail`)를 보여 준다 (`describeError`)
+  - 검증 실패는 `detail`이 "입력값이 올바르지 않습니다"뿐이라, `describeError`는 `errors`가 있으면 `(필드: 메시지, ...)`를 덧붙인다. 입력 폼에서는 필드 옆에 따로 보여 준다
   - 응답을 못 받으면(네트워크 끊김) `NetworkError`. 본문 없는 502/503/504도 앞단 프록시(개발 중에는 Vite)가 백엔드에 닿지 못한 것이므로 "서버에 연결할 수 없음"으로 안내한다
   - 예상하지 못한 오류(코드 버그 등)는 내부 메시지를 화면에 그대로 보여 주지 않는다
   - 취소한 요청(AbortController)은 오류가 아니므로 보여 주지 않는다
@@ -43,6 +46,17 @@
   - 필터를 바꾸면 진행 중인 요청을 취소하고 첫 페이지부터 다시 불러온다. 늦게 도착한 이전 응답은 버린다 (`useItems`)
 - 소스 필터 목록은 `GET /api/sources`. 이름순이고 꺼진 소스도 "(꺼짐)"을 붙여 보여 준다 (그동안 수집한 기사가 있으므로)
   - 소스 목록을 못 불러와도 기사 목록("전체")은 그대로 보여 준다
+  - 목록에 없는 소스가 선택돼 있으면(주소로 들어온 없는 id) "소스 #id"로 보여 준다. 선택이 말없이 "전체"로 바뀌어 보이지 않게
+- 소스 목록(`useSources`)은 화면마다 따로 불러온다 (기사 목록의 필터, 소스 관리). 함께 쓰는 상태 저장소(Pinia)는 아직 두지 않는다
+
+## 주소(라우트) 규칙
+- `/`: 기사 목록 (`ItemsView`), `/sources`: 소스 관리 (`SourcesView`), 그 밖의 주소: "페이지를 찾을 수 없습니다" (`NotFoundView`)
+- 기사 목록의 선택한 소스는 **주소의 `?sourceId=`가 기준**이다. 새로 고치거나 링크를 공유해도 같은 목록이 보인다
+  - 필터를 고르면 `router.push`로 주소를 바꾼다. 브라우저 뒤로 가기로 이전 필터로 돌아갈 수 있다
+  - 값은 `utils/query.ts`의 `parsePositiveInt`로 읽는다 (양의 정수만. `abc`, `0`, `-1`, `1.5`, 너무 큰 수는 무효)
+  - 무효한 값은 "전체"로 보고 `router.replace`로 주소에서 지운다 (뒤로 가기 기록을 남기지 않음)
+  - 다른 쿼리 값은 건드리지 않고 그대로 둔다 (나중에 검색어 등이 붙어도 함께 유지)
+- 소스 관리의 소스 이름은 그 소스의 기사 목록(`/?sourceId=id`)으로 가는 링크다
 
 ## 화면 규칙
 - 보안
@@ -55,6 +69,9 @@
 - 제목은 `word-break: keep-all`: 한국어 단어 중간에서 줄이 바뀌지 않게 한다
 - 색은 `assets/main.css`의 CSS 변수로만 쓴다. 다크 모드(`prefers-color-scheme`)는 변수 값만 바꾼다
 - 로딩 중, 빈 목록, 오류 상태를 각각 보여 준다. 오류가 나면 다시 시도할 수 있게 한다
+- 상단 메뉴(`App.vue`)는 `RouterLink`. 지금 화면은 vue-router가 붙이는 `aria-current="page"`로 표시한다 (스크린 리더도 같은 정보를 읽음)
+- 소스 상태 (`utils/sourceStatus.ts`, 위에서부터 먼저 맞는 것): 꺼짐(`enabled=false`) → 실패 중 n회 연속(`consecutiveFailures>0`) → 수집 대기(`lastFetchedAt=null`) → 정상
+  - 마지막 오류(`lastError`)는 값이 있을 때만 보여 준다 (수집에 성공하면 서버가 지운다). 수집 주기는 "1시간 30분"처럼 (`utils/formatInterval.ts`)
 
 ## 코드 작성 규칙
 - 컴포넌트는 `<script setup lang="ts">`. 컴포넌트 파일 이름은 PascalCase (`ItemList.vue`)
@@ -70,13 +87,15 @@ frontend/
 ├── eslint.config.ts, .oxlintrc.json, .prettierrc.json, .gitignore
 ├── index.html
 └── src/
-    ├── main.ts, App.vue          # App: 소스 필터 + 기사 목록 연결
+    ├── main.ts, App.vue          # App: 상단 메뉴 + RouterView
+    ├── router/index.ts           # routes, createAppRouter(history) (테스트는 메모리 history로 만든다)
+    ├── views/                    # 주소 하나 = 화면 하나: ItemsView, SourcesView, NotFoundView
     ├── assets/main.css           # 색 변수, 기본 글꼴
     ├── api/                      # client.ts(getJson, ApiError, NetworkError), items.ts, sources.ts, types.ts
-    ├── components/               # ItemList.vue(상태별 화면), ItemCard.vue(기사 하나), SourceFilter.vue
-    ├── composables/              # useItems.ts(목록 상태, 페이지, 요청 취소)
-    ├── utils/                    # formatTime.ts, url.ts (순수 함수)
-    └── __tests__/                # App.spec.ts, support.ts(테스트 도우미: 가짜 fetch, 예시 데이터)
+    ├── components/               # ItemList.vue(상태별 화면), ItemCard.vue(기사 하나), SourceFilter.vue, SourceCard.vue(소스 하나)
+    ├── composables/              # useItems.ts(기사 목록, 페이지, 요청 취소), useSources.ts(소스 목록)
+    ├── utils/                    # formatTime, formatInterval, sourceStatus, query, url (순수 함수)
+    └── __tests__/                # App.spec.ts(메뉴 이동), support.ts(테스트 도우미: 가짜 fetch·서버, 예시 데이터, mountApp)
 ```
 - 테스트 파일은 대상 폴더의 `__tests__/`에 둔다 (`components/__tests__/ItemCard.spec.ts`)
   - `create-vue` 설정이 이 경로를 기준으로 나뉘어 있다: 앱 타입 검사(`tsconfig.app.json`)에서 빼고, 테스트 타입 검사(`tsconfig.vitest.json`)와 Vitest 린트 규칙에만 넣는다
@@ -87,6 +106,8 @@ frontend/
 - API 호출은 실제 서버 없이 `fetch`를 가짜로 바꿔(`vi.stubGlobal`) 테스트한다. ProblemDetail 오류, 네트워크 오류도 테스트한다
   - 응답 순서가 중요한 테스트(늦게 온 응답 등)는 `support.ts`의 `controllableFetch`로 응답 시점을 테스트가 정한다. 시간(`setTimeout`)으로 맞추지 않는다
 - `<select>`에서 `:value="null"` 옵션은 `value` 속성이 없어서 `setValue('')`로 고를 수 없다. 테스트에서는 `selectedIndex`를 바꾸고 `change`를 보낸다
+- 화면(`views/`)과 주소 동작은 `support.ts`의 `mountApp(path)`로 실제 라우터(메모리 history)와 App 전체를 띄워 확인한다. 라우터를 가짜로 바꾸지 않는다
+  - 링크만 그리는 작은 컴포넌트(`SourceCard`)는 `RouterLinkStub`으로 충분하다
 - 보안 규칙도 테스트로 남긴다: `<script>`가 든 제목이 글자 그대로 보이는지, 링크에 `rel="noopener noreferrer"`가 있는지
 
 ## 실행 방법
@@ -109,9 +130,13 @@ frontend/
 ## 현재 상태
 - 완료:
   - 기사 목록 뷰어 1단계: `create-vue` 프로젝트 + Vite 프록시, 최신순 목록, "더 보기", 소스 필터, 로딩/빈 목록/오류 상태, 다크 모드
+  - Vue Router + 선택한 소스를 주소(`?sourceId=`)에 유지 + 소스 관리 화면(읽기 전용 목록: 상태, 주기, 마지막/다음 수집, 마지막 오류)
+- 진행 중: 소스 관리 화면 (PR 3개로 나눔)
+  - 다음: 켜기/끄기(PATCH `{enabled}`)와 지금 수집(POST, 202 → "1분 안에 수집됩니다"). 서버 응답으로만 화면을 바꾸고(낙관적 갱신 없음) 행마다 진행 중/오류 표시
+  - 그다음: 등록/수정 폼 (하나의 폼 공유, 브라우저 검증 + 서버 `errors`를 필드별로, 409는 URL 칸에. PATCH는 바뀐 필드만, URL을 바꾸면 수집 기록이 초기화된다고 안내. 유형은 RSS만 선택 가능. 삭제 버튼 없음)
 - 다음 작업 후보 (미정):
-  - 소스 관리 화면 (`/api/sources` 등록/수정/켜기·끄기/지금 수집, 수집 상태). 이때 Vue Router 도입
   - 기사 검색 (백엔드 API가 생기면)
-  - 선택한 소스를 주소(`?sourceId=`)에 남겨 새로 고침·공유해도 유지
 - 나중에 정할 것:
   - 배포 방식: Spring 정적 리소스로 넣어 jar 하나로 배포 vs 따로 배포 (`./gradlew build`에 프론트 빌드를 묶을지도 이때 결정. 정해지면 백엔드 세션에 요청)
+    - 어느 쪽이든 `createWebHistory` 때문에 `/api`가 아닌 알 수 없는 경로는 `index.html`로 돌려주는 설정이 필요하다 (SPA fallback)
+  - API 인증: 지금 API에는 인증이 없어 소스 등록·수정을 누구나 할 수 있다. 공개 배포 전에 백엔드와 함께 정한다

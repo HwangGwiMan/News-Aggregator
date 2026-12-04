@@ -121,6 +121,20 @@ describe('describeError', () => {
     expect(describeError(new NetworkError(null))).toBe('서버에 연결할 수 없습니다.')
   })
 
+  it('검증 실패면 어느 값이 왜 틀렸는지 덧붙인다', () => {
+    const error = new ApiError(400, {
+      detail: '입력값이 올바르지 않습니다',
+      errors: [
+        { field: 'sourceId', message: '형식이 올바르지 않습니다' },
+        { field: 'size', message: '100 이하여야 합니다' },
+      ],
+    })
+
+    expect(describeError(error)).toBe(
+      '입력값이 올바르지 않습니다 (sourceId: 형식이 올바르지 않습니다, size: 100 이하여야 합니다)',
+    )
+  })
+
   it('예상하지 못한 오류는 내부 메시지를 숨긴다', () => {
     expect(describeError(new Error('Cannot read properties of undefined'))).toBe(
       '알 수 없는 오류가 발생했습니다.',

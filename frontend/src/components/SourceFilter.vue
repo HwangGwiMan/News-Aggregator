@@ -15,6 +15,13 @@ const selected = defineModel<number | null>({ required: true })
 const sortedSources = computed(() =>
   [...props.sources].sort((a, b) => a.name.localeCompare(b.name, 'ko')),
 )
+
+// 주소(?sourceId=99)로 고른 소스가 목록에 없으면(없는 id, 목록을 아직 못 받음) select가 빈칸으로 보이지 않게 따로 보여 준다.
+const unknownSelected = computed(() =>
+  selected.value !== null && !props.sources.some((s) => s.id === selected.value)
+    ? selected.value
+    : null,
+)
 </script>
 
 <template>
@@ -22,6 +29,9 @@ const sortedSources = computed(() =>
     <label for="source-filter">소스</label>
     <select id="source-filter" v-model="selected">
       <option :value="null">전체</option>
+      <option v-if="unknownSelected !== null" :value="unknownSelected">
+        소스 #{{ unknownSelected }}
+      </option>
       <option v-for="source in sortedSources" :key="source.id" :value="source.id">
         {{ source.name }}{{ source.enabled ? '' : ' (꺼짐)' }}
       </option>
