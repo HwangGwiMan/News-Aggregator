@@ -11,6 +11,8 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.Objects;
+import org.hibernate.annotations.Generated;
+import org.hibernate.generator.EventType;
 
 /** 수집한 기사. 생성 시각(createdAt)이 곧 수집 시각이다. */
 @Entity
@@ -45,6 +47,14 @@ public class Item extends BaseTimeEntity {
 
     @Column(name = "published_at")
     private Instant publishedAt;
+
+    /**
+     * 화면 정렬·표시용 시각 = 발행 시각, 없으면 수집 시각. DB 생성 컬럼(Flyway V4)이 계산하므로 Java에서는 읽기만 한다.
+     * 저장·수정 직후 Hibernate가 DB에서 다시 읽어 온다.
+     */
+    @Generated(event = {EventType.INSERT, EventType.UPDATE})
+    @Column(name = "display_at", nullable = false, insertable = false, updatable = false)
+    private Instant displayAt;
 
     /** JPA 전용. */
     protected Item() {
@@ -103,5 +113,9 @@ public class Item extends BaseTimeEntity {
 
     public Instant getPublishedAt() {
         return publishedAt;
+    }
+
+    public Instant getDisplayAt() {
+        return displayAt;
     }
 }
