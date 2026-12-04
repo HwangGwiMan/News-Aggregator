@@ -111,6 +111,33 @@ describe('SourceCard', () => {
     expect(field(bad, '주소').text()).toBe('javascript:alert(1)')
   })
 
+  it('HTML 소스는 설정된 선택자만 접힌 "선택자 설정"에 글자 그대로 보여 준다', () => {
+    const html = mountCard(2, '사이트', true, {
+      type: 'HTML',
+      html: {
+        itemSelector: 'ul.news > li',
+        linkSelector: null,
+        titleSelector: null,
+        summarySelector: '<b>p.lead</b>',
+        publishedAtSelector: null,
+        timeZone: 'Asia/Seoul',
+      },
+    })
+    const rss = mountCard(1, '피드')
+
+    const details = html.get('details.selectors')
+    expect(details.get('summary').text()).toBe('선택자 설정')
+    expect(details.attributes('open')).toBeUndefined()
+    expect(details.findAll('dt').map((dt) => dt.text())).toEqual(['기사 요소', '요약', '시간대'])
+    expect(details.findAll('dd').map((dd) => dd.text())).toEqual([
+      'ul.news > li',
+      '<b>p.lead</b>',
+      'Asia/Seoul',
+    ])
+    expect(details.find('b').exists()).toBe(false)
+    expect(rss.find('details').exists()).toBe(false)
+  })
+
   describe('버튼', () => {
     it('켜진 소스는 "끄기"와 "지금 수집". 이름표에 소스 이름이 들어간다', async () => {
       const wrapper = mountWithState(true)
