@@ -1,6 +1,10 @@
 // 테스트 공용 도우미. 파일 이름이 *.spec.ts가 아니라서 Vitest가 테스트로 실행하지는 않는다.
 import { vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createMemoryHistory } from 'vue-router'
 import type { ItemPageResponse, ItemResponse, SourceResponse } from '@/api/types'
+import App from '@/App.vue'
+import { createAppRouter } from '@/router'
 
 export function jsonResponse(
   body: unknown,
@@ -37,7 +41,12 @@ export function page(ids: number[], nextCursor: string | null = null): ItemPageR
   return { items: ids.map((id) => item(id)), nextCursor }
 }
 
-export function source(id: number, name: string, enabled = true): SourceResponse {
+export function source(
+  id: number,
+  name: string,
+  enabled = true,
+  overrides: Partial<SourceResponse> = {},
+): SourceResponse {
   return {
     id,
     name,
@@ -51,6 +60,7 @@ export function source(id: number, name: string, enabled = true): SourceResponse
     lastError: null,
     createdAt: '2026-12-01T00:00:00Z',
     updatedAt: '2026-12-01T00:00:00Z',
+    ...overrides,
   }
 }
 
@@ -82,4 +92,44 @@ export function controllableFetch(options: { ignoreAbort?: boolean } = {}) {
 /** 요청 URL의 쿼리 파라미터 */
 export function queryOf(url: string): Record<string, string> {
   return Object.fromEntries(new URL(url, 'http://localhost').searchParams)
+}
+
+/** 경로별로 응답하는 가짜 서버. 기사 요청은 쿼리를 받아 응답을 정한다 */
+export function stubServer(handlers: {
+  sources?: () => Response
+  items?: (query: Record<string, string>) => Response
+}) {
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+    const url = String(input)
+    if (url.startsWith('/api/sources') && handlers.sources) return handlers.sources()
+    if (url.startsWith('/api/items') && handlers.items) return handlers.items(queryOf(url))
+    throw new Error(`예상하지 못한 요청: ${url}`)
+  })
+  vi.stubGlobal('fetch', fetch)
+  return fetch
+}
+
+/** 기사 목록 요청들의 쿼리. 페이지 크기(size)는 화면마다 고정이라 빼고 비교한다 (소스 목록 요청도 뺀다) */
+export function itemQueries(fetch: { mock: { calls: Parameters<typeof globalThis.fetch>[] } }) {
+  return fetch.mock.calls
+    .map(([input]) => String(input))
+    .filter((url) => url.startsWith('/api/items'))
+    .map((url) => {
+      const query = queryOf(url)
+      delete query.size
+      return query
+    })
+}
+
+/**
+ * 라우터를 붙여 앱 전체를 띄운다. 브라우저 주소창 대신 메모리 history를 쓴다.
+ * 첫 화면의 요청까지 끝난 상태로 돌려준다.
+ */
+export async function mountApp(path: string) {
+  const router = createAppRouter(createMemoryHistory())
+  await router.push(path)
+  await router.isReady()
+  const wrapper = mount(App, { global: { plugins: [router] } })
+  await flushPromises()
+  return { wrapper, router }
 }

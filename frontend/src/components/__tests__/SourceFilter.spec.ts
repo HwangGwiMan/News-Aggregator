@@ -33,6 +33,13 @@ describe('SourceFilter', () => {
     expect(wrapper.emitted('update:modelValue')).toEqual([[2], [null]])
   })
 
+  it('고른 소스가 목록에 없으면 빈칸 대신 "소스 #id"로 보여 준다', () => {
+    const wrapper = mount(SourceFilter, { props: { sources, modelValue: 99 } })
+
+    const select = wrapper.get('select').element as HTMLSelectElement
+    expect(select.selectedOptions[0]!.text).toBe('소스 #99')
+  })
+
   it('소스 목록을 불러오지 못했으면 안내를 보여 준다', () => {
     const wrapper = mount(SourceFilter, {
       props: { sources: [], modelValue: null, unavailable: true },

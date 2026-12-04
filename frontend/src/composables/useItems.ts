@@ -9,7 +9,7 @@ import type { ItemResponse } from '@/api/types'
  * - 새 요청을 보내면 진행 중인 이전 요청은 취소(AbortController)한다.
  *   필터를 빠르게 바꿀 때 먼저 보낸 요청의 응답이 늦게 도착해 새 목록을 덮어쓰는 것을 막는다
  */
-export function useItems(sourceId: Ref<number | null>, pageSize = 20) {
+export function useItems(sourceId: Readonly<Ref<number | null>>, pageSize = 20) {
   const items = ref<ItemResponse[]>([])
   const nextCursor = ref<string | null>(null)
   const loading = ref(false)
