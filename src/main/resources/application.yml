@@ -29,6 +29,16 @@ collector:
     # 상대 사이트가 요청 주체를 알 수 있게 밝힌다. (기본 User-Agent는 차단하는 사이트도 있다)
     user-agent: "NewsAggregator/0.1 (+https://github.com/HwangGwiMan/News-Aggregator)"
 
+  # robots.txt 확인 설정 (config.CollectorRobotsProperties). HTML 소스를 수집하기 전에 사이트가 허용하는지 본다.
+  robots:
+    enabled: true
+    # robots.txt의 "User-agent:" 줄과 비교할 이름. 위 user-agent의 앞부분과 같게 둔다.
+    agent-name: NewsAggregator
+    # RFC 9309: 24시간보다 오래된 사본은 쓰지 않는다.
+    cache-ttl: 24h
+    # RFC 9309: 적어도 500KiB는 해석한다. 그 뒤는 무시한다.
+    max-size: 500KB
+
   # 자동 수집 설정 (config.CollectorSchedulerProperties)
   scheduler:
     enabled: true

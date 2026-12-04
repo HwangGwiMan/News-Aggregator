@@ -1,0 +1,246 @@
+package io.github.hwanggwiman.newsaggregator.service.collector.fetcher;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import io.github.hwanggwiman.newsaggregator.config.CollectorHttpConfig;
+import io.github.hwanggwiman.newsaggregator.config.CollectorHttpProperties;
+import io.github.hwanggwiman.newsaggregator.config.CollectorRobotsProperties;
+import io.github.hwanggwiman.newsaggregator.support.MutableClock;
+import io.github.hwanggwiman.newsaggregator.support.TestHttpServer;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.util.unit.DataSize;
+import org.springframework.web.client.RestClient;
+
+/**
+ * 테스트 HTTP 서버의 /robots.txt로 상태 코드별 정책, 규칙 해석, 캐시를 확인한다.
+ * 규칙 해석 자체는 crawler-commons의 일이지만, 우리 설정(이름, 정확한 이름 일치)으로 기대대로 동작하는지 본다.
+ */
+class HttpRobotsPolicyTest {
+
+    private static final CollectorHttpProperties HTTP = new CollectorHttpProperties(
+            Duration.ofSeconds(2), Duration.ofSeconds(2), DataSize.ofMegabytes(5), "NewsAggregator/0.1 (test)");
+    private static final CollectorRobotsProperties ROBOTS = new CollectorRobotsProperties(
+            true, "NewsAggregator", Duration.ofHours(24), DataSize.ofKilobytes(500));
+
+    private final TestHttpServer server = new TestHttpServer();
+    private final MutableClock clock = new MutableClock(Instant.parse("2026-12-04T00:00:00Z"));
+    private final RestClient restClient = new CollectorHttpConfig().collectorRestClient(RestClient.builder(), HTTP);
+    private final HttpRobotsPolicy policy = new HttpRobotsPolicy(restClient, ROBOTS, clock);
+
+    /** robots.txt 요청 수와 마지막 User-Agent. 응답은 status/body를 바꿔 가며 쓴다. */
+    private final AtomicInteger robotsRequests = new AtomicInteger();
+    private final AtomicReference<String> userAgent = new AtomicReference<>();
+    private final AtomicInteger status = new AtomicInteger(200);
+    private final AtomicReference<String> body = new AtomicReference<>("");
+
+    HttpRobotsPolicyTest() {
+        server.handle("/robots.txt", exchange -> {
+            robotsRequests.incrementAndGet();
+            userAgent.set(exchange.getRequestHeaders().getFirst("User-Agent"));
+            TestHttpServer.send(exchange, status.get(), "text/plain; charset=UTF-8",
+                    body.get().getBytes(StandardCharsets.UTF_8));
+        });
+    }
+
+    @AfterEach
+    void tearDown() {
+        server.close();
+    }
+
+    private void robots(String content) {
+        status.set(200);
+        body.set(content);
+    }
+
+    private boolean allowed(String path) {
+        try {
+            policy.check(server.url(path));
+            return true;
+        } catch (RobotsDisallowedException e) {
+            return false;
+        }
+    }
+
+    // ---- 규칙 해석 ----
+
+    @Test
+    void disallowedPathIsRejectedWithRobotsUrlInMessage() {
+        robots("""
+                User-agent: *
+                Disallow: /private
+                """);
+
+        assertThat(allowed("/news")).isTrue();
+        assertThatThrownBy(() -> policy.check(server.url("/private/list")))
+                .isInstanceOf(RobotsDisallowedException.class)
+                .hasMessageContaining("허용하지 않음")
+                .hasMessageContaining(server.url("/robots.txt"));
+        // 같은 User-Agent로 요청해야 사이트가 우리를 알아본다.
+        assertThat(userAgent.get()).startsWith("NewsAggregator/");
+    }
+
+    @Test
+    void ourGroupTakesPrecedenceOverWildcardGroup() {
+        robots("""
+                User-agent: *
+                Disallow: /
+
+                User-agent: newsaggregator
+                Allow: /news
+                Disallow: /
+                """);
+
+        // 이름은 대소문자를 가리지 않는다. 우리 그룹이 있으면 * 그룹은 보지 않는다.
+        assertThat(allowed("/news/today")).isTrue();
+        assertThat(allowed("/other")).isFalse();
+    }
+
+    @Test
+    void groupForAnotherBotWithSimilarNameDoesNotApply() {
+        robots("""
+                User-agent: News
+                Disallow: /
+
+                User-agent: NewsAggregatorPro
+                Disallow: /
+                """);
+
+        // 이름이 정확히 같아야 우리 그룹이다(RFC 9309). 앞부분만 같거나 더 긴 이름은 다른 봇이다.
+        assertThat(allowed("/news")).isTrue();
+    }
+
+    @Test
+    void longestMatchingRuleWins() {
+        robots("""
+                User-agent: *
+                Disallow: /news
+                Allow: /news/today
+                """);
+
+        assertThat(allowed("/news/today")).isTrue();
+        assertThat(allowed("/news/archive")).isFalse();
+    }
+
+    @Test
+    void wildcardsAndQueryStrings() {
+        robots("""
+                User-agent: *
+                Disallow: /*?page=
+                Disallow: /*.php$
+                """);
+
+        assertThat(allowed("/list")).isTrue();
+        assertThat(allowed("/list?page=2")).isFalse();
+        assertThat(allowed("/index.php")).isFalse();
+        assertThat(allowed("/index.php?x=1")).isTrue(); // $는 경로의 끝
+    }
+
+    @Test
+    void contentAfterMaxSizeIsIgnored() {
+        // 600KiB 주석 뒤의 규칙은 읽지 않는다(앞 500KiB만 해석).
+        robots("User-agent: *\n" + "# padding\n".repeat(60_000) + "Disallow: /\n");
+
+        assertThat(allowed("/news")).isTrue();
+    }
+
+    // ---- 상태 코드별 정책 ----
+
+    @ParameterizedTest
+    @ValueSource(ints = {404, 410, 403})
+    void clientErrorMeansNoRobotsTxtAndAllowsAll(int code) {
+        status.set(code);
+
+        assertThat(allowed("/anything")).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {429, 500, 503})
+    void serverErrorOrRateLimitDisallowsAll(int code) {
+        status.set(code);
+
+        assertThatThrownBy(() -> policy.check(server.url("/news")))
+                .isInstanceOf(RobotsDisallowedException.class)
+                .hasMessageContaining("가져올 수 없어")
+                .hasMessageContaining("HTTP " + code);
+    }
+
+    @Test
+    void unreachableServerDisallowsAll() {
+        String url = server.url("/news");
+        server.close(); // 연결 거부
+
+        assertThatThrownBy(() -> policy.check(url))
+                .isInstanceOf(RobotsDisallowedException.class)
+                .hasMessageContaining("가져올 수 없어");
+    }
+
+    @Test
+    void disabledPolicyAllowsWithoutRequest() {
+        robots("User-agent: *\nDisallow: /\n");
+        HttpRobotsPolicy disabled = new HttpRobotsPolicy(restClient,
+                new CollectorRobotsProperties(false, "NewsAggregator", Duration.ofHours(24), DataSize.ofKilobytes(500)),
+                clock);
+
+        assertThatCode(() -> disabled.check(server.url("/news"))).doesNotThrowAnyException();
+        assertThat(robotsRequests).hasValue(0);
+    }
+
+    // ---- 캐시 ----
+
+    @Test
+    void robotsTxtIsCachedPerOriginFor24Hours() {
+        robots("User-agent: *\nDisallow: /private\n");
+
+        assertThat(allowed("/news")).isTrue();
+        assertThat(allowed("/private")).isFalse();
+        assertThat(allowed("/other?x=1")).isTrue();
+        assertThat(robotsRequests).hasValue(1); // 같은 출처는 한 번만 받는다
+
+        // 그 사이 사이트가 robots.txt를 바꿔도 24시간 동안은 받은 것을 쓴다.
+        robots("User-agent: *\nDisallow: /\n");
+        clock.advance(Duration.ofHours(24).minusSeconds(1));
+        assertThat(allowed("/news")).isTrue();
+
+        clock.advance(Duration.ofSeconds(1));
+        assertThat(allowed("/news")).isFalse();
+        assertThat(robotsRequests).hasValue(2);
+    }
+
+    @Test
+    void missingRobotsTxtIsAlsoCached() {
+        status.set(404);
+
+        allowed("/a");
+        allowed("/b");
+
+        assertThat(robotsRequests).hasValue(1);
+    }
+
+    @Test
+    void unreachableResultIsNotCached() {
+        status.set(503);
+        assertThat(allowed("/news")).isFalse();
+
+        // 시간이 지나지 않아도 다음 확인 때 다시 받아 본다(실패한 소스는 백오프로 간격이 늘어난다).
+        robots("User-agent: *\nAllow: /\n");
+        assertThat(allowed("/news")).isTrue();
+        assertThat(robotsRequests).hasValue(2);
+    }
+
+    @Test
+    void robotsUrlIsPerOrigin() {
+        assertThat(HttpRobotsPolicy.robotsUri("HTTPS://Example.com/news/list?page=2#top"))
+                .hasToString("https://example.com/robots.txt");
+        assertThat(HttpRobotsPolicy.robotsUri("http://example.com:8080/a")).hasToString("http://example.com:8080/robots.txt");
+    }
+}

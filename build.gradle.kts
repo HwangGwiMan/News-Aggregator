@@ -27,6 +27,8 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-validation")
     implementation("org.jsoup:jsoup:1.24.1")
     implementation("com.rometools:rome:2.1.0")
+    // robots.txt 해석 (RFC 9309). Apache Nutch, StormCrawler 등 크롤러가 쓰는 라이브러리
+    implementation("com.github.crawler-commons:crawler-commons:1.6")
     runtimeOnly("org.postgresql:postgresql")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")

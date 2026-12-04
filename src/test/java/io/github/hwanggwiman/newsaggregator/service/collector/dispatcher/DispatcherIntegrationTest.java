@@ -11,12 +11,15 @@ import io.github.hwanggwiman.newsaggregator.dto.HtmlSelectorsDto;
 import io.github.hwanggwiman.newsaggregator.dto.SourceUpdateRequest;
 import io.github.hwanggwiman.newsaggregator.repository.ItemRepository;
 import io.github.hwanggwiman.newsaggregator.repository.SourceRepository;
+import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.HttpRobotsPolicy;
 import io.github.hwanggwiman.newsaggregator.service.source.SourceService;
 import io.github.hwanggwiman.newsaggregator.support.TestHttpServer;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -52,6 +55,9 @@ class DispatcherIntegrationTest {
     @Autowired
     SourceService sourceService;
 
+    @Autowired
+    HttpRobotsPolicy robotsPolicy;
+
     private final TestHttpServer server = new TestHttpServer()
             .respondWithResource("/feed.xml", "application/rss+xml", "/feeds/collector-feed.xml")
             .respondWithResource("/list/today", "text/html; charset=UTF-8", "/pages/news-list.html")
@@ -60,6 +66,8 @@ class DispatcherIntegrationTest {
     @AfterEach
     void tearDown() {
         server.close();
+        // 테스트 서버는 매번 새 포트를 쓰지만, 운영체제가 같은 포트를 다시 줄 수 있어 이전 테스트의 robots.txt가 남지 않게 한다.
+        robotsPolicy.clearCache();
         itemRepository.deleteAllInBatch();
         sourceRepository.deleteAllInBatch();
     }
@@ -283,6 +291,55 @@ class DispatcherIntegrationTest {
         assertThat(source.getEtag()).isNull();
         assertThat(source.getLastFetchedAt()).isNull();
         assertThat(source.getNextFetchAt()).isBetween(before, Instant.now()); // 선택자를 바꿀 때 당긴 그대로
+    }
+
+    // ---- robots.txt ----
+
+    private void robotsTxt(String content) {
+        server.respond("/robots.txt", 200, "text/plain", content.getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void htmlPageDisallowedByRobotsTxtIsNotRequestedAndRecordedAsFailure() {
+        robotsTxt("User-agent: *\nDisallow: /list/\n");
+        AtomicInteger pageRequests = new AtomicInteger();
+        server.handle("/list/blocked", exchange -> {
+            pageRequests.incrementAndGet();
+            TestHttpServer.send(exchange, 200, "text/html", TestHttpServer.readResource("/pages/news-list.html"));
+        });
+        Long id = sourceRepository.save(
+                new Source("HTML", SourceType.HTML, server.url("/list/blocked"), SELECTORS)).getId();
+
+        assertThat(dispatcher.dispatchDue()).isEqualTo(new DispatchResult(1, 0, 1));
+
+        assertThat(pageRequests).hasValue(0);
+        assertThat(itemRepository.count()).isZero();
+        Source source = sourceRepository.findById(id).orElseThrow();
+        assertThat(source.getConsecutiveFailures()).isEqualTo(1);
+        assertThat(source.getLastError())
+                .contains("RobotsDisallowedException")
+                .contains(server.url("/robots.txt"));
+        // 자동으로 끄지 않는다: 사이트가 허용을 바꾸면 다음 수집에서 다시 된다.
+        assertThat(source.isEnabled()).isTrue();
+    }
+
+    @Test
+    void htmlPageAllowedByRobotsTxtIsCollected() {
+        robotsTxt("User-agent: *\nDisallow: /admin/\n");
+        sourceRepository.save(new Source("HTML", SourceType.HTML, server.url("/list/today"), SELECTORS));
+
+        assertThat(dispatcher.dispatchDue()).isEqualTo(new DispatchResult(1, 1, 0));
+        assertThat(itemRepository.count()).isEqualTo(3);
+    }
+
+    /** RSS 피드는 사이트가 가져가라고 내놓은 것이라 robots.txt를 보지 않는다. */
+    @Test
+    void rssFeedIsCollectedRegardlessOfRobotsTxt() {
+        robotsTxt("User-agent: *\nDisallow: /\n");
+        save("정상", SourceType.RSS, server.url("/feed.xml"));
+
+        assertThat(dispatcher.dispatchDue()).isEqualTo(new DispatchResult(1, 1, 0));
+        assertThat(itemRepository.count()).isEqualTo(2);
     }
 
     @Test

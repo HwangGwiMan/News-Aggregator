@@ -9,6 +9,7 @@
 - DB: PostgreSQL 18 (로컬은 `compose.yaml`, 테스트는 Testcontainers)
 - HTTP 클라이언트: Spring `RestClient` (수집기 전용 빈 `collectorRestClient`, JDK HttpClient 기반)
 - RSS/Atom 파싱: ROME 2.1.0 (마지막 릴리스 2023-03. 형식이 안정된 분야라 채택), HTML 정리: jsoup
+- robots.txt 해석: crawler-commons 1.6 (RFC 9309. Apache Nutch, StormCrawler가 쓰는 라이브러리)
 - DB 마이그레이션: **Flyway** (Liquibase 검토 후 Flyway로 결정 — SQL 기반이라 단순하고 PostgreSQL 단일 DB에 충분)
 - 프론트엔드(예정): Vue 3 + Vite. 같은 저장소의 `frontend/`에 둔다 (API와 화면을 한 PR로 바꾸고 함께 리뷰하기 위해. 클라이언트가 늘거나 배포 주기가 갈라지면 그때 분리)
 
@@ -38,8 +39,8 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 기사 목록 조회 API `GET /api/items` (표시 시각 최신순, keyset 페이지 나누기, 소스 필터. Flyway V4)
   - 기사 검색: 같은 API에 `q` (제목/요약 부분 일치, `pg_trgm` GIN 인덱스. Flyway V5)
   - HTML Adapter: RSS가 없는 사이트를 소스별 CSS 선택자로 수집 (`HtmlAdapter`, Flyway V6 `source.html_selectors`)
+  - robots.txt 확인: HTML 소스는 수집 전에 사이트의 robots.txt로 허용 여부 확인 (`RobotsPolicy`/`HttpRobotsPolicy`)
 - 다음 작업 후보 (미정, 다음에 논의):
-  - robots.txt 확인 (HTML 수집 전에 허용 여부 확인. 다음 작업으로 합의함)
   - HTML 선택자 미리보기 API ("이 선택자로 무엇이 뽑히는지". 요청 안에서 외부 페이지를 가져오는 새 경로라 따로 설계)
   - 운영 준비 (Dockerfile, 프로필별 설정, 배포 방식·SPA fallback·API 인증은 프론트엔드 세션과 함께 결정)
 - 프론트엔드(Vue 3)는 별도 세션에서 진행 (아래 "프론트엔드 작업" 참고)
@@ -68,10 +69,10 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 소스 한 번 수집분 = 한 트랜잭션. 예상 못 한 오류면 전부 롤백하고 다음 수집에서 재시도
   - 네이티브 쿼리는 JPA Auditing을 거치지 않으므로 `created_at`/`updated_at`은 `Clock` 시각을 직접 넣음 (한 번 수집분은 같은 시각)
   - 결과는 `SaveResult(inserted, duplicates)`
-- 수집 흐름 (`SourceCollector.collect(source)`): Fetcher → Adapter(소스 유형별, `adapt(source, fetched)`) → Normalizer → ArticleStore → `CollectResult(fetched, skipped, inserted, duplicates)`
+- 수집 흐름 (`SourceCollector.collect(source)`): (HTML이면 robots.txt 확인) → Fetcher → Adapter(소스 유형별, `adapt(source, fetched)`) → Normalizer → ArticleStore → `CollectResult(fetched, skipped, inserted, duplicates)`
   - 전체에 트랜잭션을 걸지 않음. HTTP를 기다리는 동안 DB 연결을 붙잡지 않도록 트랜잭션은 저장 단계에서만
   - 기사 하나가 잘못되면(`InvalidArticleException`) 그 기사만 건너뛰고 WARN 로그
-  - 소스 전체 실패(`FetchException`, `AdapterException`)는 아무것도 저장하지 않고 그대로 던짐 (처리는 Dispatcher가)
+  - 소스 전체 실패(`FetchException`, `AdapterException`, `RobotsDisallowedException`)는 아무것도 저장하지 않고 그대로 던짐 (처리는 Dispatcher가)
   - Adapter는 `SourceType`당 하나. 같은 유형이 둘이면 앱 시작 시 실패. 새 소스 유형 = `SourceAdapter` 빈 추가
 - Fetcher (`HttpFetcher`): RSS/HTML/API 모두 HTTP GET이라 구현은 하나
   - 결과는 sealed interface `FetchOutcome`: `Modified(FetchResult)`(200) 또는 `NotModified`(304). 받는 쪽은 패턴 매칭 `switch`로 나눔
@@ -92,6 +93,14 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
     - 선택자마다 컬럼을 두지 않은 이유: HTML 소스에서만 의미가 있고, 항목이 늘어도 마이그레이션이 필요 없음
     - API에는 같은 모양의 `dto/HtmlSelectorsDto`를 따로 둔다 (API 필드 이름과 저장 형식이 서로 끌려가지 않게)
   - 검증: 선택자 문법은 jsoup 파서(`HtmlSelectors.isValidSelector`, 요청 검증 `@CssSelector`도 같은 메서드), 최대 500자, 시간대는 `ZoneId.of`로 읽히는 이름(`@TimeZoneId`). 빈 선택자는 "기본값 사용"(null)
+- robots.txt 확인 (`fetcher/RobotsPolicy` → `HttpRobotsPolicy`, 설정 `collector.robots.*`):
+  - 대상은 `SourceType.respectsRobotsTxt()`가 true인 유형(HTML, API). **RSS는 확인하지 않음**: 피드는 사이트가 가져가라고 내놓은 것이고, 피드 리더도 보지 않는다. 기준을 enum에 둬서 유형을 추가할 때 함께 정하게 함
+  - 확인은 Fetcher **전에**(`SourceCollector`). 금지면 페이지를 요청하지 않고 `RobotsDisallowedException` → Dispatcher가 실패로 기록(`last_error`에 robots.txt 주소, 백오프). 소스를 자동으로 끄지 않고 등록 시점에도 확인하지 않음 (사이트가 허용을 바꾸면 다음 수집에서 다시 됨)
+  - 해석은 crawler-commons(`SimpleRobotRulesParser`)에 맡김: 그룹 고르기, 가장 긴 규칙 우선, `*`/`$`. 우리 이름(`agent-name`, 기본 `NewsAggregator`)과 **정확히 같은** 그룹만 적용(대소문자 무시. `NewsAggregatorPro` 그룹은 우리 것이 아님), 없으면 `*`. 라이브러리는 이름을 소문자로만 받음
+  - 상태 코드 (RFC 9309): 2xx → 내용대로 / 4xx(403 포함) → robots.txt 없음 = 전부 허용 / 429·5xx·연결 실패·타임아웃 → 전부 금지(서버가 아픈데 긁지 않음) / 따라가지 못한 리다이렉트 → 허용
+  - 요청은 `collectorRestClient`(같은 User-Agent·타임아웃·리다이렉트 규칙). 앞 500KiB만 해석(`max-size`, 명세의 최소 요구)
+  - 캐시: 메모리, 출처(scheme://host:port)별, 24시간(`cache-ttl`). 허용/내용 결과만 캐시하고 "가져올 수 없음"은 캐시하지 않음(백오프 뒤 다시 확인). 재시작하면 비지만 다시 받으면 되는 값이라 DB에 두지 않음
+  - 테스트: 시각은 `support/MutableClock`으로 넘김. 통합 테스트는 `@AfterEach`에서 `HttpRobotsPolicy.clearCache()` (테스트 서버 포트가 재사용되면 이전 테스트의 robots.txt가 남을 수 있음)
 - 조건부 요청 (`CacheValidators`, Flyway V3 `source.etag`/`source.last_modified`):
   - 마지막으로 성공한 200 응답의 `ETag`/`Last-Modified`를 **받은 문자열 그대로** 저장하고, 다음 요청에 `If-None-Match`/`If-Modified-Since`로 그대로 보냄 (시각으로 파싱하지 않음. 약한 ETag도 그대로). 둘 다 있으면 둘 다 보냄
   - 빈 값, 1024자(`CacheValidators.MAX_LENGTH` = DB `varchar(1024)`)를 넘는 값은 없는 것으로 봄
@@ -180,7 +189,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
       - `model`: 단계 사이를 오가는 공통 모델 (`RawArticle`, `NormalizedArticle`)
       - `normalizer`: Normalizer 단계 (`ArticleNormalizer`, `UrlNormalizer`, `DedupKeyGenerator` 등)
       - `store`: Item 저장 단계 (`ArticleStore`, `SaveResult`)
-      - `fetcher`: Fetcher 단계 (`Fetcher`, `HttpFetcher`, `FetchOutcome`, `FetchResult`, `CacheValidators`)
+      - `fetcher`: Fetcher 단계 (`Fetcher`, `HttpFetcher`, `FetchOutcome`, `FetchResult`, `CacheValidators`, robots.txt 확인 `RobotsPolicy`/`HttpRobotsPolicy`/`RobotsDisallowedException`)
       - `adapter`: Adapter 단계 (`SourceAdapter`, `RssAdapter`, `HtmlAdapter`, `HtmlDateTimeParser`)
       - 루트: 단계를 잇는 `SourceCollector`, `CollectResult`
       - `dispatcher`: Dispatcher 단계 (`Dispatcher`, `SourceScheduleService`, `DispatchResult`)
@@ -189,7 +198,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - `dto`: 요청/응답 등 계층 간 전달 객체 (값 객체 `ItemCursor`, `SearchTerms` 포함). `dto/validation`: 직접 만든 검증 어노테이션(`@HttpUrl`, `@ItemCursorFormat`, `@SearchQueryFormat`, `@CssSelector`, `@TimeZoneId`, 클래스 수준 `@HtmlSelectorsMatchType`)
   - `config`: 설정 클래스. 설정값은 `@ConfigurationProperties` record로 두고 `@ConfigurationPropertiesScan`이 등록
 - 마이그레이션: `src/main/resources/db/migration/V{번호}__{설명}.sql`
-- 테스트 지원: `support/TestHttpServer`(JDK 내장 HTTP 서버), `support/LockWaits`(동시성 테스트에서 잠금 대기를 `pg_stat_activity`로 확인), 테스트용 가짜 피드는 `src/test/resources/feeds/`, 가짜 HTML 페이지는 `src/test/resources/pages/` (실제 기사를 복사하지 않음. EUC-KR 파일은 실제 EUC-KR 바이트로 저장)
+- 테스트 지원: `support/TestHttpServer`(JDK 내장 HTTP 서버), `support/LockWaits`(동시성 테스트에서 잠금 대기를 `pg_stat_activity`로 확인), `support/MutableClock`(테스트에서 시각을 앞으로 넘기는 `Clock`), 테스트용 가짜 피드는 `src/test/resources/feeds/`, 가짜 HTML 페이지는 `src/test/resources/pages/` (실제 기사를 복사하지 않음. EUC-KR 파일은 실제 EUC-KR 바이트로 저장)
 - 동시성 테스트는 `sleep`으로 순서를 맞추지 않는다. 한쪽 트랜잭션을 열어 둔 채 다른 쪽이 잠금을 기다리는 것을 확인(`LockWaits.awaitBlockedOnLock`)한 뒤 진행
 
 ## 프론트엔드 작업 (별도 세션)
