@@ -1,9 +1,12 @@
 package io.github.hwanggwiman.newsaggregator.repository;
 
 import io.github.hwanggwiman.newsaggregator.domain.Source;
+import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -24,4 +27,21 @@ public interface SourceRepository extends JpaRepository<Source, Long> {
             for update skip locked
             """)
     List<Source> findDueForUpdate(@Param("now") Instant now, @Param("limit") int limit);
+
+    /**
+     * 수정하려고 읽을 때 쓴다. SELECT ... FOR UPDATE로 행을 잠가, 같은 소스를 고치는 다른 트랜잭션
+     * (API 수정, Dispatcher 결과 기록)은 이 트랜잭션이 끝날 때까지 기다렸다가 바뀐 값을 읽는다.
+     *
+     * <p>잠그지 않으면: 둘이 같은 옛 값을 읽고 각자 고친 뒤, Hibernate는 모든 컬럼을 UPDATE하므로
+     * 나중에 커밋한 쪽이 먼저 커밋한 쪽의 변경을 옛 값으로 덮어쓴다(lost update).
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select s from Source s where s.id = :id")
+    Optional<Source> findByIdForUpdate(@Param("id") Long id);
+
+    List<Source> findAllByOrderByIdAsc();
+
+    boolean existsByUrl(String url);
+
+    boolean existsByUrlAndIdNot(String url, Long id);
 }

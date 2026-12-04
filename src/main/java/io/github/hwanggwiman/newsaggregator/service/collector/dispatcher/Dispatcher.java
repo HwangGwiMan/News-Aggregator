@@ -61,13 +61,13 @@ public class Dispatcher {
     private boolean collectOne(Source source) {
         try {
             CollectResult result = collector.collect(source);
-            scheduleService.recordSuccess(source.getId(), clock.instant(), result);
+            scheduleService.recordSuccess(source.getId(), source.getUrl(), clock.instant(), result);
             log.debug("소스 수집 성공 (id={}): {}", source.getId(), result);
             return true;
         } catch (RuntimeException e) {
             String error = e.getClass().getSimpleName() + ": " + e.getMessage();
             log.warn("소스 수집 실패 (id={}, {}): {}", source.getId(), source.getName(), error);
-            scheduleService.recordFailure(source.getId(), clock.instant(), error);
+            scheduleService.recordFailure(source.getId(), source.getUrl(), clock.instant(), error);
             return false;
         }
     }

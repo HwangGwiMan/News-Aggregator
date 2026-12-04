@@ -1,0 +1,79 @@
+# 소스 관리 API 수동 테스트
+#
+# 사용법: 앱을 띄운 뒤(docker compose up -d → gradlew.bat bootRun) 요청 왼쪽의 실행 버튼을 누른다.
+#   - IntelliJ IDEA Ultimate: 기본 HTTP Client
+#   - VS Code: "REST Client" 확장
+# 둘 다 없으면 같은 요청을 curl로 보내면 된다. 예:
+#   curl -i -X POST http://localhost:8080/api/sources -H "Content-Type: application/json" -d "{\"name\":\"내 피드\",\"type\":\"RSS\",\"url\":\"https://피드주소\"}"
+#
+# 등록한 소스는 1분 안에 Dispatcher가 수집한다. 결과는 아래 "하나 조회"의 lastFetchedAt, consecutiveFailures, lastError로 확인.
+
+@host = http://localhost:8080
+
+### 소스 등록 → 201 Created, Location 헤더에 새 소스 주소 (url을 실제 RSS 주소로 바꿔서 실행)
+POST {{host}}/api/sources
+Content-Type: application/json
+
+{
+  "name": "내 피드",
+  "type": "RSS",
+  "url": "https://example.com/rss.xml",
+  "fetchIntervalMinutes": 30
+}
+
+### 전체 목록
+GET {{host}}/api/sources
+
+### 하나 조회 (수집 상태 포함)
+GET {{host}}/api/sources/1
+
+### 부분 수정: 보낸 필드만 바뀐다 (name, url, fetchIntervalMinutes, enabled)
+PATCH {{host}}/api/sources/1
+Content-Type: application/json
+
+{
+  "fetchIntervalMinutes": 60
+}
+
+### 끄기 (수집 중단, 기사는 남음). 다시 켜려면 true
+PATCH {{host}}/api/sources/1
+Content-Type: application/json
+
+{
+  "enabled": false
+}
+
+### URL 변경: 조건부 요청 값과 실패 기록이 초기화되고 바로 수집 대상이 된다
+PATCH {{host}}/api/sources/1
+Content-Type: application/json
+
+{
+  "url": "https://example.com/new-rss.xml"
+}
+
+### 지금 수집 → 202 Accepted. nextFetchAt이 지금으로 당겨지고 1분 안에 수집된다
+POST {{host}}/api/sources/1/fetch-now
+
+### 오류 예시: 검증 실패 → 400, errors에 틀린 필드 목록
+POST {{host}}/api/sources
+Content-Type: application/json
+
+{
+  "name": " ",
+  "type": "RSS",
+  "url": "ftp://example.com/rss",
+  "fetchIntervalMinutes": 4
+}
+
+### 오류 예시: 아직 수집할 수 없는 유형 → 400
+POST {{host}}/api/sources
+Content-Type: application/json
+
+{
+  "name": "HTML 소스",
+  "type": "HTML",
+  "url": "https://example.com/"
+}
+
+### 오류 예시: 없는 소스 → 404
+GET {{host}}/api/sources/999999

@@ -8,6 +8,8 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
@@ -17,6 +19,9 @@ import org.hibernate.annotations.Generated;
 @Entity
 @Table(name = "source")
 public class Source extends BaseTimeEntity {
+
+    /** DB 컬럼 source.name의 길이(varchar(100))와 같다. */
+    public static final int MAX_NAME_LENGTH = 100;
 
     /** DB CHECK 제약조건(source_fetch_interval_minutes_check)과 같은 범위. */
     public static final int MIN_FETCH_INTERVAL_MINUTES = 5;
@@ -29,7 +34,7 @@ public class Source extends BaseTimeEntity {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false, length = 100)
+    @Column(nullable = false, length = MAX_NAME_LENGTH)
     private String name;
 
     @Enumerated(EnumType.STRING)
@@ -75,9 +80,70 @@ public class Source extends BaseTimeEntity {
     }
 
     public Source(String name, SourceType type, String url) {
-        this.name = Objects.requireNonNull(name, "name");
+        this.name = requireName(name);
         this.type = Objects.requireNonNull(type, "type");
-        this.url = Objects.requireNonNull(url, "url");
+        this.url = requireHttpUrl(url);
+    }
+
+    /**
+     * http/https 절대 URL인지 확인한다. 요청 검증(dto.validation.HttpUrl)도 이 메서드를 써서,
+     * API 입력 검사와 엔티티 검사가 같은 규칙을 따르게 한다.
+     */
+    public static boolean isHttpUrl(String value) {
+        if (value == null || value.isBlank() || !value.equals(value.strip())) {
+            return false;
+        }
+        try {
+            URI uri = new URI(value);
+            String scheme = uri.getScheme();
+            return uri.isAbsolute()
+                    && ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                    && uri.getHost() != null;
+        } catch (URISyntaxException e) {
+            return false;
+        }
+    }
+
+    private static String requireName(String name) {
+        Objects.requireNonNull(name, "name");
+        if (name.isBlank() || name.length() > MAX_NAME_LENGTH) {
+            throw new IllegalArgumentException("이름은 공백이 아닌 " + MAX_NAME_LENGTH + "자 이하여야 함");
+        }
+        return name;
+    }
+
+    private static String requireHttpUrl(String url) {
+        if (!isHttpUrl(url)) {
+            throw new IllegalArgumentException("http/https 절대 URL이어야 함: " + url);
+        }
+        return url;
+    }
+
+    public void rename(String name) {
+        this.name = requireName(name);
+    }
+
+    /**
+     * 다른 URL로 바꾸면 이전 URL에 대한 기록은 모두 의미가 없어진다.
+     * 조건부 요청 값과 실패 기록을 지우고, 새 URL을 바로 수집하도록 다음 수집 시각을 지금으로 당긴다.
+     * 같은 URL이면 아무것도 바꾸지 않는다.
+     */
+    public void changeUrl(String url, Instant now) {
+        String newUrl = requireHttpUrl(url);
+        if (newUrl.equals(this.url)) {
+            return;
+        }
+        this.url = newUrl;
+        this.etag = null;
+        this.lastModified = null;
+        this.consecutiveFailures = 0;
+        this.lastError = null;
+        this.nextFetchAt = now;
+    }
+
+    /** 다음 수집 시각을 지금으로 당긴다. 실제 수집은 Dispatcher가 다음 실행 때 한다. */
+    public void fetchNow(Instant now) {
+        this.nextFetchAt = now;
     }
 
     public void enable() {

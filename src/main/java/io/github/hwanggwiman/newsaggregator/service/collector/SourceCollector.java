@@ -68,6 +68,11 @@ public class SourceCollector {
         return byType;
     }
 
+    /** 이 유형을 수집할 Adapter가 있는지. 소스를 등록할 때 수집할 수 없는 유형을 미리 거르는 데 쓴다. */
+    public boolean supports(SourceType type) {
+        return adapters.containsKey(type);
+    }
+
     public CollectResult collect(Source source) {
         SourceAdapter adapter = adapters.get(source.getType());
         if (adapter == null) {

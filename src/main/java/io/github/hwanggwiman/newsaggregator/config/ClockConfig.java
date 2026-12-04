@@ -1,6 +1,7 @@
 package io.github.hwanggwiman.newsaggregator.config;
 
 import java.time.Clock;
+import java.time.Duration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -12,8 +13,16 @@ import org.springframework.context.annotation.Configuration;
 @Configuration(proxyBeanMethods = false)
 public class ClockConfig {
 
+    /**
+     * 마이크로초 단위로 끊는 시스템 시계. PostgreSQL timestamptz는 마이크로초까지만 저장하므로,
+     * 나노초 시각을 쓰면 저장 직후 응답(나노초)과 다시 읽은 값(마이크로초)이 달라진다.
+     */
+    public static Clock systemMicros() {
+        return Clock.tick(Clock.systemUTC(), Duration.ofNanos(1_000));
+    }
+
     @Bean
     public Clock clock() {
-        return Clock.systemUTC();
+        return systemMicros();
     }
 }

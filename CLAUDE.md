@@ -34,10 +34,12 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - Fetcher(`HttpFetcher`) + Adapter(`RssAdapter`, RSS/Atom) + 단일 소스 수집(`SourceCollector`)
   - Dispatcher: 수집 주기에 따른 자동 수집 (Flyway V2 수집 일정 컬럼, `@Scheduled` 대신 `SchedulingConfigurer`)
   - 조건부 요청(ETag/If-Modified-Since): 바뀌지 않은 피드는 304로 받아 뒤 단계를 건너뜀 (Flyway V3)
+  - 소스 관리 API (`/api/sources`: 등록/목록/조회/부분 수정/지금 수집) + 수동 테스트용 `http/sources.http`
 - 다음 작업 후보 (미정, 다음에 논의):
-  - 소스 관리 API (등록/수정/켜기·끄기, 수집 상태 조회)
+  - 기사 조회 API (목록, 페이징, 소스별 필터)
+  - 프론트엔드(Vue 3)
 - 보류한 결정:
-  - 소스 URL을 바꿀 수 있게 되면(소스 관리 API) 저장된 `etag`/`last_modified`도 함께 지운다 (다른 URL의 값이므로)
+  - 기사 목록 페이징 방식(offset vs 커서)은 기사 조회 API 때 결정
 
 ## 도메인 결정 사항
 - 기사 중복 판별은 **전역**: `item.dedup_key`(정규화 URL의 SHA-256, 16진수 64자)에 unique. 다른 소스가 같은 기사를 가져와도 한 번만 저장
@@ -94,19 +96,43 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 소스는 한 번에 하나씩 순서대로 수집. 한 소스의 어떤 `RuntimeException`도 실패로 기록하고 다음 소스로 계속
   - 스케줄: `collector.scheduler.*` (enabled, fixed-delay 1분, batch-size 20). fixedDelay라 이전 실행이 끝나야 다음 실행이 시작됨
   - 테스트에서는 스케줄러를 끔 (`build.gradle.kts`의 테스트 시스템 속성 `collector.scheduler.enabled=false`). 필요하면 `dispatchDue()`를 직접 호출
+- 소스 관리 (`SourceService`, `/api/sources`):
+  - 등록: 이름/URL 앞뒤 공백 제거, 주기 생략 시 30분. 수집할 Adapter가 없는 유형(지금은 HTML/API)은 거부 (`SourceCollector.supports`)
+  - URL: http/https 절대 URL만 (`Source.isHttpUrl` — 엔티티와 요청 검증 `@HttpUrl`이 같은 규칙 사용). 입력 문자열 그대로 비교해 중복이면 409
+    - 중복은 사전 조회로 알아보기 쉬운 오류를 주고, 동시 등록은 DB unique(`source_url_key`)가 막는다. 그 예외도 제약조건 이름을 확인해 409로 바꿈 (save/flush를 서비스 안에서 해야 잡을 수 있음. IDENTITY라 INSERT는 `save()` 순간에 나감)
+  - 수정은 PATCH, 보낸 필드만 바꿈(null = 그대로). URL을 바꾸면 `etag`/`last_modified`/실패 기록 초기화 + 바로 수집 대상. 같은 URL이면 아무것도 안 바뀜
+  - 삭제는 제공하지 않음: 기사(`item.source_id` FK)가 참조하므로 `enabled=false`로 끈다
+  - 지금 수집(`fetch-now`)은 `next_fetch_at = now`로 당기기만 함 (202). 요청 안에서 직접 수집하지 않아 "한 소스는 한 곳에서만 수집"이 유지됨
+  - **동시 수정**: `Source`를 고치는 트랜잭션(API 수정, Dispatcher 결과 기록)은 모두 `SourceRepository.findByIdForUpdate`(FOR UPDATE)로 읽는다. Hibernate는 모든 컬럼을 UPDATE하므로 잠그지 않으면 나중 커밋이 먼저 커밋한 변경을 덮어씀(lost update)
+  - Dispatcher 결과 기록 시 수집한 URL과 현재 URL이 다르면(수집 중 API로 변경) 성공/실패 모두 기록하지 않음. 새 URL은 이미 바로 수집 대상
 - 현재 시각이 필요한 코드는 `Instant.now()` 대신 `Clock` 빈(`config/ClockConfig`)을 주입받는다 (테스트에서 `Clock.fixed`로 고정)
+  - `Clock` 빈은 **마이크로초 단위**(`ClockConfig.systemMicros()`): PostgreSQL `timestamptz` 정밀도와 맞춰 저장 직후 응답과 다시 읽은 값이 같게 함
+  - JPA Auditing(`createdAt`/`updatedAt`)도 같은 `Clock`을 씀 (`JpaAuditingConfig`의 `DateTimeProvider`)
+
+## API 규칙
+- 경로는 `/api/{복수형 자원}` (예: `/api/sources`). 요청/응답 본문은 `dto`의 record, 엔티티는 내보내지 않음 (응답 변환은 서비스의 트랜잭션 안에서)
+- 상태 코드: 생성 `201` + `Location`, 나중에 처리되는 요청 `202`, 검증 실패/읽을 수 없는 본문 `400`, 없음 `404`, 중복 `409`
+- 오류 응답은 모두 `ProblemDetail`(RFC 9457, `application/problem+json`): `controller/ApiExceptionHandler`(`ResponseEntityExceptionHandler` 상속)
+  - 서비스 예외는 HTTP를 모르는 일반 예외로 두고, 상태 코드는 `ApiExceptionHandler`에서만 정함
+  - 검증 실패는 `errors: [{field, message}]`로 틀린 필드를 한 번에 알려 줌. 본문을 읽지 못하면(잘못된 JSON, 없는 enum 값) 파서 메시지를 숨기고 안내 문구로
+- 입력 검증: 요청 record에 Bean Validation(`@Valid`). 숫자/길이 제한은 엔티티 상수(`Source.MAX_NAME_LENGTH` 등)를 그대로 써서 엔티티/DB 규칙과 맞춤. 엔티티 검사는 마지막 방어선으로 유지
+  - 기본 검증 메시지는 요청의 `Accept-Language`/서버 로케일을 따름 (직접 만든 제약은 한국어 메시지)
+- 테스트: HTTP 계약은 `@WebMvcTest` + `@MockitoBean` 서비스 + `MockMvcTester`, 규칙은 `@SpringBootTest` + Testcontainers 통합 테스트
+- 수동 테스트 요청 모음: `http/*.http` (IntelliJ Ultimate HTTP Client / VS Code REST Client)
 
 ## 실행 방법
 - 로컬 DB 실행: `docker compose up -d`
 - 앱 실행: `./gradlew bootRun` (Windows: `gradlew.bat bootRun`)
 - 빌드+테스트: `./gradlew build` (테스트는 Testcontainers가 PostgreSQL을 직접 띄우므로 Docker 필요)
 - DB 접속 정보는 환경변수 `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`로 덮어쓸 수 있음
+- API 수동 테스트: 앱 실행 후 `http/sources.http`의 요청 실행 (소스 등록 → 1분 안에 자동 수집)
 
 ## 구조
 - 기본 패키지: `io.github.hwanggwiman.newsaggregator`
 - **계층별 패키지 구조** (기본 패키지 아래):
-  - `controller`: HTTP 요청/응답 처리
+  - `controller`: HTTP 요청/응답 처리 (`SourceController`, 공통 오류 처리 `ApiExceptionHandler`)
   - `service`: 비즈니스 로직, 트랜잭션 경계
+    - `service/source`: 소스 관리 (`SourceService`, 서비스 예외)
     - `service/collector`: 수집 파이프라인. 단계별 하위 패키지로 나눈다
       - `model`: 단계 사이를 오가는 공통 모델 (`RawArticle`, `NormalizedArticle`)
       - `normalizer`: Normalizer 단계 (`ArticleNormalizer`, `UrlNormalizer`, `DedupKeyGenerator` 등)
@@ -117,10 +143,11 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
       - `dispatcher`: Dispatcher 단계 (`Dispatcher`, `SourceScheduleService`, `DispatchResult`)
   - `repository`: Spring Data JPA 리포지토리
   - `domain`: JPA 엔티티
-  - `dto`: 요청/응답 등 계층 간 전달 객체
+  - `dto`: 요청/응답 등 계층 간 전달 객체. `dto/validation`: 직접 만든 검증 어노테이션(`@HttpUrl`)
   - `config`: 설정 클래스. 설정값은 `@ConfigurationProperties` record로 두고 `@ConfigurationPropertiesScan`이 등록
 - 마이그레이션: `src/main/resources/db/migration/V{번호}__{설명}.sql`
-- 테스트 지원: `support/TestHttpServer`(JDK 내장 HTTP 서버), 테스트용 가짜 피드는 `src/test/resources/feeds/` (실제 기사를 복사하지 않음)
+- 테스트 지원: `support/TestHttpServer`(JDK 내장 HTTP 서버), `support/LockWaits`(동시성 테스트에서 잠금 대기를 `pg_stat_activity`로 확인), 테스트용 가짜 피드는 `src/test/resources/feeds/` (실제 기사를 복사하지 않음)
+- 동시성 테스트는 `sleep`으로 순서를 맞추지 않는다. 한쪽 트랜잭션을 열어 둔 채 다른 쪽이 잠금을 기다리는 것을 확인(`LockWaits.awaitBlockedOnLock`)한 뒤 진행
 
 ## 코드 작성 규칙
 - DTO, 값 객체 등 불변 데이터는 Java 21 `record`로 작성한다.
