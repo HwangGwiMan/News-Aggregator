@@ -1,16 +1,38 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { SourceResponse } from '@/api/types'
+import type { SourceRowState } from '@/composables/useSourceActions'
 import { formatDateTime } from '@/utils/formatTime'
 import { formatInterval } from '@/utils/formatInterval'
-import { sourceStatus, sourceStatusLabel } from '@/utils/sourceStatus'
+import { isFetchDue, sourceStatus, sourceStatusLabel } from '@/utils/sourceStatus'
 import { safeHttpUrl } from '@/utils/url'
 
-const props = defineProps<{ source: SourceResponse }>()
+const props = withDefaults(
+  defineProps<{
+    source: SourceResponse
+    /** 이 행의 동작 상태 (진행 중, 오류, 안내) */
+    state?: SourceRowState
+    /** 목록을 다시 받는 중이면 버튼을 막는다 (받아 온 목록이 방금 바꾼 행을 덮지 않게) */
+    locked?: boolean
+  }>(),
+  { state: () => ({ busy: null, error: null, notice: null }), locked: false },
+)
+
+const emit = defineEmits<{ 'toggle-enabled': []; 'fetch-now': [] }>()
 
 const status = computed(() => sourceStatus(props.source))
 const statusLabel = computed(() => sourceStatusLabel(props.source))
 const feedHref = computed(() => safeHttpUrl(props.source.url))
+// 계산 시점의 현재 시각으로 판단한다. 소스가 바뀔 때(응답, 새로 고침) 다시 계산된다.
+const fetchDue = computed(() => isFetchDue(props.source))
+
+const buttonsDisabled = computed(() => props.locked || props.state.busy !== null)
+const toggleLabel = computed(() => {
+  if (props.state.busy === 'toggle') return '처리 중…'
+  return props.source.enabled ? '끄기' : '켜기'
+})
+const fetchNowLabel = computed(() => (props.state.busy === 'fetchNow' ? '요청 중…' : '지금 수집'))
+const hintId = computed(() => `source-${props.source.id}-fetch-hint`)
 </script>
 
 <!-- 서버에서 온 문자열(이름, URL, 오류 메시지)은 {{ }}로만 출력한다. -->
@@ -47,10 +69,9 @@ const feedHref = computed(() => safeHttpUrl(props.source.url))
       <dt>다음 수집</dt>
       <dd>
         <!-- 꺼진 소스는 수집하지 않으므로 예정 시각이 의미 없다. -->
-        <time v-if="source.enabled" :datetime="source.nextFetchAt">{{
-          formatDateTime(source.nextFetchAt)
-        }}</time>
-        <template v-else>꺼져 있음</template>
+        <template v-if="!source.enabled">꺼져 있음</template>
+        <template v-else-if="fetchDue">곧 수집 (1분 안)</template>
+        <time v-else :datetime="source.nextFetchAt">{{ formatDateTime(source.nextFetchAt) }}</time>
       </dd>
     </dl>
 
@@ -58,6 +79,37 @@ const feedHref = computed(() => safeHttpUrl(props.source.url))
       <span class="label">마지막 오류</span>
       {{ source.lastError }}
     </p>
+
+    <!--
+      같은 글자의 버튼이 행마다 있으므로 aria-label에 소스 이름을 넣는다.
+      스크린 리더로 버튼만 훑어도 "경향 끄기"처럼 어느 소스의 버튼인지 알 수 있다.
+    -->
+    <div class="actions">
+      <button
+        type="button"
+        :disabled="buttonsDisabled"
+        :aria-label="`${source.name} ${toggleLabel}`"
+        @click="emit('toggle-enabled')"
+      >
+        {{ toggleLabel }}
+      </button>
+      <button
+        type="button"
+        :disabled="buttonsDisabled || !source.enabled"
+        :aria-label="`${source.name} ${fetchNowLabel}`"
+        :aria-describedby="source.enabled ? undefined : hintId"
+        @click="emit('fetch-now')"
+      >
+        {{ fetchNowLabel }}
+      </button>
+      <span v-if="!source.enabled" :id="hintId" class="hint">꺼진 소스는 수집하지 않습니다</span>
+    </div>
+
+    <!-- 결과 안내 영역은 늘 두고 내용만 바꾼다. 처음부터 있어야 스크린 리더가 바뀐 내용을 읽어 준다. -->
+    <div class="result" aria-live="polite">
+      <p v-if="state.error" class="error" role="alert">{{ state.error }}</p>
+      <p v-else-if="state.notice" class="notice">{{ state.notice }}</p>
+    </div>
   </article>
 </template>
 
@@ -147,6 +199,52 @@ dd {
   color: var(--color-error);
   border-left: 3px solid var(--color-error);
   overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.actions button {
+  padding: 0.3rem 0.8rem;
+  font: inherit;
+  font-size: 0.875rem;
+  color: inherit;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.actions button:hover:not(:disabled) {
+  border-color: var(--color-accent);
+}
+
+.actions button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.hint {
+  font-size: 0.8rem;
+  color: var(--color-muted);
+}
+
+.result p {
+  margin: 0.5rem 0 0;
+  font-size: 0.85rem;
+}
+
+.result .error {
+  color: var(--color-error);
+}
+
+.result .notice {
+  color: var(--color-success);
 }
 
 .last-error .label {

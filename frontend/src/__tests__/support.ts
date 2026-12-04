@@ -66,6 +66,9 @@ export function source(
 
 export interface PendingRequest {
   url: string
+  method: string
+  /** 보낸 본문(JSON이면 파싱한 값). 없으면 undefined */
+  body: unknown
   signal: AbortSignal | undefined
   respond: (response: Response) => void
   fail: (error: unknown) => void
@@ -80,7 +83,14 @@ export function controllableFetch(options: { ignoreAbort?: boolean } = {}) {
   const fetch = vi.fn<typeof globalThis.fetch>((input, init) => {
     return new Promise<Response>((resolve, reject) => {
       const signal = init?.signal ?? undefined
-      requests.push({ url: String(input), signal, respond: resolve, fail: reject })
+      requests.push({
+        url: String(input),
+        method: init?.method ?? 'GET',
+        body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+        signal,
+        respond: resolve,
+        fail: reject,
+      })
       if (!options.ignoreAbort) {
         signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
       }

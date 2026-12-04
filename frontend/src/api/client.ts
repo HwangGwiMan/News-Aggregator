@@ -66,13 +66,16 @@ export function describeError(error: unknown): string {
 
 type QueryValue = string | number | null | undefined
 
+/** Accept 헤더. 오류 응답(application/problem+json)도 받겠다고 알린다. */
+const ACCEPT = 'application/json, application/problem+json'
+
 /**
- * GET 요청을 보내고 JSON 본문을 돌려준다. API 호출은 모두 이 함수를 거친다.
+ * GET 요청을 보내고 JSON 본문을 돌려준다.
  *
  * - query에서 null/undefined/빈 문자열인 값은 보내지 않는다 (서버에서 "없음"과 같은 뜻)
  * - 2xx가 아니면 ApiError, 응답 자체를 못 받으면 NetworkError. 취소(abort)는 그대로 던진다
  */
-export async function getJson<T>(
+export function getJson<T>(
   path: string,
   query: Record<string, QueryValue> = {},
   signal?: AbortSignal,
@@ -85,14 +88,37 @@ export async function getJson<T>(
   }
   const queryString = params.toString()
   const url = queryString ? `${path}?${queryString}` : path
+  return request<T>(url, { headers: { Accept: ACCEPT }, signal })
+}
 
+/**
+ * 상태를 바꾸는 요청(POST, PATCH 등). body가 있으면 JSON으로 보내고, 응답 JSON 본문을 돌려준다.
+ * 오류 처리는 getJson과 같다.
+ */
+export function sendJson<T>(
+  method: 'POST' | 'PATCH' | 'PUT' | 'DELETE',
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
+  const headers: Record<string, string> = { Accept: ACCEPT }
+  // 본문이 없는 요청(fetch-now 등)에 Content-Type을 붙이지 않는다. 보낼 것이 없는데 형식을 알릴 이유가 없다.
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+  }
+  return request<T>(path, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal,
+  })
+}
+
+/** API 호출은 모두 이 함수를 거친다: 네트워크 오류·취소·오류 응답을 한 곳에서 처리 */
+async function request<T>(url: string, init: RequestInit): Promise<T> {
   let response: Response
   try {
-    response = await fetch(url, {
-      // 오류 응답(application/problem+json)도 받겠다고 알린다.
-      headers: { Accept: 'application/json, application/problem+json' },
-      signal,
-    })
+    response = await fetch(url, init)
   } catch (error) {
     if (isAbortError(error)) {
       throw error

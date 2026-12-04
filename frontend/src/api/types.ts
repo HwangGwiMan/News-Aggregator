@@ -50,6 +50,14 @@ export interface SourceResponse {
   updatedAt: string
 }
 
+/** 소스 부분 수정 요청 (SourceUpdateRequest, PATCH). 보낸 필드만 바뀌고 빠진 필드는 그대로다 */
+export interface SourceUpdateRequest {
+  name?: string
+  url?: string
+  fetchIntervalMinutes?: number
+  enabled?: boolean
+}
+
 /** 검증 실패 시 틀린 필드 하나 (ApiExceptionHandler) */
 export interface FieldViolation {
   field: string
