@@ -36,9 +36,9 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 조건부 요청(ETag/If-Modified-Since): 바뀌지 않은 피드는 304로 받아 뒤 단계를 건너뜀 (Flyway V3)
   - 소스 관리 API (`/api/sources`: 등록/목록/조회/부분 수정/지금 수집) + 수동 테스트용 `http/sources.http`
   - 기사 목록 조회 API `GET /api/items` (표시 시각 최신순, keyset 페이지 나누기, 소스 필터. Flyway V4)
+  - 기사 검색: 같은 API에 `q` (제목/요약 부분 일치, `pg_trgm` GIN 인덱스. Flyway V5)
 - 다음 작업 후보 (미정, 다음에 논의):
   - HTML Adapter (RSS가 없는 사이트 수집)
-  - 기사 검색 (제목/요약 키워드)
   - 운영 준비 (Dockerfile, 프로필별 설정)
 - 프론트엔드(Vue 3)는 별도 세션에서 진행 (아래 "프론트엔드 작업" 참고)
 
@@ -106,7 +106,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 지금 수집(`fetch-now`)은 `next_fetch_at = now`로 당기기만 함 (202). 요청 안에서 직접 수집하지 않아 "한 소스는 한 곳에서만 수집"이 유지됨
   - **동시 수정**: `Source`를 고치는 트랜잭션(API 수정, Dispatcher 결과 기록)은 모두 `SourceRepository.findByIdForUpdate`(FOR UPDATE)로 읽는다. Hibernate는 모든 컬럼을 UPDATE하므로 잠그지 않으면 나중 커밋이 먼저 커밋한 변경을 덮어씀(lost update)
   - Dispatcher 결과 기록 시 수집한 URL과 현재 URL이 다르면(수집 중 API로 변경) 성공/실패 모두 기록하지 않음. 새 URL은 이미 바로 수집 대상
-- 기사 목록 조회 (`GET /api/items?sourceId=&cursor=&size=`, `ItemController` → `ItemQueryService` → `ItemRepository.findPage`):
+- 기사 목록 조회 (`GET /api/items?sourceId=&q=&cursor=&size=`, `ItemController` → `ItemQueryService` → `ItemRepository.findPage`):
   - 정렬: **표시 시각(`item.display_at`) 내림차순, 같으면 `id` 내림차순**. 한 수집분은 `created_at`이 같아 동률이 흔하므로 `id`가 필수
   - 표시 시각 = `coalesce(published_at, created_at)`. DB 생성 컬럼(Flyway V4, `STORED`)으로 규칙을 한 곳에 둔다. 엔티티에서는 `@Generated` 읽기 전용
     - PostgreSQL 18은 생성 컬럼 기본이 `VIRTUAL`이고 VIRTUAL에는 인덱스를 못 건다. 그래서 `STORED`를 명시
@@ -120,6 +120,14 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 요청 값은 `dto/ItemListRequest`(record, `@Valid @ModelAttribute`)로 받아 검증: `@Min/@Max`(size), `@ItemCursorFormat`(커서, `ItemCursor.decode`로 판단). 서비스는 HTTP를 모른다
   - 시각은 UTC ISO-8601 문자열로 응답(`publishedAt`은 null일 수 있음, `collectedAt` = `created_at`, `displayAt`). 시간대 변환은 화면에서
   - 오류 응답은 ProblemDetail(`application/problem+json`, `ApiExceptionHandler`가 `ResponseStatusException`도 같은 형식으로 바꿈)
+  - 검색 `q` (`dto/SearchTerms`): 검색은 "조건이 하나 더 붙은 목록"이라 정렬·keyset·응답 형식이 목록과 같다 (관련도순 아님)
+    - 유니코드 공백(전각 공백, `&nbsp;` 포함)으로 단어를 나누고 중복 제거. 단어마다 `(title ilike '%단어%' or summary ilike '%단어%')`, 단어끼리는 AND
+    - 부분 일치라 형태소 분석 없이 조사가 붙은 말도 찾음("경제" → "경제가", "한국경제"). PostgreSQL 전문 검색(`tsvector`)은 한국어 분석기가 없어 쓰지 않음
+    - 사용자가 넣은 `%`, `_`, `\`는 이스케이프해서 글자 그대로 찾음 (`escape '\'` 명시)
+    - 최대 100자(공백을 하나로 줄인 뒤 문자 수), 단어 5개. 넘으면 400(`errors`에 `q`, `@SearchQueryFormat`). 비었거나 공백뿐이면 검색 안 함
+    - 인덱스(V5): `title`, `summary`에 각각 GIN `gin_trgm_ops` (조건이 OR라 컬럼별 인덱스를 BitmapOr로 합쳐 씀). JPQL은 `ilike`를 써야 함 — `lower(..) like`는 인덱스를 못 씀
+    - 한계: **2글자 이하 검색어는 trigram이 없어 인덱스를 못 쓰고 전체를 읽음** (20만 건에서 약 70ms, 3글자 이상은 1ms 미만). 개인 프로젝트 규모라 받아들이고, 느려지면 `pg_bigm`(2글자 단위, 공식 이미지에 없어 직접 빌드 필요)을 검토
+    - 검색어를 바꾸면 커서는 처음부터(클라이언트가 `cursor` 없이 요청)
   - 화면 규칙: `summary`/`title`은 일반 텍스트이므로 Vue에서 `{{ }}`로만 출력하고 `v-html`은 쓰지 않는다. 원문 링크는 `rel="noopener noreferrer"`
 - 현재 시각이 필요한 코드는 `Instant.now()` 대신 `Clock` 빈(`config/ClockConfig`)을 주입받는다 (테스트에서 `Clock.fixed`로 고정)
   - `Clock` 빈은 **마이크로초 단위**(`ClockConfig.systemMicros()`): PostgreSQL `timestamptz` 정밀도와 맞춰 저장 직후 응답과 다시 읽은 값이 같게 함
@@ -162,7 +170,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
       - `dispatcher`: Dispatcher 단계 (`Dispatcher`, `SourceScheduleService`, `DispatchResult`)
   - `repository`: Spring Data JPA 리포지토리. 쿼리를 직접 조립해야 하면 조각 인터페이스 + `~Impl` 구현 (`ItemListQuery`/`ItemListQueryImpl`)
   - `domain`: JPA 엔티티
-  - `dto`: 요청/응답 등 계층 간 전달 객체. `dto/validation`: 직접 만든 검증 어노테이션(`@HttpUrl`, `@ItemCursorFormat`)
+  - `dto`: 요청/응답 등 계층 간 전달 객체 (값 객체 `ItemCursor`, `SearchTerms` 포함). `dto/validation`: 직접 만든 검증 어노테이션(`@HttpUrl`, `@ItemCursorFormat`, `@SearchQueryFormat`)
   - `config`: 설정 클래스. 설정값은 `@ConfigurationProperties` record로 두고 `@ConfigurationPropertiesScan`이 등록
 - 마이그레이션: `src/main/resources/db/migration/V{번호}__{설명}.sql`
 - 테스트 지원: `support/TestHttpServer`(JDK 내장 HTTP 서버), `support/LockWaits`(동시성 테스트에서 잠금 대기를 `pg_stat_activity`로 확인), 테스트용 가짜 피드는 `src/test/resources/feeds/` (실제 기사를 복사하지 않음)

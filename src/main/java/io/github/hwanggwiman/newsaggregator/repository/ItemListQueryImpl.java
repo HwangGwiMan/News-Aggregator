@@ -2,6 +2,7 @@ package io.github.hwanggwiman.newsaggregator.repository;
 
 import io.github.hwanggwiman.newsaggregator.dto.ItemCursor;
 import io.github.hwanggwiman.newsaggregator.dto.ItemListRow;
+import io.github.hwanggwiman.newsaggregator.dto.SearchTerms;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.TypedQuery;
 import java.util.ArrayList;
@@ -24,12 +25,20 @@ class ItemListQueryImpl implements ItemListQuery {
     }
 
     @Override
-    public List<ItemListRow> findPage(Long sourceId, ItemCursor after, int limit) {
+    public List<ItemListRow> findPage(Long sourceId, SearchTerms search, ItemCursor after, int limit) {
         List<String> conditions = new ArrayList<>();
+        List<String> patterns = search == null ? List.of() : search.likePatterns();
         if (sourceId != null) {
             // SQL에는 join한 source 쪽(s.id = ?)으로 나가지만, PostgreSQL이 join 조건으로 item.source_id = ?를 이끌어내
             // (source_id, display_at, id) 인덱스를 쓴다. (실행 계획으로 확인)
             conditions.add("i.source.id = :sourceId");
+        }
+        for (int n = 0; n < patterns.size(); n++) {
+            // 단어마다 (제목 or 요약), 단어끼리는 and. ilike는 PostgreSQL ILIKE로 나가고 pg_trgm GIN 인덱스를 쓴다(V5).
+            // lower(..) like lower(..)로 쓰면 식이 달라져 인덱스를 못 쓴다.
+            // escape를 명시해 SearchTerms가 이스케이프한 %, _를 글자로 다루게 한다.
+            conditions.add("(i.title ilike :q%1$d escape '%2$s' or i.summary ilike :q%1$d escape '%2$s')"
+                    .formatted(n, SearchTerms.LIKE_ESCAPE));
         }
         if (after != null) {
             // 행 비교: (display_at < ?) or (display_at = ? and id < ?)와 같은 뜻이고,
@@ -49,6 +58,9 @@ class ItemListQueryImpl implements ItemListQuery {
         TypedQuery<ItemListRow> query = em.createQuery(jpql, ItemListRow.class).setMaxResults(limit);
         if (sourceId != null) {
             query.setParameter("sourceId", sourceId);
+        }
+        for (int n = 0; n < patterns.size(); n++) {
+            query.setParameter("q" + n, patterns.get(n));
         }
         if (after != null) {
             query.setParameter("afterDisplayAt", after.displayAt());
