@@ -3,6 +3,7 @@ package io.github.hwanggwiman.newsaggregator.service.collector.adapter;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.github.hwanggwiman.newsaggregator.domain.Source;
 import io.github.hwanggwiman.newsaggregator.domain.SourceType;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchResult;
 import io.github.hwanggwiman.newsaggregator.service.collector.model.RawArticle;
@@ -16,10 +17,12 @@ import org.junit.jupiter.params.provider.ValueSource;
 /** 테스트용 피드 파일은 src/test/resources/feeds/ 에 있다. (실제 기사가 아닌 가짜 내용) */
 class RssAdapterTest {
 
+    private static final Source SOURCE = new Source("피드", SourceType.RSS, "https://example.com/rss");
+
     private final RssAdapter adapter = new RssAdapter();
 
     private List<RawArticle> adapt(String file, String contentType) {
-        return adapter.adapt(new FetchResult(TestHttpServer.readResource("/feeds/" + file), contentType));
+        return adapter.adapt(SOURCE, new FetchResult(TestHttpServer.readResource("/feeds/" + file), contentType));
     }
 
     @Test
@@ -104,7 +107,7 @@ class RssAdapterTest {
 
     @Test
     void emptyBodyFails() {
-        assertThatThrownBy(() -> adapter.adapt(new FetchResult(new byte[0], null)))
+        assertThatThrownBy(() -> adapter.adapt(SOURCE, new FetchResult(new byte[0], null)))
                 .isInstanceOf(AdapterException.class);
     }
 }

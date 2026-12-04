@@ -91,7 +91,7 @@ public class SourceCollector {
     }
 
     private CollectResult collectArticles(Source source, SourceAdapter adapter, FetchResult fetched) {
-        List<RawArticle> rawArticles = adapter.adapt(fetched);
+        List<RawArticle> rawArticles = adapter.adapt(source, fetched);
 
         List<NormalizedArticle> articles = new ArrayList<>(rawArticles.size());
         int skipped = 0;

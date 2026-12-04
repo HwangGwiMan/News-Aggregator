@@ -1,6 +1,7 @@
 package io.github.hwanggwiman.newsaggregator.service.collector.dispatcher;
 
 import io.github.hwanggwiman.newsaggregator.config.CollectorSchedulerProperties;
+import io.github.hwanggwiman.newsaggregator.domain.CollectSettings;
 import io.github.hwanggwiman.newsaggregator.domain.Source;
 import io.github.hwanggwiman.newsaggregator.service.collector.CollectResult;
 import io.github.hwanggwiman.newsaggregator.service.collector.SourceCollector;
@@ -59,15 +60,17 @@ public class Dispatcher {
      * 소스 하나의 문제 때문에 나머지 수집이 멈추지 않게 하기 위해서다.
      */
     private boolean collectOne(Source source) {
+        // 선점 시점의 설정. 수집하는 동안 API로 바뀌면 결과를 기록하지 않는다(SourceScheduleService).
+        CollectSettings settings = source.collectSettings();
         try {
             CollectResult result = collector.collect(source);
-            scheduleService.recordSuccess(source.getId(), source.getUrl(), clock.instant(), result);
+            scheduleService.recordSuccess(source.getId(), settings, clock.instant(), result);
             log.debug("소스 수집 성공 (id={}): {}", source.getId(), result);
             return true;
         } catch (RuntimeException e) {
             String error = e.getClass().getSimpleName() + ": " + e.getMessage();
             log.warn("소스 수집 실패 (id={}, {}): {}", source.getId(), source.getName(), error);
-            scheduleService.recordFailure(source.getId(), source.getUrl(), clock.instant(), error);
+            scheduleService.recordFailure(source.getId(), settings, clock.instant(), error);
             return false;
         }
     }

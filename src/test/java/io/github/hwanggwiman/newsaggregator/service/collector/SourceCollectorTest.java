@@ -52,7 +52,7 @@ class SourceCollectorTest {
             }
 
             @Override
-            public List<RawArticle> adapt(FetchResult fetched) {
+            public List<RawArticle> adapt(Source source, FetchResult fetched) {
                 return articles;
             }
         };
@@ -89,11 +89,11 @@ class SourceCollectorTest {
     void unsupportedSourceTypeFails() {
         SourceCollector collector = new SourceCollector(
                 okFetcher, List.of(fixedAdapter(SourceType.RSS, List.of())), normalizer, recordingStore);
-        Source htmlSource = new Source("HTML 소스", SourceType.HTML, "https://example.com/");
+        Source apiSource = new Source("API 소스", SourceType.API, "https://example.com/");
 
-        assertThatThrownBy(() -> collector.collect(htmlSource))
+        assertThatThrownBy(() -> collector.collect(apiSource))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("HTML");
+                .hasMessageContaining("API");
     }
 
     @Test
@@ -120,7 +120,7 @@ class SourceCollectorTest {
             }
 
             @Override
-            public List<RawArticle> adapt(FetchResult fetched) {
+            public List<RawArticle> adapt(Source source, FetchResult fetched) {
                 throw new AssertionError("304면 Adapter를 부르면 안 됨");
             }
         };

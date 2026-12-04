@@ -6,7 +6,7 @@ import java.time.Instant;
 
 /**
  * 소스 응답. 설정 값과 수집 상태를 함께 보여준다.
- * 조건부 요청 값(etag, lastModified)은 수집기 내부용이라 내보내지 않는다.
+ * 조건부 요청 값(etag, lastModified)은 수집기 내부용이라 내보내지 않는다. html은 HTML 소스만 있고 다른 유형은 null.
  * 시각은 UTC ISO-8601 문자열로 나간다(예: 2026-12-04T01:23:45Z). 시간대 변환은 화면에서 한다.
  */
 public record SourceResponse(
@@ -14,6 +14,7 @@ public record SourceResponse(
         String name,
         SourceType type,
         String url,
+        HtmlSelectorsDto html,
         boolean enabled,
         int fetchIntervalMinutes,
         Instant nextFetchAt,
@@ -29,6 +30,7 @@ public record SourceResponse(
                 source.getName(),
                 source.getType(),
                 source.getUrl(),
+                HtmlSelectorsDto.from(source.getHtmlSelectors()),
                 source.isEnabled(),
                 source.getFetchIntervalMinutes(),
                 source.getNextFetchAt(),

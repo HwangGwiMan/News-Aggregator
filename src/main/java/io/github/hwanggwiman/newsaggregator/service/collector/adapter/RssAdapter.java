@@ -7,6 +7,7 @@ import com.rometools.rome.feed.synd.SyndLink;
 import com.rometools.rome.io.FeedException;
 import com.rometools.rome.io.SyndFeedInput;
 import com.rometools.rome.io.XmlReader;
+import io.github.hwanggwiman.newsaggregator.domain.Source;
 import io.github.hwanggwiman.newsaggregator.domain.SourceType;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchResult;
 import io.github.hwanggwiman.newsaggregator.service.collector.model.RawArticle;
@@ -31,8 +32,9 @@ public class RssAdapter implements SourceAdapter {
         return SourceType.RSS;
     }
 
+    /** 피드에는 링크가 절대 URL로 들어 있고 소스별 설정도 없어서 source는 쓰지 않는다. */
     @Override
-    public List<RawArticle> adapt(FetchResult fetched) {
+    public List<RawArticle> adapt(Source source, FetchResult fetched) {
         SyndFeed feed = parse(fetched);
         return feed.getEntries().stream()
                 .map(this::toRawArticle)

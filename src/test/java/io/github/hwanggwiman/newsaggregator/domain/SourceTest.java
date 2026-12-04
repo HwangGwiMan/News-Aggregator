@@ -167,6 +167,69 @@ class SourceTest {
         assertThat(source.getNextFetchAt()).isEqualTo(NOW.plus(Duration.ofMinutes(60)));
     }
 
+    // ---- HTML 선택자 설정 ----
+
+    private static final HtmlSelectors SELECTORS = new HtmlSelectors("ul.news > li", null, null, null, null, null);
+
+    private Source htmlSource() {
+        return new Source("HTML 소스", SourceType.HTML, "https://example.com/news", SELECTORS);
+    }
+
+    @Test
+    void selectorsAreRequiredForHtmlAndOnlyForHtml() {
+        assertThat(htmlSource().getHtmlSelectors()).isEqualTo(SELECTORS);
+        assertThat(source.getHtmlSelectors()).isNull();
+
+        assertThatThrownBy(() -> new Source("HTML", SourceType.HTML, "https://example.com/"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new Source("RSS", SourceType.RSS, "https://example.com/rss", SELECTORS))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void changeHtmlSelectorsResetsCollectState() {
+        Source html = htmlSource();
+        html.recordFailure(NOW, "AdapterException: 기사 선택자에 맞는 요소가 없음");
+        html.updateCacheValidators("\"v1\"", "Wed, 02 Dec 2026 10:00:00 GMT");
+        HtmlSelectors fixed = new HtmlSelectors("div.article-list article", null, null, null, null, null);
+        Instant later = NOW.plus(Duration.ofMinutes(5));
+
+        html.changeHtmlSelectors(fixed, later);
+
+        assertThat(html.getHtmlSelectors()).isEqualTo(fixed);
+        // 조건부 요청 값이 남으면 304를 받아 새 선택자가 적용되지 않는다.
+        assertThat(html.getEtag()).isNull();
+        assertThat(html.getLastModified()).isNull();
+        assertThat(html.getConsecutiveFailures()).isZero();
+        assertThat(html.getLastError()).isNull();
+        assertThat(html.getNextFetchAt()).isEqualTo(later);
+    }
+
+    @Test
+    void sameHtmlSelectorsKeepState() {
+        Source html = htmlSource();
+        html.recordFailure(NOW, "HTTP 500");
+        html.updateCacheValidators("\"v1\"", null);
+
+        html.changeHtmlSelectors(new HtmlSelectors(" ul.news > li ", "", null, null, null, null), NOW.plusSeconds(60));
+
+        assertThat(html.getEtag()).isEqualTo("\"v1\"");
+        assertThat(html.getConsecutiveFailures()).isEqualTo(1);
+    }
+
+    @Test
+    void htmlSelectorsCannotBeSetOnOtherTypes() {
+        assertThatThrownBy(() -> source.changeHtmlSelectors(SELECTORS, NOW))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(source.getHtmlSelectors()).isNull();
+    }
+
+    @Test
+    void collectSettingsHoldUrlAndSelectors() {
+        assertThat(htmlSource().collectSettings()).isEqualTo(new CollectSettings("https://example.com/news", SELECTORS));
+        assertThat(source.collectSettings()).isEqualTo(new CollectSettings("https://example.com/rss", null));
+    }
+
     @Test
     void fetchNowMovesNextFetchToNow() {
         source.recordSuccess(NOW);

@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.github.hwanggwiman.newsaggregator.TestcontainersConfiguration;
 import io.github.hwanggwiman.newsaggregator.domain.Source;
 import io.github.hwanggwiman.newsaggregator.domain.SourceType;
+import io.github.hwanggwiman.newsaggregator.dto.HtmlSelectorsDto;
 import io.github.hwanggwiman.newsaggregator.dto.SourceCreateRequest;
 import io.github.hwanggwiman.newsaggregator.dto.SourceResponse;
 import io.github.hwanggwiman.newsaggregator.dto.SourceUpdateRequest;
@@ -51,15 +52,15 @@ class SourceServiceIntegrationTest {
     }
 
     private SourceResponse create(String name, String url) {
-        return sourceService.create(new SourceCreateRequest(name, SourceType.RSS, url, null));
+        return sourceService.create(new SourceCreateRequest(name, SourceType.RSS, url, null, null));
     }
 
     private static SourceUpdateRequest rename(String name) {
-        return new SourceUpdateRequest(name, null, null, null);
+        return new SourceUpdateRequest(name, null, null, null, null);
     }
 
     private static SourceUpdateRequest changeUrl(String url) {
-        return new SourceUpdateRequest(null, url, null, null);
+        return new SourceUpdateRequest(null, url, null, null, null);
     }
 
     /** 수집을 몇 번 한 것처럼 상태를 만들어 둔다: 실패 1회, 조건부 요청 값 있음, 다음 수집은 한 시간 뒤. */
@@ -69,6 +70,73 @@ class SourceServiceIntegrationTest {
             source.recordFailure(Instant.now(), "HTTP 500");
             source.updateCacheValidators("\"v1\"", "Wed, 02 Dec 2026 10:00:00 GMT");
         });
+    }
+
+    // ---- HTML 소스 ----
+
+    private static final HtmlSelectorsDto SELECTORS =
+            new HtmlSelectorsDto("ul.news > li", " ", null, "p.lead", "time", "Asia/Seoul");
+
+    private SourceResponse createHtml(HtmlSelectorsDto selectors) {
+        return sourceService.create(new SourceCreateRequest("HTML 소스", SourceType.HTML, URL, null, selectors));
+    }
+
+    private static SourceUpdateRequest changeSelectors(HtmlSelectorsDto selectors) {
+        return new SourceUpdateRequest(null, null, null, null, selectors);
+    }
+
+    @Test
+    void createHtmlSourceStoresSelectors() {
+        SourceResponse created = createHtml(SELECTORS);
+
+        // 빈 선택자는 "기본값 사용"(null)으로 저장된다.
+        HtmlSelectorsDto expected = new HtmlSelectorsDto("ul.news > li", null, null, "p.lead", "time", "Asia/Seoul");
+        assertThat(created.type()).isEqualTo(SourceType.HTML);
+        assertThat(created.html()).isEqualTo(expected);
+        assertThat(sourceService.find(created.id()).html()).isEqualTo(expected);
+    }
+
+    @Test
+    void rssSourceHasNoSelectors() {
+        assertThat(create("내 피드", URL).html()).isNull();
+    }
+
+    @Test
+    void changingSelectorsResetsCollectState() {
+        Long id = createHtml(SELECTORS).id();
+        simulateCollected(id);
+        HtmlSelectorsDto fixed = new HtmlSelectorsDto("div.list article", "h2 a", null, null, null, null);
+        Instant before = Instant.now();
+
+        SourceResponse updated = sourceService.update(id, changeSelectors(fixed));
+
+        assertThat(updated.html()).isEqualTo(fixed);
+        assertThat(updated.consecutiveFailures()).isZero();
+        assertThat(updated.lastError()).isNull();
+        assertThat(updated.nextFetchAt()).isBetween(before, Instant.now());
+        Source saved = sourceRepository.findById(id).orElseThrow();
+        assertThat(saved.getEtag()).isNull();
+        assertThat(saved.getLastModified()).isNull();
+    }
+
+    @Test
+    void sameSelectorsKeepCollectState() {
+        Long id = createHtml(SELECTORS).id();
+        simulateCollected(id);
+
+        SourceResponse updated = sourceService.update(id, changeSelectors(SELECTORS));
+
+        assertThat(updated.consecutiveFailures()).isEqualTo(1);
+        assertThat(sourceRepository.findById(id).orElseThrow().getEtag()).isEqualTo("\"v1\"");
+    }
+
+    @Test
+    void selectorsCannotBeSetOnRssSource() {
+        Long id = create("내 피드", URL).id();
+
+        assertThatThrownBy(() -> sourceService.update(id, changeSelectors(SELECTORS)))
+                .isInstanceOf(HtmlSelectorsNotAllowedException.class);
+        assertThat(sourceService.find(id).html()).isNull();
     }
 
     // ---- 등록 ----
@@ -93,7 +161,7 @@ class SourceServiceIntegrationTest {
 
     @Test
     void createWithInterval() {
-        SourceResponse created = sourceService.create(new SourceCreateRequest("내 피드", SourceType.RSS, URL, 60));
+        SourceResponse created = sourceService.create(new SourceCreateRequest("내 피드", SourceType.RSS, URL, 60, null));
 
         assertThat(created.fetchIntervalMinutes()).isEqualTo(60);
     }
@@ -101,7 +169,7 @@ class SourceServiceIntegrationTest {
     @Test
     void createRejectsTypeWithoutAdapter() {
         assertThatThrownBy(() -> sourceService.create(
-                new SourceCreateRequest("HTML", SourceType.HTML, "https://example.com/", null)))
+                new SourceCreateRequest("API", SourceType.API, "https://example.com/", null, null)))
                 .isInstanceOf(UnsupportedSourceTypeException.class);
         assertThat(sourceRepository.count()).isZero();
     }
@@ -179,11 +247,11 @@ class SourceServiceIntegrationTest {
     void updateIntervalAndEnabled() {
         Long id = create("내 피드", URL).id();
 
-        SourceResponse updated = sourceService.update(id, new SourceUpdateRequest(null, null, 120, false));
+        SourceResponse updated = sourceService.update(id, new SourceUpdateRequest(null, null, 120, false, null));
 
         assertThat(updated.fetchIntervalMinutes()).isEqualTo(120);
         assertThat(updated.enabled()).isFalse();
-        assertThat(sourceService.update(id, new SourceUpdateRequest(null, null, null, true)).enabled()).isTrue();
+        assertThat(sourceService.update(id, new SourceUpdateRequest(null, null, null, true, null)).enabled()).isTrue();
     }
 
     @Test

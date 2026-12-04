@@ -1,6 +1,8 @@
 package io.github.hwanggwiman.newsaggregator.service.source;
 
+import io.github.hwanggwiman.newsaggregator.domain.HtmlSelectors;
 import io.github.hwanggwiman.newsaggregator.domain.Source;
+import io.github.hwanggwiman.newsaggregator.domain.SourceType;
 import io.github.hwanggwiman.newsaggregator.dto.SourceCreateRequest;
 import io.github.hwanggwiman.newsaggregator.dto.SourceResponse;
 import io.github.hwanggwiman.newsaggregator.dto.SourceUpdateRequest;
@@ -58,7 +60,9 @@ public class SourceService {
         if (sourceRepository.existsByUrl(url)) {
             throw new DuplicateSourceUrlException(url);
         }
-        Source source = new Source(request.name().strip(), request.type(), url);
+        // 유형과 선택자 설정의 짝은 요청 검증(@HtmlSelectorsMatchType)이 먼저 확인하고, 엔티티가 한 번 더 막는다.
+        HtmlSelectors selectors = request.html() == null ? null : request.html().toDomain();
+        Source source = new Source(request.name().strip(), request.type(), url, selectors);
         if (request.fetchIntervalMinutes() != null) {
             source.changeFetchInterval(request.fetchIntervalMinutes());
         }
@@ -81,6 +85,13 @@ public class SourceService {
                 throw new DuplicateSourceUrlException(url);
             }
             source.changeUrl(url, clock.instant());
+        }
+        if (request.html() != null) {
+            if (source.getType() != SourceType.HTML) {
+                throw new HtmlSelectorsNotAllowedException(source.getType());
+            }
+            // 설정이 바뀌면 조건부 요청 값과 실패 기록을 지우고 바로 수집 대상이 된다(Source.changeHtmlSelectors).
+            source.changeHtmlSelectors(request.html().toDomain(), clock.instant());
         }
         if (request.fetchIntervalMinutes() != null) {
             source.changeFetchInterval(request.fetchIntervalMinutes());

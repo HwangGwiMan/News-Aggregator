@@ -37,9 +37,11 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 소스 관리 API (`/api/sources`: 등록/목록/조회/부분 수정/지금 수집) + 수동 테스트용 `http/sources.http`
   - 기사 목록 조회 API `GET /api/items` (표시 시각 최신순, keyset 페이지 나누기, 소스 필터. Flyway V4)
   - 기사 검색: 같은 API에 `q` (제목/요약 부분 일치, `pg_trgm` GIN 인덱스. Flyway V5)
+  - HTML Adapter: RSS가 없는 사이트를 소스별 CSS 선택자로 수집 (`HtmlAdapter`, Flyway V6 `source.html_selectors`)
 - 다음 작업 후보 (미정, 다음에 논의):
-  - HTML Adapter (RSS가 없는 사이트 수집)
-  - 운영 준비 (Dockerfile, 프로필별 설정)
+  - robots.txt 확인 (HTML 수집 전에 허용 여부 확인. 다음 작업으로 합의함)
+  - HTML 선택자 미리보기 API ("이 선택자로 무엇이 뽑히는지". 요청 안에서 외부 페이지를 가져오는 새 경로라 따로 설계)
+  - 운영 준비 (Dockerfile, 프로필별 설정, 배포 방식·SPA fallback·API 인증은 프론트엔드 세션과 함께 결정)
 - 프론트엔드(Vue 3)는 별도 세션에서 진행 (아래 "프론트엔드 작업" 참고)
 
 ## 도메인 결정 사항
@@ -66,7 +68,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 소스 한 번 수집분 = 한 트랜잭션. 예상 못 한 오류면 전부 롤백하고 다음 수집에서 재시도
   - 네이티브 쿼리는 JPA Auditing을 거치지 않으므로 `created_at`/`updated_at`은 `Clock` 시각을 직접 넣음 (한 번 수집분은 같은 시각)
   - 결과는 `SaveResult(inserted, duplicates)`
-- 수집 흐름 (`SourceCollector.collect(source)`): Fetcher → Adapter(소스 유형별) → Normalizer → ArticleStore → `CollectResult(fetched, skipped, inserted, duplicates)`
+- 수집 흐름 (`SourceCollector.collect(source)`): Fetcher → Adapter(소스 유형별, `adapt(source, fetched)`) → Normalizer → ArticleStore → `CollectResult(fetched, skipped, inserted, duplicates)`
   - 전체에 트랜잭션을 걸지 않음. HTTP를 기다리는 동안 DB 연결을 붙잡지 않도록 트랜잭션은 저장 단계에서만
   - 기사 하나가 잘못되면(`InvalidArticleException`) 그 기사만 건너뛰고 WARN 로그
   - 소스 전체 실패(`FetchException`, `AdapterException`)는 아무것도 저장하지 않고 그대로 던짐 (처리는 Dispatcher가)
@@ -78,6 +80,18 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - RSS Adapter (`RssAdapter`): 값은 정리하지 않고 그대로 꺼냄
   - link(없으면 links 첫 번째), summary는 description(없으면 content), publishedAt은 published(없으면 updated)
   - ROME은 DOCTYPE 선언을 거부(XXE 방지). DOCTYPE이 있는 옛 RSS 0.91 피드는 읽지 못함
+- HTML Adapter (`HtmlAdapter`): 목록 페이지에서 소스별 CSS 선택자(`domain/HtmlSelectors`)로 기사를 꺼냄. 받은 HTML만 보므로 JavaScript로 그리는 페이지는 수집 못 함
+  - 선택자: `itemSelector`(필수, 기사 하나를 감싸는 요소) 안에서 `linkSelector`(없으면 첫 `a[href]`), `titleSelector`(없으면 링크 요소), `summarySelector`(없으면 null), `publishedAtSelector`(없으면 null). jsoup `select`는 요소 자신도 검사하므로 기사 요소가 곧 `a`여도 됨
+  - 값은 정리하지 않음: 제목/요약은 요소의 **내부 HTML** 그대로 넘기고 Normalizer가 태그 제거·엔티티 변환 (RSS description과 같은 경로. `text()`로 넘기면 글자 `<b>`가 태그로 오인되어 지워짐)
+  - 링크: `absUrl("href")`. 기준은 소스 URL, 문서에 `<base href>`가 있으면 그것(jsoup이 처리). 리다이렉트 뒤 최종 URL은 Fetcher(RestClient)가 알려 주지 않아 쓰지 않음 → 리다이렉트되는 사이트는 최종 URL로 등록
+  - 인코딩: `Content-Type`의 charset → 없거나 JVM이 모르면 jsoup이 BOM·`<meta charset>`으로 판단 (HTML 명세 우선순위)
+  - 발행 시각(`HtmlDateTimeParser`): `datetime` 속성 → `content` 속성 → 글자. ISO-8601만 읽음(날짜·시각 사이 공백 허용). 시간대 없는 값은 소스의 `timeZone`이 있을 때만, 없으면 null. "3시간 전", "2026.12.04" 등은 null (틀린 시각보다 없는 편이 낫다)
+  - **`itemSelector`에 맞는 요소가 0개면 `AdapterException`(소스 실패)**: 사이트 구조가 바뀐 것을 `last_error`로 알 수 있게. 링크 없는 기사는 Normalizer가 그 기사만 건너뜀
+  - 한 페이지 최대 200개(`MAX_ITEMS`), 넘으면 앞의 200개 + WARN (선택자 실수로 페이지 전체를 긁는 것 방지)
+  - 저장: `source.html_selectors jsonb`(Flyway V6) ↔ record `HtmlSelectors` (`@JdbcTypeCode(SqlTypes.JSON)`, Hibernate 7.4가 Jackson 3로 변환). HTML 소스에만 있고 다른 유형은 null — 엔티티 생성자와 DB `CHECK`가 같은 규칙
+    - 선택자마다 컬럼을 두지 않은 이유: HTML 소스에서만 의미가 있고, 항목이 늘어도 마이그레이션이 필요 없음
+    - API에는 같은 모양의 `dto/HtmlSelectorsDto`를 따로 둔다 (API 필드 이름과 저장 형식이 서로 끌려가지 않게)
+  - 검증: 선택자 문법은 jsoup 파서(`HtmlSelectors.isValidSelector`, 요청 검증 `@CssSelector`도 같은 메서드), 최대 500자, 시간대는 `ZoneId.of`로 읽히는 이름(`@TimeZoneId`). 빈 선택자는 "기본값 사용"(null)
 - 조건부 요청 (`CacheValidators`, Flyway V3 `source.etag`/`source.last_modified`):
   - 마지막으로 성공한 200 응답의 `ETag`/`Last-Modified`를 **받은 문자열 그대로** 저장하고, 다음 요청에 `If-None-Match`/`If-Modified-Since`로 그대로 보냄 (시각으로 파싱하지 않음. 약한 ETag도 그대로). 둘 다 있으면 둘 다 보냄
   - 빈 값, 1024자(`CacheValidators.MAX_LENGTH` = DB `varchar(1024)`)를 넘는 값은 없는 것으로 봄
@@ -98,14 +112,16 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 스케줄: `collector.scheduler.*` (enabled, fixed-delay 1분, batch-size 20). fixedDelay라 이전 실행이 끝나야 다음 실행이 시작됨
   - 테스트에서는 스케줄러를 끔 (`build.gradle.kts`의 테스트 시스템 속성 `collector.scheduler.enabled=false`). 필요하면 `dispatchDue()`를 직접 호출
 - 소스 관리 (`SourceService`, `/api/sources`):
-  - 등록: 이름/URL 앞뒤 공백 제거, 주기 생략 시 30분. 수집할 Adapter가 없는 유형(지금은 HTML/API)은 거부 (`SourceCollector.supports`)
+  - 등록: 이름/URL 앞뒤 공백 제거, 주기 생략 시 30분. 수집할 Adapter가 없는 유형(지금은 API)은 거부 (`SourceCollector.supports`)
+  - HTML 소스는 `html`(선택자 설정) 필수, 다른 유형은 보내면 400. 두 필드를 함께 봐야 해서 클래스 수준 제약 `@HtmlSelectorsMatchType`이 검사하고 오류를 `html` 필드에 붙임 (`errors` 형식 유지)
   - URL: http/https 절대 URL만 (`Source.isHttpUrl` — 엔티티와 요청 검증 `@HttpUrl`이 같은 규칙 사용). 입력 문자열 그대로 비교해 중복이면 409
     - 중복은 사전 조회로 알아보기 쉬운 오류를 주고, 동시 등록은 DB unique(`source_url_key`)가 막는다. 그 예외도 제약조건 이름을 확인해 409로 바꿈 (save/flush를 서비스 안에서 해야 잡을 수 있음. IDENTITY라 INSERT는 `save()` 순간에 나감)
   - 수정은 PATCH, 보낸 필드만 바꿈(null = 그대로). URL을 바꾸면 `etag`/`last_modified`/실패 기록 초기화 + 바로 수집 대상. 같은 URL이면 아무것도 안 바뀜
+    - `html`을 보내면 설정 **전체**를 바꿈(일부 필드만 바꾸면 null이 "그대로"인지 "지움"인지 모호). 바뀌면 URL 변경과 같이 초기화 + 바로 수집 대상 — 조건부 요청 값이 남으면 페이지가 바뀌지 않는 동안 304를 받아 새 선택자가 적용되지 않기 때문. HTML이 아닌 소스에 보내면 400(`HtmlSelectorsNotAllowedException`, `errors`에 `html`)
   - 삭제는 제공하지 않음: 기사(`item.source_id` FK)가 참조하므로 `enabled=false`로 끈다
   - 지금 수집(`fetch-now`)은 `next_fetch_at = now`로 당기기만 함 (202). 요청 안에서 직접 수집하지 않아 "한 소스는 한 곳에서만 수집"이 유지됨
   - **동시 수정**: `Source`를 고치는 트랜잭션(API 수정, Dispatcher 결과 기록)은 모두 `SourceRepository.findByIdForUpdate`(FOR UPDATE)로 읽는다. Hibernate는 모든 컬럼을 UPDATE하므로 잠그지 않으면 나중 커밋이 먼저 커밋한 변경을 덮어씀(lost update)
-  - Dispatcher 결과 기록 시 수집한 URL과 현재 URL이 다르면(수집 중 API로 변경) 성공/실패 모두 기록하지 않음. 새 URL은 이미 바로 수집 대상
+  - Dispatcher 결과 기록 시 수집할 때의 설정(`domain/CollectSettings` = URL + HTML 선택자)과 현재 설정이 다르면(수집 중 API로 변경) 성공/실패 모두 기록하지 않음. 새 설정은 이미 바로 수집 대상
 - 기사 목록 조회 (`GET /api/items?sourceId=&q=&cursor=&size=`, `ItemController` → `ItemQueryService` → `ItemRepository.findPage`):
   - 정렬: **표시 시각(`item.display_at`) 내림차순, 같으면 `id` 내림차순**. 한 수집분은 `created_at`이 같아 동률이 흔하므로 `id`가 필수
   - 표시 시각 = `coalesce(published_at, created_at)`. DB 생성 컬럼(Flyway V4, `STORED`)으로 규칙을 한 곳에 둔다. 엔티티에서는 `@Generated` 읽기 전용
@@ -165,15 +181,15 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
       - `normalizer`: Normalizer 단계 (`ArticleNormalizer`, `UrlNormalizer`, `DedupKeyGenerator` 등)
       - `store`: Item 저장 단계 (`ArticleStore`, `SaveResult`)
       - `fetcher`: Fetcher 단계 (`Fetcher`, `HttpFetcher`, `FetchOutcome`, `FetchResult`, `CacheValidators`)
-      - `adapter`: Adapter 단계 (`SourceAdapter`, `RssAdapter`)
+      - `adapter`: Adapter 단계 (`SourceAdapter`, `RssAdapter`, `HtmlAdapter`, `HtmlDateTimeParser`)
       - 루트: 단계를 잇는 `SourceCollector`, `CollectResult`
       - `dispatcher`: Dispatcher 단계 (`Dispatcher`, `SourceScheduleService`, `DispatchResult`)
   - `repository`: Spring Data JPA 리포지토리. 쿼리를 직접 조립해야 하면 조각 인터페이스 + `~Impl` 구현 (`ItemListQuery`/`ItemListQueryImpl`)
-  - `domain`: JPA 엔티티
-  - `dto`: 요청/응답 등 계층 간 전달 객체 (값 객체 `ItemCursor`, `SearchTerms` 포함). `dto/validation`: 직접 만든 검증 어노테이션(`@HttpUrl`, `@ItemCursorFormat`, `@SearchQueryFormat`)
+  - `domain`: JPA 엔티티와 엔티티가 쓰는 값 record (`HtmlSelectors`, `CollectSettings`)
+  - `dto`: 요청/응답 등 계층 간 전달 객체 (값 객체 `ItemCursor`, `SearchTerms` 포함). `dto/validation`: 직접 만든 검증 어노테이션(`@HttpUrl`, `@ItemCursorFormat`, `@SearchQueryFormat`, `@CssSelector`, `@TimeZoneId`, 클래스 수준 `@HtmlSelectorsMatchType`)
   - `config`: 설정 클래스. 설정값은 `@ConfigurationProperties` record로 두고 `@ConfigurationPropertiesScan`이 등록
 - 마이그레이션: `src/main/resources/db/migration/V{번호}__{설명}.sql`
-- 테스트 지원: `support/TestHttpServer`(JDK 내장 HTTP 서버), `support/LockWaits`(동시성 테스트에서 잠금 대기를 `pg_stat_activity`로 확인), 테스트용 가짜 피드는 `src/test/resources/feeds/` (실제 기사를 복사하지 않음)
+- 테스트 지원: `support/TestHttpServer`(JDK 내장 HTTP 서버), `support/LockWaits`(동시성 테스트에서 잠금 대기를 `pg_stat_activity`로 확인), 테스트용 가짜 피드는 `src/test/resources/feeds/`, 가짜 HTML 페이지는 `src/test/resources/pages/` (실제 기사를 복사하지 않음. EUC-KR 파일은 실제 EUC-KR 바이트로 저장)
 - 동시성 테스트는 `sleep`으로 순서를 맞추지 않는다. 한쪽 트랜잭션을 열어 둔 채 다른 쪽이 잠금을 기다리는 것을 확인(`LockWaits.awaitBlockedOnLock`)한 뒤 진행
 
 ## 프론트엔드 작업 (별도 세션)
@@ -208,6 +224,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 ## 규칙
 - 스키마 변경은 반드시 Flyway 마이그레이션 파일로 (`ddl-auto`로 스키마 생성 금지, `validate`만 사용)
 - 이미 적용된 마이그레이션 파일은 수정하지 않고 새 버전을 추가
+- `CHECK` 제약조건은 결과가 **NULL이면 통과**한다(거짓일 때만 거부). NULL이 나올 수 있는 식(없는 JSON 키 등)은 `coalesce`로 감싸고, 통과하면 안 되는 값을 넣어 보는 테스트를 둔다 (V6 `source_html_item_selector_check`)
 - enum으로 저장하는 컬럼은 `EnumType.STRING` + DB `CHECK` 제약조건으로 허용 값을 똑같이 맞춘다. enum 값을 바꾸면 제약조건을 바꾸는 마이그레이션도 함께 추가 (`SourceTypeConstraintTest`처럼 둘이 일치하는지 테스트로 검증)
 - 큰 작업은 **코드 작성 전에 계획부터** 보여주고 확인받기
 - 작업 단위는 작게, 기능 하나마다 테스트 포함

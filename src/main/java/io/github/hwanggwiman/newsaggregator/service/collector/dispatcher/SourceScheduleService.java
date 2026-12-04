@@ -1,5 +1,6 @@
 package io.github.hwanggwiman.newsaggregator.service.collector.dispatcher;
 
+import io.github.hwanggwiman.newsaggregator.domain.CollectSettings;
 import io.github.hwanggwiman.newsaggregator.domain.Source;
 import io.github.hwanggwiman.newsaggregator.repository.SourceRepository;
 import io.github.hwanggwiman.newsaggregator.service.collector.CollectResult;
@@ -45,12 +46,12 @@ public class SourceScheduleService {
      * 304면 조건부 요청 값은 그대로 두고, 200이면 응답에서 받은 값으로 바꾼다(없었으면 지움).
      * 기사 저장(별도 트랜잭션)이 커밋된 뒤에 불리므로, 여기서 실패해도 다음 수집이 전체를 다시 받을 뿐 기사를 놓치지 않는다.
      *
-     * @param fetchedUrl 실제로 수집한 URL. 그 사이 API로 URL이 바뀌었으면 이 결과는 기록하지 않는다
+     * @param collected 수집할 때의 설정. 그 사이 API로 URL이나 선택자가 바뀌었으면 이 결과는 기록하지 않는다
      */
     @Transactional
-    public void recordSuccess(Long sourceId, String fetchedUrl, Instant now, CollectResult result) {
+    public void recordSuccess(Long sourceId, CollectSettings collected, Instant now, CollectResult result) {
         Source source = lock(sourceId);
-        if (urlChangedDuringCollection(source, fetchedUrl)) {
+        if (settingsChangedDuringCollection(source, collected)) {
             return;
         }
         source.recordSuccess(now);
@@ -59,26 +60,27 @@ public class SourceScheduleService {
         }
     }
 
-    /** @param fetchedUrl 실제로 수집한 URL. 그 사이 API로 URL이 바뀌었으면 이 실패는 기록하지 않는다 */
+    /** @param collected 수집할 때의 설정. 그 사이 API로 URL이나 선택자가 바뀌었으면 이 실패는 기록하지 않는다 */
     @Transactional
-    public void recordFailure(Long sourceId, String fetchedUrl, Instant now, String error) {
+    public void recordFailure(Long sourceId, CollectSettings collected, Instant now, String error) {
         Source source = lock(sourceId);
-        if (urlChangedDuringCollection(source, fetchedUrl)) {
+        if (settingsChangedDuringCollection(source, collected)) {
             return;
         }
         source.recordFailure(now, error);
     }
 
     /**
-     * 수집하는 동안 URL이 바뀌었다면, 이 결과는 옛 URL의 것이다. 새 URL에 옛 ETag를 붙이거나
-     * 옛 URL의 실패를 새 URL의 실패로 세지 않도록 버린다. (URL을 바꿀 때 새 URL은 이미 바로 수집 대상이 됐다)
+     * 수집하는 동안 설정(URL, HTML 선택자)이 바뀌었다면, 이 결과는 옛 설정의 것이다. 새 설정에 옛 ETag를 붙이거나
+     * 옛 설정의 실패를 새 설정의 실패로 세지 않도록 버린다. (설정을 바꿀 때 소스는 이미 바로 수집 대상이 됐다)
+     * 옛 ETag가 남으면 다음 요청이 304를 받아 새 선택자가 페이지가 바뀔 때까지 적용되지 않는다.
      */
-    private static boolean urlChangedDuringCollection(Source source, String fetchedUrl) {
-        if (source.getUrl().equals(fetchedUrl)) {
+    private static boolean settingsChangedDuringCollection(Source source, CollectSettings collected) {
+        CollectSettings current = source.collectSettings();
+        if (current.equals(collected)) {
             return false;
         }
-        log.info("수집 중 URL이 바뀌어 결과를 기록하지 않음 (소스 id={}): {} → {}",
-                source.getId(), fetchedUrl, source.getUrl());
+        log.info("수집 중 설정이 바뀌어 결과를 기록하지 않음 (소스 id={}): {} → {}", source.getId(), collected, current);
         return true;
     }
 

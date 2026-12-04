@@ -3,6 +3,7 @@ package io.github.hwanggwiman.newsaggregator.service.source;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.hwanggwiman.newsaggregator.TestcontainersConfiguration;
+import io.github.hwanggwiman.newsaggregator.domain.CollectSettings;
 import io.github.hwanggwiman.newsaggregator.domain.Source;
 import io.github.hwanggwiman.newsaggregator.domain.SourceType;
 import io.github.hwanggwiman.newsaggregator.dto.SourceCreateRequest;
@@ -55,7 +56,7 @@ class SourceConcurrentUpdateTest {
 
     @BeforeEach
     void setUp() {
-        id = sourceService.create(new SourceCreateRequest("원래 이름", SourceType.RSS, URL, null)).id();
+        id = sourceService.create(new SourceCreateRequest("원래 이름", SourceType.RSS, URL, null, null)).id();
     }
 
     @AfterEach
@@ -78,11 +79,11 @@ class SourceConcurrentUpdateTest {
         CountDownLatch updated = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         CompletableFuture<Void> api = holdInTransaction(
-                () -> sourceService.update(id, new SourceUpdateRequest("새 이름", null, null, null)), updated, release);
+                () -> sourceService.update(id, new SourceUpdateRequest("새 이름", null, null, null, null)), updated, release);
         LockWaits.await(updated);
 
         CompletableFuture<Void> dispatcher = CompletableFuture.runAsync(
-                () -> scheduleService.recordFailure(id, URL, Instant.now(), "HTTP 500"));
+                () -> scheduleService.recordFailure(id, new CollectSettings(URL, null), Instant.now(), "HTTP 500"));
         LockWaits.awaitBlockedOnLock(jdbcTemplate);
         release.countDown();
         api.get(10, TimeUnit.SECONDS);
@@ -98,11 +99,11 @@ class SourceConcurrentUpdateTest {
         CountDownLatch recorded = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         CompletableFuture<Void> dispatcher = holdInTransaction(
-                () -> scheduleService.recordFailure(id, URL, Instant.now(), "HTTP 500"), recorded, release);
+                () -> scheduleService.recordFailure(id, new CollectSettings(URL, null), Instant.now(), "HTTP 500"), recorded, release);
         LockWaits.await(recorded);
 
         CompletableFuture<Void> api = CompletableFuture.runAsync(
-                () -> sourceService.update(id, new SourceUpdateRequest("새 이름", null, null, null)));
+                () -> sourceService.update(id, new SourceUpdateRequest("새 이름", null, null, null, null)));
         LockWaits.awaitBlockedOnLock(jdbcTemplate);
         release.countDown();
         dispatcher.get(10, TimeUnit.SECONDS);
