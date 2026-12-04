@@ -36,8 +36,12 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 조건부 요청(ETag/If-Modified-Since): 바뀌지 않은 피드는 304로 받아 뒤 단계를 건너뜀 (Flyway V3)
   - 소스 관리 API (`/api/sources`: 등록/목록/조회/부분 수정/지금 수집) + 수동 테스트용 `http/sources.http`
   - 기사 목록 조회 API `GET /api/items` (표시 시각 최신순, keyset 페이지 나누기, 소스 필터. Flyway V4)
-- 보류한 결정:
-  - 기사 목록 페이징 방식(offset vs 커서)은 기사 조회 API 때 결정
+- 다음 작업 후보 (미정, 다음에 논의):
+  - HTML Adapter (RSS가 없는 사이트 수집)
+  - 기사 검색 (제목/요약 키워드)
+  - 운영 준비 (Dockerfile, 프로필별 설정)
+  - 스타일 통일: `/api/items`의 요청 검사(`ResponseStatusException`)와 컨트롤러 테스트(`MockMvc`)를 `/api/sources` 방식(Bean Validation, `MockMvcTester`)에 맞출지
+- 프론트엔드(Vue 3)는 별도 세션에서 진행 (아래 "프론트엔드 작업" 참고)
 
 ## 도메인 결정 사항
 - 기사 중복 판별은 **전역**: `item.dedup_key`(정규화 URL의 SHA-256, 16진수 64자)에 unique. 다른 소스가 같은 기사를 가져와도 한 번만 저장
@@ -116,7 +120,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - `size`는 기본 20, 1~100. 범위 밖·해석 못 하는 커서·숫자가 아닌 값은 400. 없는 `sourceId`는 빈 목록
   - 요청 값 검사와 400 변환은 컨트롤러(`ResponseStatusException`)에서. 서비스는 HTTP를 모른다
   - 시각은 UTC ISO-8601 문자열로 응답(`publishedAt`은 null일 수 있음, `collectedAt` = `created_at`, `displayAt`). 시간대 변환은 화면에서
-  - 오류 응답은 ProblemDetail(`application/problem+json`, `spring.mvc.problemdetails.enabled`)
+  - 오류 응답은 ProblemDetail(`application/problem+json`, `ApiExceptionHandler`가 `ResponseStatusException`도 같은 형식으로 바꿈)
   - 화면 규칙: `summary`/`title`은 일반 텍스트이므로 Vue에서 `{{ }}`로만 출력하고 `v-html`은 쓰지 않는다. 원문 링크는 `rel="noopener noreferrer"`
 - 현재 시각이 필요한 코드는 `Instant.now()` 대신 `Clock` 빈(`config/ClockConfig`)을 주입받는다 (테스트에서 `Clock.fixed`로 고정)
   - `Clock` 빈은 **마이크로초 단위**(`ClockConfig.systemMicros()`): PostgreSQL `timestamptz` 정밀도와 맞춰 저장 직후 응답과 다시 읽은 값이 같게 함
@@ -143,8 +147,8 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 ## 구조
 - 기본 패키지: `io.github.hwanggwiman.newsaggregator`
 - **계층별 패키지 구조** (기본 패키지 아래):
-  - `controller`: HTTP 요청/응답 처리 (`SourceController`, 공통 오류 처리 `ApiExceptionHandler`)
-  - `service`: 비즈니스 로직, 트랜잭션 경계
+  - `controller`: HTTP 요청/응답 처리 (`SourceController`, `ItemController`, 공통 오류 처리 `ApiExceptionHandler`)
+  - `service`: 비즈니스 로직, 트랜잭션 경계 (루트: 기사 조회 `ItemQueryService`)
     - `service/source`: 소스 관리 (`SourceService`, 서비스 예외)
     - `service/collector`: 수집 파이프라인. 단계별 하위 패키지로 나눈다
       - `model`: 단계 사이를 오가는 공통 모델 (`RawArticle`, `NormalizedArticle`)
@@ -159,9 +163,16 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - `dto`: 요청/응답 등 계층 간 전달 객체. `dto/validation`: 직접 만든 검증 어노테이션(`@HttpUrl`)
   - `config`: 설정 클래스. 설정값은 `@ConfigurationProperties` record로 두고 `@ConfigurationPropertiesScan`이 등록
 - 마이그레이션: `src/main/resources/db/migration/V{번호}__{설명}.sql`
-- 컨트롤러 테스트는 `@WebMvcTest` + `@MockitoBean` 서비스로 HTTP 계층만 본다 (`spring-boot-starter-webmvc-test`). 조회 로직은 실제 DB로 서비스 테스트
 - 테스트 지원: `support/TestHttpServer`(JDK 내장 HTTP 서버), `support/LockWaits`(동시성 테스트에서 잠금 대기를 `pg_stat_activity`로 확인), 테스트용 가짜 피드는 `src/test/resources/feeds/` (실제 기사를 복사하지 않음)
 - 동시성 테스트는 `sleep`으로 순서를 맞추지 않는다. 한쪽 트랜잭션을 열어 둔 채 다른 쪽이 잠금을 기다리는 것을 확인(`LockWaits.awaitBlockedOnLock`)한 뒤 진행
+
+## 프론트엔드 작업 (별도 세션)
+- 프론트엔드는 별도 Claude 세션에서 작업한다. 화면 쪽 규칙과 결정은 **`frontend/CLAUDE.md`**에 적고, 이 루트 CLAUDE.md는 백엔드 세션이 관리한다
+  - 이유: 두 세션이 같은 파일을 고치면 합칠 때 내용이 빠질 수 있다 (실제로 #10과 #11을 합치면서 "다음 작업 후보" 목록이 사라졌다)
+- API 계약(경로, 응답 형식, 오류 형식)은 이 문서의 "API 규칙"과 각 API 설명을 기준으로 한다
+- 개발 중 API 호출은 Vite 개발 프록시(`/api` → `http://localhost:8080`)로 한다. 백엔드에는 CORS 설정을 두지 않는다 (같은 출처로 보이므로 필요 없음)
+- 세션끼리 작업이 겹칠 수 있으므로, PR을 만들기 전에 최신 `main`을 받아 합쳐 보고(rebase) `./gradlew build`가 통과하는지 확인한다
+
 ## 코드 작성 규칙
 - DTO, 값 객체 등 불변 데이터는 Java 21 `record`로 작성한다.
 - JPA 엔티티는 `record`로 만들 수 없으므로(기본 생성자와 프록시용 상속이 필요) 일반 클래스로 작성한다.
