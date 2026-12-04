@@ -1,0 +1,97 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import type { ItemResponse } from '@/api/types'
+import { formatDateTime } from '@/utils/formatTime'
+import { safeHttpUrl } from '@/utils/url'
+
+const props = defineProps<{ item: ItemResponse }>()
+
+const href = computed(() => safeHttpUrl(props.item.url))
+const displayTime = computed(() => formatDateTime(props.item.displayAt))
+</script>
+
+<!--
+  서버에서 온 문자열은 모두 {{ }}로 출력한다(v-html 금지). 수집한 외부 글이라 <script> 등이 섞여 있어도 글자로만 보인다.
+  원문 링크는 새 탭으로 열고 rel="noopener noreferrer": 열린 페이지가 window.opener로 이 화면을 조작하지 못하게 한다.
+-->
+<template>
+  <article class="item-card">
+    <h2 class="title">
+      <a v-if="href" :href="href" target="_blank" rel="noopener noreferrer">{{ item.title }}</a>
+      <span v-else>{{ item.title }}</span>
+    </h2>
+    <p class="meta">
+      <span class="source">{{ item.source.name }}</span>
+      <time :datetime="item.displayAt">{{ displayTime }}</time>
+      <span
+        v-if="item.publishedAt === null"
+        class="badge"
+        title="발행 시각이 없어 수집한 시각을 표시합니다"
+        >수집</span
+      >
+      <span v-if="item.author" class="author">{{ item.author }}</span>
+    </p>
+    <p v-if="item.summary" class="summary">{{ item.summary }}</p>
+  </article>
+</template>
+
+<style scoped>
+.item-card {
+  padding: 1rem 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.title {
+  margin: 0 0 0.35rem;
+  font-size: 1.05rem;
+  font-weight: 600;
+  line-height: 1.4;
+  /* 한국어 단어 중간에서 줄이 바뀌지 않게 하고, 공백 없이 긴 문자열(URL 등)은 어디서든 끊는다. */
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.title a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.title a:hover,
+.title a:focus-visible {
+  color: var(--color-accent);
+  text-decoration: underline;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  margin: 0 0 0.35rem;
+  color: var(--color-muted);
+  font-size: 0.85rem;
+}
+
+.source {
+  font-weight: 600;
+}
+
+.badge {
+  padding: 0 0.4rem;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  font-size: 0.75rem;
+}
+
+/* 요약은 길이 제한 없이 오므로 화면에서 3줄까지만 보여 준다. */
+.summary {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+</style>
