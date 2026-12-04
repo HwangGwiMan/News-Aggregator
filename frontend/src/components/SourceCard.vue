@@ -4,6 +4,7 @@ import type { SourceResponse } from '@/api/types'
 import type { SourceRowState } from '@/composables/useSourceActions'
 import { formatDateTime } from '@/utils/formatTime'
 import { formatInterval } from '@/utils/formatInterval'
+import { HTML_SELECTOR_FIELDS } from '@/utils/htmlSelectors'
 import { isFetchDue, sourceStatus, sourceStatusLabel } from '@/utils/sourceStatus'
 import { safeHttpUrl } from '@/utils/url'
 
@@ -33,6 +34,16 @@ const toggleLabel = computed(() => {
 })
 const fetchNowLabel = computed(() => (props.state.busy === 'fetchNow' ? '요청 중…' : '지금 수집'))
 const hintId = computed(() => `source-${props.source.id}-fetch-hint`)
+
+/** HTML 소스의 선택자 중 설정된 것만 (null = 기본값 사용이라 보여 줄 것이 없음) */
+const selectorRows = computed(() => {
+  const html = props.source.html
+  if (!html) return []
+  return HTML_SELECTOR_FIELDS.flatMap(({ key, label }) => {
+    const value = html[key]
+    return value ? [{ key, label, value }] : []
+  })
+})
 </script>
 
 <!-- 서버에서 온 문자열(이름, URL, 오류 메시지)은 {{ }}로만 출력한다. -->
@@ -74,6 +85,19 @@ const hintId = computed(() => `source-${props.source.id}-fetch-hint`)
         <time v-else :datetime="source.nextFetchAt">{{ formatDateTime(source.nextFetchAt) }}</time>
       </dd>
     </dl>
+
+    <!-- 선택자는 길고 자주 볼 일이 없어 접어 둔다. 고칠 때는 "수정" 화면에서 -->
+    <details v-if="selectorRows.length > 0" class="selectors">
+      <summary>선택자 설정</summary>
+      <dl>
+        <template v-for="row in selectorRows" :key="row.key">
+          <dt>{{ row.label }}</dt>
+          <dd>
+            <code>{{ row.value }}</code>
+          </dd>
+        </template>
+      </dl>
+    </details>
 
     <p v-if="source.lastError" class="last-error">
       <span class="label">마지막 오류</span>
@@ -196,6 +220,25 @@ dd {
 
 .url a {
   color: inherit;
+}
+
+.selectors {
+  margin-top: 0.5rem;
+  font-size: 0.85rem;
+}
+
+.selectors summary {
+  cursor: pointer;
+  color: var(--color-muted);
+}
+
+.selectors dl {
+  margin-top: 0.4rem;
+}
+
+.selectors code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
 }
 
 .last-error {

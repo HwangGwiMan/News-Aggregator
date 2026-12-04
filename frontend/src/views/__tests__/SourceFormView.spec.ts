@@ -113,6 +113,87 @@ describe('SourceFormView', () => {
     })
   })
 
+  describe('HTML 소스', () => {
+    const html = {
+      itemSelector: 'ul.news > li',
+      linkSelector: null,
+      titleSelector: null,
+      summarySelector: 'p.lead',
+      publishedAtSelector: null,
+      timeZone: 'Asia/Seoul',
+    }
+
+    it('등록: 유형을 HTML로 고르면 선택자 설정을 함께 보낸다', async () => {
+      const calls = stubApi(({ method }) =>
+        method === 'POST'
+          ? jsonResponse(source(8, '사이트', true, { type: 'HTML', html }), 201)
+          : jsonResponse([]),
+      )
+      const { wrapper, router } = await mountApp('/sources/new')
+
+      await wrapper.get('#source-type').setValue('HTML')
+      await fill(wrapper, { name: '사이트', url: 'https://a.example/news' })
+      await wrapper.get('#source-html-itemSelector').setValue(' ul.news > li ')
+      await wrapper.get('#source-html-summarySelector').setValue('p.lead')
+      await wrapper.get('#source-html-timeZone').setValue('Asia/Seoul')
+      await submit(wrapper)
+
+      expect(writes(calls)).toEqual([
+        {
+          method: 'POST',
+          path: '/api/sources',
+          body: {
+            name: '사이트',
+            type: 'HTML',
+            url: 'https://a.example/news',
+            fetchIntervalMinutes: 30,
+            html,
+          },
+        },
+      ])
+      expect(router.currentRoute.value.name).toBe('sources')
+    })
+
+    it('수정: 선택자를 하나 바꾸면 설정 전체를 PATCH로 보낸다', async () => {
+      const original = source(4, '사이트', true, { type: 'HTML', html })
+      const calls = stubApi(({ method, path }) => {
+        if (method === 'GET' && path === '/api/sources/4') return jsonResponse(original)
+        if (method === 'PATCH') return jsonResponse(original)
+        return jsonResponse([original])
+      })
+      const { wrapper } = await mountApp('/sources/4/edit')
+
+      await wrapper.get('#source-html-linkSelector').setValue('a.headline')
+      await submit(wrapper)
+
+      expect(writes(calls)).toEqual([
+        {
+          method: 'PATCH',
+          path: '/api/sources/4',
+          body: { html: { ...html, linkSelector: 'a.headline' } },
+        },
+      ])
+    })
+
+    it('선택자 서버 오류(html.itemSelector)는 그 칸에 보여 준다', async () => {
+      stubApi(() =>
+        problemResponse(400, '입력값이 올바르지 않습니다', {
+          errors: [{ field: 'html.itemSelector', message: '올바른 CSS 선택자가 아닙니다' }],
+        }),
+      )
+      const { wrapper } = await mountApp('/sources/new')
+      await wrapper.get('#source-type').setValue('HTML')
+      await fill(wrapper, { name: '사이트', url: 'https://a.example/news' })
+      await wrapper.get('#source-html-itemSelector').setValue('ul >')
+
+      await submit(wrapper)
+
+      expect(wrapper.get('#source-html-itemSelector-error').text()).toBe(
+        '올바른 CSS 선택자가 아닙니다',
+      )
+    })
+  })
+
   describe('수정 (/sources/:id/edit)', () => {
     const original = source(3, '경향', true, { url: 'https://a.example/rss' })
 

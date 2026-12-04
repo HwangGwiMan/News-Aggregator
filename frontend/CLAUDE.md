@@ -54,6 +54,9 @@
   - URL 중복은 **409**이고 `errors` 없이 `detail`("이미 등록된 URL: …")만 온다 → 화면은 URL 칸에 보여 준다
   - 이름·URL은 화면에서 앞뒤 공백을 지우고 보낸다. 서버의 URL 검증(`@HttpUrl`)은 공백을 지우기 전에 돌아서 `" https://..."`를 400으로 거절한다
   - HTML 소스는 `html`(선택자 설정, `itemSelector` 필수) 필수, 다른 유형은 보내면 400. API 유형은 수집기가 없어 400
+  - 선택자 칸은 비우면 `null`(= 기본 동작)로 보낸다. 선택자 오류는 `errors`의 `html.itemSelector` 모양, 유형과 설정의 짝 오류는 `html`
+  - 선택자 문법은 서버(jsoup)가 판단한다. jsoup 문법은 브라우저 CSS와 달라서(`:contains()` 등) 화면에서 `querySelector`로 미리 검사하지 않는다
+  - 수집 전에 robots.txt를 확인한다(#21). 막히면 수집 실패로 `lastError`에 남는다 (API 변화 없음)
 - 소스 수정(`PATCH /api/sources/{id}`)은 **바꿀 필드만** 보낸다. 빠진 필드는 서버가 그대로 둔다 (`SourceUpdateRequest`의 필드는 모두 선택). **유형은 바꿀 수 없다**
   - URL이나 `html`을 바꾸면 수집 기록(조건부 요청 값, 실패 기록)이 초기화되고 바로 수집 대상이 된다
   - `html`은 보내면 설정 **전체**를 바꾼다 (일부 필드만 보내지 않음)
@@ -96,12 +99,19 @@
   - 새로 고침하면 이전 안내·오류는 지운다. 화면을 떠나면 기다리던 응답은 버린다(abort)
   - 꺼진 소스의 "지금 수집"은 막고 "꺼진 소스는 수집하지 않습니다"를 `aria-describedby`로 연결한다
   - 끄기 확인창은 두지 않는다 (다시 켜면 되는 동작)
+- HTML 소스 카드에는 접힌 "선택자 설정"(`<details>`)으로 설정된 선택자만 `<code>`로 보여 준다 (비운 칸 = 기본 동작이라 생략)
 - 소스 등록/수정 폼 (`SourceForm` = 입력·표시, `SourceFormView` = 불러오기·저장·이동, 값 계산은 `utils/sourceForm.ts`)
   - 검증은 두 겹: 브라우저 기본 검증(`required`, `maxlength=100`, `type=url`, `min=5`/`max=1440`)으로 보내기 전에 알리고, 최종 판단은 서버
     - 브라우저가 못 잡는 규칙은 `setCustomValidity`로 더한다: 공백만 있는 이름, http/https가 아닌 주소(`type=url`은 `ftp://`도 통과)
   - 서버 오류: `errors`는 칸 아래(`aria-invalid` + `aria-describedby`), 409는 URL 칸, 폼에 없는 필드(`html` 등)와 그 밖의 오류는 폼 위쪽 `role="alert"`. **첫 번째 틀린 칸으로 포커스를 옮긴다**. 그 칸을 고치면 그 칸의 오류만 지운다
   - 수정은 바뀐 필드만 PATCH (`buildSourcePatch`, 공백만 다르면 안 바뀐 것). 바뀐 것이 없으면 저장 버튼을 막는다. URL을 바꾸면 "수집 기록이 초기화된다"고 칸 아래에 알린다
-  - 유형: 등록할 때 RSS만 고를 수 있다 (HTML은 선택자 입력 칸이 생기는 다음 PR에서 연다, API는 준비 중). 수정할 때는 글자로만 보여 준다
+  - 유형: 등록할 때 RSS·HTML을 고를 수 있다 (API는 준비 중). 수정할 때는 글자로만 보여 준다
+  - HTML 선택자 (`utils/htmlSelectors.ts`): 유형이 HTML일 때만 `fieldset`("HTML 선택자")을 보여 주고 보낸다
+    - 기사 요소(`itemSelector`)만 필수(`required`, 공백만 있으면 `setCustomValidity`), 모든 칸 `maxlength=500`. 칸 아래에 "비우면 무엇을 쓰는지"를 적는다
+    - 시간대는 `datalist` 추천(Asia/Seoul, UTC, `Intl.supportedValuesOf`)을 붙인 글자 칸. 목록 밖 값도 넣을 수 있고 판단은 서버(Java `ZoneId`)
+    - 다른 유형으로 바꿔도 입력한 선택자는 지우지 않는다(다시 HTML로 오면 그대로). 보내지만 않는다
+    - 수정할 때 하나라도 바뀌면 설정 **전체**를 보낸다. 서버와 같은 정리(공백 제거, 빈 칸 = null) 뒤 비교해서, 공백만 다르면 안 바뀐 것. 바뀌면 "수집 기록이 초기화된다"고 알린다
+    - JavaScript로 그리는 페이지는 수집할 수 없고, 맞는 기사가 없으면 수집 실패가 된다는 것을 폼 위쪽에 안내한다 (결과는 저장 뒤 "마지막 오류"로 확인)
   - 저장 중에는 버튼을 막는다(두 번 보내기 방지). 저장 중에 화면을 떠났으면 응답이 와도 목록으로 끌고 가지 않는다
   - 저장하면 목록으로 돌아가 결과 안내("'경향' 소스를 등록했습니다.")를 **한 번만** 보여 준다 (`composables/flash.ts`)
     - 주소(`?saved=`)나 `history.state`에 넣지 않는다: 새로 고침·뒤로 가기 때 다시 뜬다. 모듈 변수는 페이지를 새로 읽으면 사라진다
@@ -131,7 +141,7 @@ frontend/
     ├── api/                      # client.ts(getJson, ApiError, NetworkError), items.ts, sources.ts, types.ts
     ├── components/               # ItemList.vue(상태별 화면), ItemCard.vue(기사 하나), SourceFilter.vue, SourceCard.vue(소스 하나), SourceForm.vue(등록/수정 폼)
     ├── composables/              # useItems.ts(기사 목록, 페이지, 요청 취소), useSources.ts(소스 목록), useSourceActions.ts(행별 켜기/끄기·지금 수집), flash.ts(다음 화면에 한 번 보여 줄 안내)
-    ├── utils/                    # formatTime, formatInterval, sourceStatus, sourceForm(폼 값·PATCH 계산·오류 나누기), query, url (순수 함수)
+    ├── utils/                    # formatTime, formatInterval, sourceStatus, sourceForm(폼 값·PATCH 계산·오류 나누기), htmlSelectors(선택자 칸 정의·정리·비교), query, url (순수 함수)
     └── __tests__/                # App.spec.ts(메뉴 이동), support.ts(테스트 도우미: 가짜 fetch·서버, 예시 데이터, mountApp)
 ```
 - 테스트 파일은 대상 폴더의 `__tests__/`에 둔다 (`components/__tests__/ItemCard.spec.ts`)
@@ -171,11 +181,10 @@ frontend/
   - 기사 목록 뷰어 1단계: `create-vue` 프로젝트 + Vite 프록시, 최신순 목록, "더 보기", 소스 필터, 로딩/빈 목록/오류 상태, 다크 모드
   - Vue Router + 선택한 소스를 주소(`?sourceId=`)에 유지 + 소스 관리 화면(읽기 전용 목록: 상태, 주기, 마지막/다음 수집, 마지막 오류)
   - 소스 켜기/끄기, 지금 수집 (행별 진행 중/오류/안내)
-  - 소스 등록/수정 폼 (RSS 등록, 공통 칸 수정. HTML 소스도 이름·URL·주기는 수정 가능)
-- 진행 중: 소스 관리 화면
-  - 다음: HTML 소스 선택자 설정 (#19 API). 등록 폼에서 HTML을 열고 선택자 입력 칸(`itemSelector` 필수, 나머지 선택, 시간대), 소스 카드에 선택자 표시
-    - 백엔드가 "선택자 미리보기 API"를 후보로 두고 있다. 생기면 폼에서 "이 선택자로 무엇이 뽑히는지" 보여 줄 수 있다
+  - 소스 등록/수정 폼 (RSS 등록, 공통 칸 수정)
+  - HTML 소스 선택자 설정 (#19 API): 등록·수정 폼의 선택자 칸, 소스 카드의 선택자 표시
 - 다음 작업 후보 (미정):
+  - 선택자 미리보기: 백엔드가 "선택자 미리보기 API"를 후보로 두고 있다. 생기면 폼에서 "이 선택자로 무엇이 뽑히는지" 보여 줄 수 있다
   - 기사 검색 화면: 백엔드 API는 준비됨 (`GET /api/items?q=`, #17. 공백으로 나눈 단어 모두 포함, 최대 100자·5단어, 넘으면 400 `errors`에 `q`). 검색어도 주소(`?q=`)에 남기는 방향
 - 나중에 정할 것:
   - 배포 방식: Spring 정적 리소스로 넣어 jar 하나로 배포 vs 따로 배포 (`./gradlew build`에 프론트 빌드를 묶을지도 이때 결정. 정해지면 백엔드 세션에 요청)

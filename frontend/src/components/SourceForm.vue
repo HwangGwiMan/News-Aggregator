@@ -3,10 +3,19 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import type { SourceType } from '@/api/types'
 import { formatInterval } from '@/utils/formatInterval'
 import {
+  HTML_SELECTOR_FIELDS,
+  MAX_SELECTOR_LENGTH,
+  sameHtmlSelectors,
+  timeZoneSuggestions,
+  toHtmlSelectors,
+  type HtmlSelectorKey,
+} from '@/utils/htmlSelectors'
+import {
   MAX_FETCH_INTERVAL,
   MAX_NAME_LENGTH,
   MIN_FETCH_INTERVAL,
   SOURCE_FORM_FIELDS,
+  fieldId,
   normalizeFormValues,
   type SourceFieldErrors,
   type SourceFormErrors,
@@ -29,19 +38,25 @@ const props = defineProps<{
 
 const emit = defineEmits<{ submit: [values: SourceFormValues] }>()
 
-/** 지금은 RSS만 등록할 수 있다. HTML은 선택자 입력 칸이 생기는 다음 단계에서 연다 */
+/** API 유형은 백엔드에 수집기(Adapter)가 없어 고를 수 없다 */
 const TYPE_OPTIONS: { value: SourceType; label: string; disabled: boolean }[] = [
   { value: 'RSS', label: 'RSS / Atom 피드', disabled: false },
-  { value: 'HTML', label: 'HTML 페이지 (다음 단계에서 지원)', disabled: true },
+  { value: 'HTML', label: 'HTML 페이지 (CSS 선택자로 수집)', disabled: false },
   { value: 'API', label: 'API (준비 중)', disabled: true },
 ]
+
+const timeZoneOptions = timeZoneSuggestions()
+const htmlField = (key: HtmlSelectorKey): SourceFormField => `html.${key}`
 
 // v-model.number는 칸을 비우면 ''를 넣는다. 그래서 주기는 number | ''로 받는다 (required가 빈 값 제출을 막는다).
 const values = reactive<
   Omit<SourceFormValues, 'fetchIntervalMinutes'> & {
     fetchIntervalMinutes: number | ''
   }
->({ ...props.initial })
+>({ ...props.initial, html: { ...props.initial.html } })
+
+/** 선택자 칸은 HTML 소스일 때만 보인다. 숨긴 칸은 검증(required)도 하지 않는다 */
+const showHtml = computed(() => values.type === 'HTML')
 
 const formEl = ref<HTMLFormElement>()
 const fieldEls: Partial<Record<SourceFormField, HTMLElement | null>> = {}
@@ -82,6 +97,11 @@ function clearError(field: SourceFormField) {
 const nameValidity = computed(() =>
   values.name !== '' && values.name.trim() === '' ? '공백만으로 된 이름은 쓸 수 없습니다' : '',
 )
+const itemSelectorValidity = computed(() =>
+  values.html.itemSelector !== '' && values.html.itemSelector.trim() === ''
+    ? '공백만으로 된 선택자는 쓸 수 없습니다'
+    : '',
+)
 const urlValidity = computed(() => {
   const trimmed = values.url.trim()
   return trimmed !== '' && safeHttpUrl(trimmed) === null
@@ -91,10 +111,16 @@ const urlValidity = computed(() => {
 function applyValidity() {
   ;(fieldEls.name as HTMLInputElement | undefined)?.setCustomValidity(nameValidity.value)
   ;(fieldEls.url as HTMLInputElement | undefined)?.setCustomValidity(urlValidity.value)
+  ;(fieldEls['html.itemSelector'] as HTMLInputElement | undefined)?.setCustomValidity(
+    itemSelectorValidity.value,
+  )
 }
 // 입력 칸은 화면에 그려진 뒤에 생기므로 처음 한 번은 onMounted에서, 이후에는 값이 바뀔 때마다.
 onMounted(applyValidity)
-watch([nameValidity, urlValidity], applyValidity, { flush: 'post' })
+// 선택자 칸은 유형을 HTML로 바꿀 때 새로 생기므로 showHtml도 지켜본다.
+watch([nameValidity, urlValidity, itemSelectorValidity, showHtml], applyValidity, {
+  flush: 'post',
+})
 
 const intervalPreview = computed(() => {
   const minutes = values.fetchIntervalMinutes
@@ -109,6 +135,13 @@ const intervalPreview = computed(() => {
 const urlChanged = computed(
   () => props.mode === 'edit' && values.url.trim() !== props.initial.url.trim(),
 )
+/** 수정 중인 HTML 소스의 선택자가 실제로 바뀌었는지 (공백만 다르면 안 바뀐 것) */
+const htmlChanged = computed(
+  () =>
+    props.mode === 'edit' &&
+    showHtml.value &&
+    !sameHtmlSelectors(toHtmlSelectors(props.initial.html), toHtmlSelectors(values.html)),
+)
 
 /** 수정 모드에서는 바뀐 것이 있어야 저장할 수 있다 (PATCH에 보낼 것이 없음) */
 const changed = computed(() => {
@@ -121,7 +154,8 @@ const changed = computed(() => {
     values.fetchIntervalMinutes === '' ||
     now.name !== before.name ||
     now.url !== before.url ||
-    now.fetchIntervalMinutes !== before.fetchIntervalMinutes
+    now.fetchIntervalMinutes !== before.fetchIntervalMinutes ||
+    htmlChanged.value
   )
 })
 const canSubmit = computed(() => !props.submitting && (props.mode === 'create' || changed.value))
@@ -131,7 +165,7 @@ const submitLabel = computed(() => {
 })
 
 function describedBy(field: SourceFormField, hintId?: string): string | undefined {
-  const ids = [hintId, fieldErrors.value[field] ? `source-${field}-error` : undefined].filter(
+  const ids = [hintId, fieldErrors.value[field] ? `${fieldId(field)}-error` : undefined].filter(
     Boolean,
   )
   return ids.length > 0 ? ids.join(' ') : undefined
@@ -196,9 +230,6 @@ function onSubmit() {
       <p v-else class="static">
         {{ values.type }}
         <span class="hint">유형은 바꿀 수 없습니다.</span>
-        <span v-if="values.type === 'HTML'" class="hint">
-          선택자 설정은 다음 단계에서 이 화면에 추가됩니다.
-        </span>
       </p>
       <p v-if="fieldErrors.type" id="source-type-error" class="field-error">
         {{ fieldErrors.type }}
@@ -206,7 +237,9 @@ function onSubmit() {
     </div>
 
     <div class="field">
-      <label for="source-url">주소 (피드 URL)</label>
+      <label for="source-url">{{
+        showHtml ? '주소 (기사 목록 페이지 URL)' : '주소 (피드 URL)'
+      }}</label>
       <input
         id="source-url"
         :ref="bindField('url')"
@@ -215,7 +248,7 @@ function onSubmit() {
         required
         inputmode="url"
         autocomplete="off"
-        placeholder="https://example.com/rss.xml"
+        :placeholder="showHtml ? 'https://example.com/news' : 'https://example.com/rss.xml'"
         :aria-invalid="fieldErrors.url ? 'true' : undefined"
         :aria-describedby="describedBy('url', urlChanged ? 'source-url-warning' : undefined)"
         @input="clearError('url')"
@@ -258,6 +291,64 @@ function onSubmit() {
         {{ fieldErrors.fetchIntervalMinutes }}
       </p>
     </div>
+
+    <fieldset v-if="showHtml" class="html-selectors" aria-describedby="source-html-hint">
+      <legend>HTML 선택자</legend>
+      <div id="source-html-hint" class="hint html-hint">
+        <p>
+          목록 페이지에서 기사를 찾는 CSS 선택자입니다. 기사 요소를 먼저 찾고, 나머지는 그 요소
+          안에서 찾습니다.
+        </p>
+        <p>
+          받은 HTML만 보므로 JavaScript로 그리는 페이지는 수집할 수 없습니다. 수집 전에 사이트의
+          robots.txt를 확인합니다.
+        </p>
+        <p>
+          맞는 기사가 없거나 robots.txt가 막으면 수집 실패로 기록됩니다. 저장한 뒤 소스 관리의
+          "마지막 오류"를 확인하세요.
+        </p>
+      </div>
+      <p v-if="htmlChanged" id="source-html-warning" class="warning">
+        선택자를 바꾸면 수집 기록(실패 횟수, 캐시 정보)이 초기화되고 바로 다시 수집합니다.
+      </p>
+
+      <!-- 선택자 문법은 화면에서 검사하지 않는다: 브라우저 CSS와 서버(jsoup)의 문법이 달라서(:contains 등) 서버가 판단한다. -->
+      <div v-for="item in HTML_SELECTOR_FIELDS" :key="item.key" class="field">
+        <label :for="fieldId(htmlField(item.key))">
+          {{ item.label }}<span v-if="item.required" class="required"> (필수)</span>
+        </label>
+        <input
+          :id="fieldId(htmlField(item.key))"
+          :ref="bindField(htmlField(item.key))"
+          v-model="values.html[item.key]"
+          type="text"
+          :class="{ code: item.key !== 'timeZone' }"
+          :required="item.required"
+          :maxlength="MAX_SELECTOR_LENGTH"
+          :placeholder="item.placeholder"
+          :list="item.key === 'timeZone' ? 'source-timezones' : undefined"
+          spellcheck="false"
+          autocapitalize="off"
+          autocomplete="off"
+          :aria-invalid="fieldErrors[htmlField(item.key)] ? 'true' : undefined"
+          :aria-describedby="
+            describedBy(htmlField(item.key), `${fieldId(htmlField(item.key))}-hint`)
+          "
+          @input="clearError(htmlField(item.key))"
+        />
+        <p :id="`${fieldId(htmlField(item.key))}-hint`" class="hint">{{ item.hint }}</p>
+        <p
+          v-if="fieldErrors[htmlField(item.key)]"
+          :id="`${fieldId(htmlField(item.key))}-error`"
+          class="field-error"
+        >
+          {{ fieldErrors[htmlField(item.key)] }}
+        </p>
+      </div>
+      <datalist id="source-timezones">
+        <option v-for="zone in timeZoneOptions" :key="zone" :value="zone" />
+      </datalist>
+    </fieldset>
 
     <div class="actions">
       <button type="submit" class="primary" :disabled="!canSubmit">{{ submitLabel }}</button>
@@ -305,6 +396,39 @@ select:focus-visible {
 input[aria-invalid='true'],
 select[aria-invalid='true'] {
   border-color: var(--color-error);
+}
+
+.html-selectors {
+  display: grid;
+  gap: 0.9rem;
+  margin: 0;
+  padding: 0.75rem 1rem 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+}
+
+legend {
+  padding: 0 0.35rem;
+  font-weight: 600;
+}
+
+.html-hint p + p {
+  margin-top: 0.25rem;
+}
+
+.html-hint {
+  word-break: keep-all;
+}
+
+.required {
+  font-weight: 400;
+  color: var(--color-muted);
+}
+
+/* 선택자는 글자 하나가 뜻을 바꾸므로(. # > 등) 고정폭 글꼴로 */
+input.code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9rem;
 }
 
 .inline {

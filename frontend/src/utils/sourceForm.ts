@@ -5,6 +5,15 @@ import type {
   SourceType,
   SourceUpdateRequest,
 } from '@/api/types'
+import {
+  HTML_SELECTOR_FIELDS,
+  emptyHtmlFormValues,
+  sameHtmlSelectors,
+  toHtmlFormValues,
+  toHtmlSelectors,
+  type HtmlFormValues,
+  type HtmlSelectorKey,
+} from './htmlSelectors'
 
 /** 백엔드 Source의 제한과 같은 값 (Source.MAX_NAME_LENGTH, MIN/MAX/DEFAULT_FETCH_INTERVAL_MINUTES) */
 export const MAX_NAME_LENGTH = 100
@@ -12,15 +21,21 @@ export const MIN_FETCH_INTERVAL = 5
 export const MAX_FETCH_INTERVAL = 1440
 export const DEFAULT_FETCH_INTERVAL = 30
 
-/** 폼에서 고치는 값. 유형은 등록할 때만 고를 수 있다 (수정 API에 유형이 없음) */
+/**
+ * 폼에서 고치는 값. 유형은 등록할 때만 고를 수 있다 (수정 API에 유형이 없음).
+ * html은 유형이 HTML일 때만 쓴다. 다른 유형을 골라도 입력해 둔 값은 지우지 않고, 보내지만 않는다.
+ */
 export interface SourceFormValues {
   name: string
   type: SourceType
   url: string
   fetchIntervalMinutes: number
+  html: HtmlFormValues
 }
 
-export type SourceFormField = keyof SourceFormValues
+/** 오류를 붙일 수 있는 칸. 선택자 칸은 서버 errors의 필드 이름과 같은 `html.itemSelector` 모양 */
+export type SourceFormField =
+  'name' | 'type' | 'url' | 'fetchIntervalMinutes' | `html.${HtmlSelectorKey}`
 
 /** 폼 칸 순서. 서버 오류가 나면 이 순서로 첫 번째 틀린 칸에 포커스를 옮긴다 */
 export const SOURCE_FORM_FIELDS: readonly SourceFormField[] = [
@@ -28,18 +43,31 @@ export const SOURCE_FORM_FIELDS: readonly SourceFormField[] = [
   'type',
   'url',
   'fetchIntervalMinutes',
+  ...HTML_SELECTOR_FIELDS.map(({ key }) => `html.${key}` as const),
 ]
+
+/** 칸의 HTML id (`html.itemSelector` → `source-html-itemSelector`). 오류·안내 문구 id도 여기서 만든다 */
+export function fieldId(field: SourceFormField): string {
+  return `source-${field.replace('.', '-')}`
+}
 
 /** 폼의 처음 값: 등록이면 기본값, 수정이면 그 소스의 값 */
 export function initialFormValues(source?: SourceResponse): SourceFormValues {
   if (!source) {
-    return { name: '', type: 'RSS', url: '', fetchIntervalMinutes: DEFAULT_FETCH_INTERVAL }
+    return {
+      name: '',
+      type: 'RSS',
+      url: '',
+      fetchIntervalMinutes: DEFAULT_FETCH_INTERVAL,
+      html: emptyHtmlFormValues(),
+    }
   }
   return {
     name: source.name,
     type: source.type,
     url: source.url,
     fetchIntervalMinutes: source.fetchIntervalMinutes,
+    html: toHtmlFormValues(source.html),
   }
 }
 
@@ -48,12 +76,28 @@ export function initialFormValues(source?: SourceResponse): SourceFormValues {
  * 서버도 지우지만, URL 검증(@HttpUrl)은 공백을 지우기 전에 돌아서 " https://..."를 400으로 거절한다.
  */
 export function normalizeFormValues(values: SourceFormValues): SourceFormValues {
-  return { ...values, name: values.name.trim(), url: values.url.trim() }
+  return { ...values, name: values.name.trim(), url: values.url.trim(), html: { ...values.html } }
 }
 
+/** HTML 소스면 선택자 설정을 담고, 다른 유형이면 html을 보내지 않는다 (보내면 서버가 400) */
 export function buildCreateRequest(values: SourceFormValues): SourceCreateRequest {
   const v = normalizeFormValues(values)
-  return { name: v.name, type: v.type, url: v.url, fetchIntervalMinutes: v.fetchIntervalMinutes }
+  const request: SourceCreateRequest = {
+    name: v.name,
+    type: v.type,
+    url: v.url,
+    fetchIntervalMinutes: v.fetchIntervalMinutes,
+  }
+  if (v.type === 'HTML') request.html = toHtmlSelectors(v.html)
+  return request
+}
+
+/**
+ * HTML 소스의 선택자가 실제로 바뀌었는지. 서버와 같은 정리(공백 제거, 빈 칸 = null)를 한 뒤 비교한다.
+ * 바뀌면 서버가 수집 기록을 초기화하므로, 공백만 다른 값을 "바뀜"으로 보면 안 된다.
+ */
+export function htmlChanged(original: SourceResponse, values: SourceFormValues): boolean {
+  return original.type === 'HTML' && !sameHtmlSelectors(original.html, toHtmlSelectors(values.html))
 }
 
 /**
@@ -72,6 +116,8 @@ export function buildSourcePatch(
   if (v.fetchIntervalMinutes !== original.fetchIntervalMinutes) {
     patch.fetchIntervalMinutes = v.fetchIntervalMinutes
   }
+  // html은 일부만 보낼 수 없다(서버가 설정 전체를 바꿈). 바뀌었으면 칸 6개를 모두 보낸다.
+  if (htmlChanged(original, v)) patch.html = toHtmlSelectors(v.html)
   return patch
 }
 
@@ -96,7 +142,8 @@ function isFormField(field: string): field is SourceFormField {
 
 /**
  * 서버 오류를 폼 오류로 바꾼다.
- * - 검증 실패(errors): 폼에 있는 칸이면 그 칸 아래에. 폼에 없는 필드(html 등)는 위쪽 문구에 덧붙인다
+ * - 검증 실패(errors): 폼에 있는 칸(html.itemSelector 등 포함)이면 그 칸 아래에.
+ *   폼에 칸이 없는 필드(html = 유형과 설정의 짝 오류 등)는 위쪽 문구에 덧붙인다
  * - 409: URL 중복이라 URL 칸에 서버 문구("이미 등록된 URL: ...")를 보여 준다 (서버가 errors 없이 detail만 준다)
  * - 그 밖(네트워크, 404, 500 등): 위쪽 문구만
  */

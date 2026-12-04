@@ -3,9 +3,12 @@ import { ApiError, NetworkError } from '@/api/client'
 import {
   buildCreateRequest,
   buildSourcePatch,
+  fieldId,
   initialFormValues,
   toFormErrors,
 } from '../sourceForm'
+import { emptyHtmlFormValues } from '../htmlSelectors'
+import type { HtmlSelectors } from '@/api/types'
 import { source } from '@/__tests__/support'
 
 describe('initialFormValues', () => {
@@ -15,6 +18,7 @@ describe('initialFormValues', () => {
       type: 'RSS',
       url: '',
       fetchIntervalMinutes: 30,
+      html: emptyHtmlFormValues(),
     })
   })
 
@@ -24,6 +28,7 @@ describe('initialFormValues', () => {
       type: 'RSS',
       url: 'https://source1.example.com/rss',
       fetchIntervalMinutes: 60,
+      html: emptyHtmlFormValues(),
     })
   })
 })
@@ -36,8 +41,24 @@ describe('buildCreateRequest', () => {
         type: 'RSS',
         url: ' https://a.example/rss\n',
         fetchIntervalMinutes: 15,
+        html: emptyHtmlFormValues(),
       }),
     ).toEqual({ name: '경향', type: 'RSS', url: 'https://a.example/rss', fetchIntervalMinutes: 15 })
+  })
+
+  it('HTML이면 선택자 설정을 담고(빈 칸은 null), RSS면 입력해 둔 선택자가 있어도 담지 않는다', () => {
+    const html = { ...emptyHtmlFormValues(), itemSelector: ' li.item ', timeZone: 'Asia/Seoul' }
+    const base = { name: '사이트', url: 'https://a.example/news', fetchIntervalMinutes: 30, html }
+
+    expect(buildCreateRequest({ ...base, type: 'HTML' }).html).toEqual({
+      itemSelector: 'li.item',
+      linkSelector: null,
+      titleSelector: null,
+      summarySelector: null,
+      publishedAtSelector: null,
+      timeZone: 'Asia/Seoul',
+    })
+    expect(buildCreateRequest({ ...base, type: 'RSS' })).not.toHaveProperty('html')
   })
 })
 
@@ -70,6 +91,47 @@ describe('buildSourcePatch', () => {
   it('유형과 켜짐 상태는 보내지 않는다', () => {
     expect(buildSourcePatch(original, { ...values, type: 'HTML' })).toEqual({})
   })
+
+  describe('HTML 소스', () => {
+    const html: HtmlSelectors = {
+      itemSelector: 'li.item',
+      linkSelector: 'a.title',
+      titleSelector: null,
+      summarySelector: null,
+      publishedAtSelector: null,
+      timeZone: null,
+    }
+    const htmlSource = source(2, '사이트', true, { type: 'HTML', html })
+    const htmlValues = initialFormValues(htmlSource)
+
+    it('선택자가 그대로거나 공백만 다르면 html을 보내지 않는다', () => {
+      expect(buildSourcePatch(htmlSource, htmlValues)).toEqual({})
+      expect(
+        buildSourcePatch(htmlSource, {
+          ...htmlValues,
+          html: { ...htmlValues.html, itemSelector: ' li.item ', summarySelector: '  ' },
+        }),
+      ).toEqual({})
+    })
+
+    it('하나라도 바뀌면 설정 전체(6칸)를 보낸다', () => {
+      expect(
+        buildSourcePatch(htmlSource, {
+          ...htmlValues,
+          html: { ...htmlValues.html, timeZone: 'Asia/Seoul' },
+        }),
+      ).toEqual({ html: { ...html, timeZone: 'Asia/Seoul' } })
+    })
+
+    it('선택자를 비우면 null로 보내 기본값으로 돌아간다', () => {
+      expect(
+        buildSourcePatch(htmlSource, {
+          ...htmlValues,
+          html: { ...htmlValues.html, linkSelector: '' },
+        }).html,
+      ).toEqual({ ...html, linkSelector: null })
+    })
+  })
 })
 
 describe('toFormErrors', () => {
@@ -92,6 +154,23 @@ describe('toFormErrors', () => {
       url: 'http 또는 https로 시작하는 절대 URL이어야 합니다',
     })
     expect(result.message).toBe('입력값을 확인해 주세요.')
+  })
+
+  it('선택자 오류(html.itemSelector 등)는 그 칸에 붙인다', () => {
+    const result = toFormErrors(
+      problem(400, {
+        errors: [
+          { field: 'html.itemSelector', message: '올바른 CSS 선택자가 아닙니다' },
+          { field: 'html.timeZone', message: '알 수 없는 시간대입니다 (예: Asia/Seoul, UTC)' },
+        ],
+      }),
+    )
+
+    expect(result.fields).toEqual({
+      'html.itemSelector': '올바른 CSS 선택자가 아닙니다',
+      'html.timeZone': '알 수 없는 시간대입니다 (예: Asia/Seoul, UTC)',
+    })
+    expect(fieldId('html.itemSelector')).toBe('source-html-itemSelector')
   })
 
   it('폼에 없는 필드(html 등)의 오류는 위쪽 문구에 덧붙인다', () => {
