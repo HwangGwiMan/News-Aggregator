@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.github.hwanggwiman.newsaggregator.domain.HtmlSelectors;
 import io.github.hwanggwiman.newsaggregator.domain.Source;
 import io.github.hwanggwiman.newsaggregator.domain.SourceType;
+import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.CacheValidators;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchResult;
 import io.github.hwanggwiman.newsaggregator.service.collector.model.RawArticle;
 import io.github.hwanggwiman.newsaggregator.support.TestHttpServer;
@@ -118,6 +119,32 @@ class HtmlAdapterTest {
         RawArticle article = adapt(itemOnly("div.item"), "base-href.html", null).getFirst();
 
         assertThat(article.url()).isEqualTo("https://cdn.example.com/archive/2026/12/a.html");
+    }
+
+    @Test
+    void relativeLinksUseFinalUrlAfterRedirect() {
+        // 소스 URL(PAGE_URL)이 다른 호스트·경로로 리다이렉트됐다. 브라우저처럼 실제로 받은 페이지 주소를 기준으로 푼다.
+        Source source = new Source("HTML 소스", SourceType.HTML, PAGE_URL, FULL);
+        FetchResult fetched = new FetchResult(TestHttpServer.readResource("/pages/news-list.html"), null,
+                CacheValidators.NONE, "https://www.news.example.com/v2/list/today");
+
+        List<RawArticle> articles = adapter.adapt(source, fetched);
+
+        assertThat(articles).extracting(RawArticle::url).containsExactly(
+                "https://www.news.example.com/news/1",                // 루트 기준 상대 링크: 호스트가 바뀐다
+                "https://other.example.org/story?id=2",               // 절대 링크는 그대로
+                null,                                                 // 링크 없는 기사
+                "https://www.news.example.com/v2/list/detail/4");     // 경로 기준 상대 링크: 경로도 바뀐다
+    }
+
+    @Test
+    void baseHrefWinsOverFinalUrl() {
+        Source source = new Source("HTML 소스", SourceType.HTML, PAGE_URL, itemOnly("div.item"));
+        FetchResult fetched = new FetchResult(TestHttpServer.readResource("/pages/base-href.html"), null,
+                CacheValidators.NONE, "https://www.news.example.com/v2/list/today");
+
+        assertThat(adapter.adapt(source, fetched)).extracting(RawArticle::url)
+                .containsExactly("https://cdn.example.com/archive/2026/12/a.html");
     }
 
     @Test

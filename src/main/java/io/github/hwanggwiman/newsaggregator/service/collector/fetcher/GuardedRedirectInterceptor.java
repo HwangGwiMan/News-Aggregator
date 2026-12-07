@@ -23,11 +23,19 @@ import org.springframework.http.client.support.HttpRequestWrapper;
  * 받는 쪽이 이미 가진 규칙으로 처리한다: Fetcher는 "HTTP 3xx" 실패, robots.txt는 "따라가지 못한 리다이렉트" = 없음(허용).
  * (HttpClient에 맡기던 때는 Location이 없으면 IOException이 나서 robots.txt가 "가져올 수 없음"이 됐다.
  * 문서화한 규칙과 맞지 않던 부분이라 이쪽으로 맞춘다.)
+ *
+ * <p>마지막으로 요청한 주소(리다이렉트가 없으면 처음 주소)는 요청 속성 {@link #FINAL_URI_ATTRIBUTE}에 남긴다.
+ * HTML 소스의 상대 링크를 풀 기준이 되기 때문이다. 응답에 담지 않는 이유: RestClient의 {@code exchange}가 받는
+ * 응답은 Spring이 한 번 더 감싼 것이라 원래 응답을 꺼낼 수 없다. 반면 요청은 인터셉터가 받은 객체가 그대로
+ * {@code exchange}로 넘어가므로(속성 맵도 같은 것), 받는 쪽이 {@code request.getAttributes()}로 읽을 수 있다.
  */
 public class GuardedRedirectInterceptor implements ClientHttpRequestInterceptor {
 
     /** RFC 9309가 robots.txt에 요구하는 최소 횟수. 피드/페이지 수집도 같은 값을 쓴다. */
     static final int MAX_REDIRECTS = 5;
+
+    /** 마지막으로 요청한 주소({@link URI})를 담는 요청 속성 이름. 받는 쪽: {@link HttpFetcher} */
+    public static final String FINAL_URI_ATTRIBUTE = GuardedRedirectInterceptor.class.getName() + ".finalUri";
 
     private static final Set<Integer> REDIRECT_STATUSES = Set.of(301, 302, 303, 307, 308);
 
@@ -46,7 +54,7 @@ public class GuardedRedirectInterceptor implements ClientHttpRequestInterceptor 
         for (int redirects = 0; redirects < MAX_REDIRECTS; redirects++) {
             URI next = redirectTarget(current, response);
             if (next == null) {
-                return response;
+                break;
             }
             // 검사에서 막혀도 이전 연결이 남지 않게 먼저 닫는다.
             response.close();
@@ -55,6 +63,8 @@ public class GuardedRedirectInterceptor implements ClientHttpRequestInterceptor 
             // 체인 끝(EndOfChainRequestExecution)은 부를 때마다 넘긴 요청의 URI로 새 요청을 만든다. 헤더도 그대로 옮긴다.
             response = execution.execute(current, body);
         }
+        // 따라가지 않은 3xx면 그 3xx를 준 주소가 남는다. 받는 쪽(Fetcher)은 3xx를 실패로 처리하므로 쓰이지 않는다.
+        request.getAttributes().put(FINAL_URI_ATTRIBUTE, current.getURI());
         return response;
     }
 

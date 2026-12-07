@@ -80,7 +80,7 @@ Content-Type: application/json
 
 ### HTML 선택자 미리보기 → 200. 등록 전에 이 url과 선택자로 무엇이 수집되는지 본다 (저장하지 않음)
 # 실제 수집과 같은 단계(robots.txt 확인 → 페이지 받기 → 선택자 → 정리)를 거친 "저장될 모습"이다.
-# 응답: matchedCount(맞은 요소 수), articleCount/articles(저장될 기사, 앞 20개), skippedCount/skipped(건너뛸 기사와 이유, 앞 20개)
+# 응답: finalUrl(리다이렉트됐으면 실제로 받은 주소, 아니면 null. 상대 링크는 이 주소 기준), matchedCount(맞은 요소 수), articleCount/articles(저장될 기사, 앞 20개), skippedCount/skipped(건너뛸 기사와 이유, 앞 20개)
 # 오류: 맞는 요소 0개·robots.txt 금지·내부 주소 → 422, 상대 사이트에서 받지 못함(404, 타임아웃 등) → 502
 POST {{host}}/api/sources/html-preview
 Content-Type: application/json

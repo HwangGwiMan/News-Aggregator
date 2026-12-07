@@ -56,7 +56,9 @@ public class HtmlPreviewService {
 
         robotsPolicy.check(url);
         FetchResult fetched = fetchWithoutValidators(url);
-        HtmlExtraction extraction = htmlAdapter.extract(url, selectors, fetched);
+        // 실제 수집(HtmlAdapter.adapt)과 같은 기준: 리다이렉트됐으면 받은 페이지 주소
+        String baseUrl = fetched.baseUrl(url);
+        HtmlExtraction extraction = htmlAdapter.extract(baseUrl, selectors, fetched);
 
         List<HtmlPreviewResponse.Article> articles = new ArrayList<>();
         List<HtmlPreviewResponse.Skipped> skipped = new ArrayList<>();
@@ -72,6 +74,7 @@ public class HtmlPreviewService {
             }
         }
         return new HtmlPreviewResponse(
+                baseUrl.equals(url) ? null : baseUrl,
                 extraction.matchedCount(),
                 HtmlAdapter.MAX_ITEMS,
                 articles.size(),

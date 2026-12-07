@@ -7,6 +7,8 @@ import java.util.List;
  * HTML 선택자 미리보기 결과. 실제 수집과 같은 단계(Adapter → Normalizer)를 거친 "저장될 모습"이며, 저장은 하지 않는다.
  * 받은 HTML 원문과 정리 전 값은 돌려주지 않는다(이 API가 남의 페이지를 대신 읽어 주는 프록시가 되지 않게).
  *
+ * @param finalUrl     리다이렉트됐으면 실제로 받은 페이지 주소, 아니면 null. 상대 링크는 이 주소 기준으로 풀린다.
+ *                     화면은 null이 아니면 "이 주소는 finalUrl로 이동함"을 안내할 수 있다 (최종 주소로 등록할지는 사용자가 정함)
  * @param matchedCount 기사 선택자에 맞은 요소 수. 수집은 이 중 앞의 maxItems개만 한다
  * @param maxItems     한 페이지에서 수집하는 최대 기사 수 (HtmlAdapter.MAX_ITEMS)
  * @param articleCount 저장될 기사 수 (articles는 그중 앞의 일부)
@@ -15,6 +17,7 @@ import java.util.List;
  * @param skipped      건너뛸 기사와 이유, 앞에서부터 최대 SAMPLE_SIZE개
  */
 public record HtmlPreviewResponse(
+        String finalUrl,
         int matchedCount,
         int maxItems,
         int articleCount,

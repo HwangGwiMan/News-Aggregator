@@ -82,7 +82,7 @@ class HtmlPreviewIntegrationTest {
 
         assertThat(result).hasStatus(HttpStatus.OK);
         assertThat(result).bodyJson().isLenientlyEqualTo("""
-                {"matchedCount": 4, "maxItems": 200, "articleCount": 3, "skippedCount": 1,
+                {"finalUrl": null, "matchedCount": 4, "maxItems": 200, "articleCount": 3, "skippedCount": 1,
                  "skipped": [{"position": 3, "url": null, "reason": "URL 오류 (비어 있음)"}]}
                 """);
         // Normalizer를 거친 "저장될 모습": 엔티티 변환, 태그 제거, 상대 링크는 페이지 주소 기준 절대 URL
@@ -99,6 +99,22 @@ class HtmlPreviewIntegrationTest {
 
         assertThat(itemRepository.count()).isZero();
         assertThat(sourceRepository.count()).isZero();
+    }
+
+    @Test
+    void redirectedPageReportsFinalUrlAndResolvesLinksAgainstIt() {
+        server.handle("/old/home", exchange -> {
+            exchange.getResponseHeaders().set("Location", server.url("/list/today"));
+            TestHttpServer.send(exchange, 301, null, new byte[0]);
+        });
+
+        MvcTestResult result = preview(server.url("/old/home").replace("127.0.0.1", "localhost"), FULL_SELECTORS);
+
+        assertThat(result).hasStatus(HttpStatus.OK);
+        // 화면이 "이 주소는 다른 곳으로 이동함"을 안내할 수 있게. 링크도 실제 수집과 같이 이 주소 기준
+        assertThat(result).bodyJson().extractingPath("$.finalUrl").isEqualTo(server.url("/list/today"));
+        assertThat(result).bodyJson().extractingPath("$.articles[*].url").asArray().containsExactly(
+                server.url("/news/1"), "https://other.example.org/story?id=2", server.url("/list/detail/4"));
     }
 
     @Test
