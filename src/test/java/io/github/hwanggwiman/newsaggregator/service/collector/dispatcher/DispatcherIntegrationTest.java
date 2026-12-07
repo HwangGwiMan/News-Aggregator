@@ -255,6 +255,25 @@ class DispatcherIntegrationTest {
     }
 
     @Test
+    void relativeLinksOfRedirectedHtmlSourceUseFinalUrl() {
+        // 등록한 주소(localhost/old/home)가 다른 호스트·경로(127.0.0.1/list/today)로 옮겨 간 사이트
+        server.handle("/old/home", exchange -> {
+            exchange.getResponseHeaders().set("Location", server.url("/list/today"));
+            TestHttpServer.send(exchange, 301, null, new byte[0]);
+        });
+        sourceRepository.save(new Source("HTML", SourceType.HTML,
+                server.url("/old/home").replace("127.0.0.1", "localhost"), SELECTORS));
+
+        assertThat(dispatcher.dispatchDue()).isEqualTo(new DispatchResult(1, 1, 0));
+
+        // 등록한 주소 기준이면 localhost/news/1, localhost/old/detail/4가 된다
+        assertThat(jdbcTemplate.queryForList("select url from item", String.class)).containsExactlyInAnyOrder(
+                server.url("/news/1"),
+                "https://other.example.org/story?id=2",
+                server.url("/list/detail/4"));
+    }
+
+    @Test
     void noMatchingItemsIsRecordedAsFailure() {
         HtmlSelectors wrong = new HtmlSelectors("div.article-list > article", null, null, null, null, null);
         Long id = sourceRepository.save(new Source("HTML", SourceType.HTML, server.url("/list/today"), wrong)).getId();

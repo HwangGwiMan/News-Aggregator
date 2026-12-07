@@ -50,6 +50,8 @@ class HtmlPreviewServiceTest {
         assertThat(fetched).containsExactly("https://xn--bj0bj06e.kr/news/list");
         // 저장된 ETag 등이 없으므로 조건부 요청을 보내지 않는다
         assertThat(sentValidators).containsExactly(CacheValidators.NONE);
+        // 받은 주소를 모르면(가짜 Fetcher) 리다이렉트 없음으로 본다
+        assertThat(response.finalUrl()).isNull();
         // 상대 링크의 기준도 바꾼 주소
         assertThat(response.articles()).extracting(HtmlPreviewResponse.Article::url)
                 .containsExactly("https://xn--bj0bj06e.kr/news/1");

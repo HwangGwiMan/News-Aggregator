@@ -48,7 +48,8 @@ public class HtmlAdapter implements SourceAdapter {
             // 엔티티와 DB 제약조건이 막으므로 일어나지 않아야 한다.
             throw new IllegalStateException("HTML 소스에 선택자 설정이 없음: id=" + source.getId());
         }
-        HtmlExtraction extraction = extract(source.getUrl(), selectors, fetched);
+        // 리다이렉트됐으면 실제로 받은 페이지 주소가 상대 링크의 기준이다 (브라우저와 같음).
+        HtmlExtraction extraction = extract(fetched.baseUrl(source.getUrl()), selectors, fetched);
         if (extraction.matchedCount() > MAX_ITEMS) {
             log.warn("기사 요소가 너무 많아 앞의 {}개만 씀 (소스 id={}, 찾은 수={}, 선택자={})",
                     MAX_ITEMS, source.getId(), extraction.matchedCount(), selectors.itemSelector());
@@ -60,7 +61,7 @@ public class HtmlAdapter implements SourceAdapter {
      * 저장된 소스 없이 URL과 선택자만으로 기사를 꺼낸다. 선택자 미리보기(HtmlPreviewService)가 쓰고, adapt도 이것을 부른다.
      * 미리보기에는 저장된 Source가 없으므로, 엔티티를 임시로 만들지 않도록 필요한 값만 받는다.
      *
-     * @param baseUrl 상대 링크의 기준 URL (보통 요청한 페이지 주소). 문서에 base href가 있으면 그것이 우선
+     * @param baseUrl 상대 링크의 기준 URL: 본문을 실제로 받은 주소({@link FetchResult#baseUrl}). 문서에 base href가 있으면 그것이 우선
      * @throws AdapterException HTML을 읽을 수 없거나 기사 선택자에 맞는 요소가 없을 때
      */
     public HtmlExtraction extract(String baseUrl, HtmlSelectors selectors, FetchResult fetched) {
@@ -82,7 +83,8 @@ public class HtmlAdapter implements SourceAdapter {
 
     /**
      * 인코딩: HTTP Content-Type의 charset → 없으면 jsoup이 BOM과 meta charset을 보고 판단한다(HTML 명세의 우선순위).
-     * 기준 URL: 소스 URL. 문서에 base href가 있으면 jsoup이 그것으로 바꾼다. 상대 링크는 이 기준으로 절대 URL이 된다.
+     * 기준 URL: 받은 페이지 주소. 문서에 base href가 있으면 jsoup이 그것으로 바꾼다(상대 base href는 받은 주소 기준).
+     * 상대 링크는 이 기준으로 절대 URL이 된다.
      */
     private Document parse(FetchResult fetched, String baseUri) {
         try (InputStream in = new ByteArrayInputStream(fetched.body())) {

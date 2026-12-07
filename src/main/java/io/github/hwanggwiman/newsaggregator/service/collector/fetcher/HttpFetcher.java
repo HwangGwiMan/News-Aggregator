@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
@@ -39,7 +40,7 @@ public class HttpFetcher implements Fetcher {
             // exchange: 응답 본문을 스트림으로 직접 읽어서, 크기 제한을 넘는 순간 멈출 수 있게 한다.
             return restClient.get().uri(uri)
                     .headers(headers -> addConditionalHeaders(headers, previous))
-                    .exchange((request, response) -> handle(url, previous, response));
+                    .exchange((request, response) -> handle(url, previous, finalUrl(request, url), response));
         } catch (FetchException e) {
             throw e;
         } catch (RestClientException e) {
@@ -52,8 +53,18 @@ public class HttpFetcher implements Fetcher {
         }
     }
 
-    private FetchOutcome handle(String url, CacheValidators previous, ConvertibleClientHttpResponse response)
-            throws IOException {
+    /**
+     * 리다이렉트를 따라간 뒤 마지막으로 요청한 주소. GuardedRedirectInterceptor가 요청 속성에 남긴다.
+     * 인터셉터가 없는 RestClient로 만들었다면 요청한 URL 그대로.
+     */
+    private static String finalUrl(HttpRequest request, String url) {
+        return request.getAttributes().get(GuardedRedirectInterceptor.FINAL_URI_ATTRIBUTE) instanceof URI finalUri
+                ? finalUri.toString()
+                : url;
+    }
+
+    private FetchOutcome handle(String url, CacheValidators previous, String finalUrl,
+            ConvertibleClientHttpResponse response) throws IOException {
         HttpStatusCode status = response.getStatusCode();
         if (status.value() == HttpStatus.NOT_MODIFIED.value()) {
             // 조건부 헤더를 보내지 않았는데 온 304는 정상 응답이 아니다.
@@ -76,7 +87,7 @@ public class HttpFetcher implements Fetcher {
         CacheValidators received = new CacheValidators(
                 headers.getFirst(HttpHeaders.ETAG), headers.getFirst(HttpHeaders.LAST_MODIFIED));
         return new FetchOutcome.Modified(new FetchResult(readLimited(url, response.getBody()),
-                contentType == null ? null : contentType.toString(), received));
+                contentType == null ? null : contentType.toString(), received, finalUrl));
     }
 
     /**

@@ -339,7 +339,7 @@ class SourceControllerTest {
         @Test
         void returns200WithPreview() {
             given(htmlPreviewService.preview(any())).willReturn(new HtmlPreviewResponse(
-                    4, 200, 3,
+                    "https://www.example.com/news/", 4, 200, 3,
                     List.of(new HtmlPreviewResponse.Article(1, "첫 기사", "https://example.com/news/1", null,
                             Instant.parse("2026-12-04T01:00:00Z"))),
                     1,
@@ -349,7 +349,8 @@ class SourceControllerTest {
 
             assertThat(result).hasStatus(HttpStatus.OK);
             assertThat(result).bodyJson().isLenientlyEqualTo("""
-                    {"matchedCount": 4, "maxItems": 200, "articleCount": 3, "skippedCount": 1,
+                    {"finalUrl": "https://www.example.com/news/",
+                     "matchedCount": 4, "maxItems": 200, "articleCount": 3, "skippedCount": 1,
                      "articles": [{"position": 1, "title": "첫 기사", "url": "https://example.com/news/1",
                                    "summary": null, "publishedAt": "2026-12-04T01:00:00Z"}],
                      "skipped": [{"position": 3, "url": null, "reason": "URL 오류 (비어 있음)"}]}

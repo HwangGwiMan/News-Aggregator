@@ -64,9 +64,13 @@ class GuardedRedirectInterceptorTest {
         });
     }
 
-    private String fetchBody(String path) {
+    private FetchResult fetchResult(String path) {
         FetchOutcome outcome = fetcher.fetch(server.url(path), CacheValidators.NONE);
-        return new String(((FetchOutcome.Modified) outcome).result().body(), StandardCharsets.UTF_8);
+        return ((FetchOutcome.Modified) outcome).result();
+    }
+
+    private String fetchBody(String path) {
+        return new String(fetchResult(path).body(), StandardCharsets.UTF_8);
     }
 
     @Test
@@ -116,6 +120,22 @@ class GuardedRedirectInterceptorTest {
         redirect(path, 302, location);
 
         assertThat(fetchBody(path)).isEqualTo("<ok/>");
+    }
+
+    // ---- 최종 주소: HTML의 상대 링크를 풀 기준 ----
+
+    @Test
+    void reportsLastRequestedUrlAfterRedirects() {
+        redirect("/news/hop1", 301, "hop2");
+        redirect("/news/hop2", 302, "/feed#top");
+
+        // 인터셉터가 요청 속성에 남긴 주소를 Fetcher가 FetchResult로 넘긴다. fragment는 요청하지 않으므로 없다.
+        assertThat(fetchResult("/news/hop1").finalUrl()).isEqualTo(server.url("/feed"));
+    }
+
+    @Test
+    void finalUrlIsRequestedUrlWithoutRedirect() {
+        assertThat(fetchResult("/feed").finalUrl()).isEqualTo(server.url("/feed"));
     }
 
     @Test
