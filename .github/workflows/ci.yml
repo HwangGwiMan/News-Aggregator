@@ -1,0 +1,66 @@
+# PR마다(그리고 main에 합친 결과마다) 백엔드·프론트엔드 빌드와 테스트를 돌려 결과를 PR 화면에 남긴다.
+# 규칙과 이유는 루트 CLAUDE.md의 "CI" 절.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  # squash merge한 결과물 자체도 확인한다 (두 세션이 각자 합쳐도 합친 뒤 깨지면 main에 표시가 남음)
+  push:
+    branches: [main]
+
+# 코드를 읽기만 한다 (최소 권한)
+permissions:
+  contents: read
+
+# 같은 PR에 새로 푸시하면 이전 실행은 취소한다. main은 합친 커밋마다 끝까지 돌린다
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# 바뀐 경로로 job을 거르지(paths filter) 않는다: 나중에 필수 검사로 걸면 건너뛴 job이 "대기 중"으로 남는다
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    # 컨테이너가 멈추면 기본 6시간 동안 러너를 잡고 있으므로 짧게 끊는다
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      # Gradle·의존성 캐시(Maven Central 429 등 내려받기 실패를 줄임) + gradle-wrapper.jar 체크섬 검사
+      - uses: gradle/actions/setup-gradle@v6
+      # Testcontainers가 러너의 Docker로 PostgreSQL을 직접 띄운다 (로컬과 같은 경로라 services:를 쓰지 않음)
+      - run: ./gradlew build
+      - name: 테스트 리포트 올리기 (실패했을 때만)
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-test-reports
+          path: build/reports/tests/
+          retention-days: 7
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          # frontend/CLAUDE.md의 "LTS 권장"과 맞춘다. engines(^22.18.0 || >=24.12.0)가 이후 LTS도 허용
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      # TODO(#30, 프론트엔드 세션): 고치지 않고 틀리면 실패하는 검사 스크립트를 만들면 같은 PR에서 여기에 추가
+      #   - run: npm run check:format
+      #   - run: npm run check:lint
+      - run: npm run test:unit -- --run
+      # 타입 검사(vue-tsc)와 빌드를 함께 한다
+      - run: npm run build

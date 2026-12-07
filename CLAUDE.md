@@ -30,8 +30,8 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - 이력(언제 무엇을 왜 바꿨나)은 git 커밋과 PR이 원본이다 (`git log --oneline`, squash merge라 기능 하나 = 커밋 하나)
 - 작업 요약과 배운 점: **`docs/worklog.md`**
 - 다음 작업은 **GitHub Issues**로 관리 (라벨 `backend`/`frontend`, 계획은 이슈 본문). 백엔드 쪽 현재 순서:
-  1. #30 CI 도입 (프론트엔드 세션의 검사용 스크립트가 먼저)
-  - #34 오래된 기사 보관 방침
+  1. #34 오래된 기사 보관 방침
+  - #30 CI의 남은 부분(프론트엔드 서식·린트 검사)은 프론트엔드 세션 몫 (아래 "CI")
   - #28 운영 준비 (배포 방식·SPA fallback·API 인증은 프론트엔드 세션과 함께 결정)
 - 프론트엔드(Vue 3)는 별도 세션에서 진행 (아래 "프론트엔드 작업" 참고)
 
@@ -228,6 +228,17 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - 내 컴퓨터(localhost 등 내부 주소)의 서버를 소스로 수집하려면 환경변수 `COLLECTOR_HTTP_ALLOWPRIVATEADDRESSES=true` (기본은 내부 주소 금지)
 - API 수동 테스트: 앱 실행 후 `http/sources.http`(소스 등록 → 1분 안에 자동 수집, HTML 선택자 미리보기), `http/items.http`(기사 목록)의 요청 실행
 
+## CI (GitHub Actions, `.github/workflows/ci.yml`)
+- `main`으로 가는 PR과 `main` push(합친 결과)마다 실행. 결과는 PR 화면에 남는다. PR 전 로컬 확인(`./gradlew build`, 프론트엔드 검사)은 그대로 한다 — CI는 빠뜨림을 잡는 그물
+- **backend** job: JDK 21(Temurin) → `gradle/actions/setup-gradle`(Gradle·의존성 캐시, `gradle-wrapper.jar` 체크섬 검사) → `./gradlew build`. 실패하면 `build/reports/tests/`를 artifact `backend-test-reports`로 올림(7일)
+  - Testcontainers가 러너의 Docker로 PostgreSQL을 직접 띄운다. 로컬과 같은 경로로 테스트하려고 `services:`를 쓰지 않음
+- **frontend** job (`frontend/`): Node `lts/*`(`frontend/CLAUDE.md`의 LTS 권장과 맞춤) → `npm ci` → `npm run test:unit -- --run` → `npm run build`(타입 검사 포함)
+  - 서식·린트 **검사**는 아직 없다: 지금 `format`/`lint` 스크립트는 파일을 고친다. 프론트엔드 세션이 고치지 않는 검사 스크립트(`check:format`, `check:lint`)를 만들 때 **같은 PR에서** 워크플로에 추가한다 (자리에 TODO 주석)
+- 바뀐 경로로 job을 거르지(paths filter) 않는다: 나중에 필수 검사로 걸면 건너뛴 job이 "대기 중"으로 남는다
+- 권한은 `contents: read`만. 같은 PR에 새로 푸시하면 이전 실행은 취소(main은 끝까지). job마다 `timeout-minutes`(멈춘 컨테이너가 러너를 6시간 잡지 않게)
+- 액션은 주 버전 태그로 고정 (`checkout@v7`, `setup-java@v6`, `setup-gradle@v6`, `setup-node@v7`, `upload-artifact@v7`)
+- `main` 보호 규칙의 필수 검사로 걸지는 사용자가 정한다 (지금은 보호 규칙 없음)
+
 ## 구조
 - 기본 패키지: `io.github.hwanggwiman.newsaggregator`
 - **계층별 패키지 구조** (기본 패키지 아래):
@@ -248,6 +259,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - `config`: 설정 클래스. 설정값은 `@ConfigurationProperties` record로 두고 `@ConfigurationPropertiesScan`이 등록
 - 마이그레이션: `src/main/resources/db/migration/V{번호}__{설명}.sql`
 - 문서: `docs/worklog.md`(작업 기록과 배운 점. 백엔드/프론트엔드 절을 각 세션이 따로 고침)
+- CI 워크플로: `.github/workflows/ci.yml` (위 "CI")
 - PR 템플릿: `.github/pull_request_template.md` (확인 체크리스트: rebase+빌드, worklog, `Closes #`, CLAUDE.md 반영)
 - 테스트 지원: `support/TestHttpServer`(JDK 내장 HTTP 서버), `support/LockWaits`(동시성 테스트에서 잠금 대기를 `pg_stat_activity`로 확인), `support/MutableClock`(테스트에서 시각을 앞으로 넘기는 `Clock`), 테스트용 가짜 피드는 `src/test/resources/feeds/`, 가짜 HTML 페이지는 `src/test/resources/pages/` (실제 기사를 복사하지 않음. EUC-KR 파일은 실제 EUC-KR 바이트로 저장)
 - 동시성 테스트는 `sleep`으로 순서를 맞추지 않는다. 한쪽 트랜잭션을 열어 둔 채 다른 쪽이 잠금을 기다리는 것을 확인(`LockWaits.awaitBlockedOnLock`)한 뒤 진행
