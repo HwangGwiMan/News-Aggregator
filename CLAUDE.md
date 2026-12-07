@@ -202,6 +202,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - `config`: 설정 클래스. 설정값은 `@ConfigurationProperties` record로 두고 `@ConfigurationPropertiesScan`이 등록
 - 마이그레이션: `src/main/resources/db/migration/V{번호}__{설명}.sql`
 - 문서: `docs/worklog.md`(작업 기록과 배운 점. 백엔드/프론트엔드 절을 각 세션이 따로 고침)
+- PR 템플릿: `.github/pull_request_template.md` (확인 체크리스트: rebase+빌드, worklog, `Closes #`, CLAUDE.md 반영)
 - 테스트 지원: `support/TestHttpServer`(JDK 내장 HTTP 서버), `support/LockWaits`(동시성 테스트에서 잠금 대기를 `pg_stat_activity`로 확인), `support/MutableClock`(테스트에서 시각을 앞으로 넘기는 `Clock`), 테스트용 가짜 피드는 `src/test/resources/feeds/`, 가짜 HTML 페이지는 `src/test/resources/pages/` (실제 기사를 복사하지 않음. EUC-KR 파일은 실제 EUC-KR 바이트로 저장)
 - 동시성 테스트는 `sleep`으로 순서를 맞추지 않는다. 한쪽 트랜잭션을 열어 둔 채 다른 쪽이 잠금을 기다리는 것을 확인(`LockWaits.awaitBlockedOnLock`)한 뒤 진행
 
@@ -245,6 +246,9 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - PR 생성: 별도 요청이 있을 때만
 - 작업 기록: PR을 만들 때 `docs/worklog.md`의 해당 영역 표에 한 줄, 새로 배운 점이 있으면 "배운 점"에 추가한다 (같은 PR에 포함)
 - 다음 작업 관리: 새 작업 후보는 이 문서에 길게 적지 않고 GitHub Issue로 만든다 (계획·배경은 이슈 본문, 라벨 `backend`/`frontend`). 이슈를 해결하는 PR 본문에는 `Closes #번호`를 넣어 합칠 때 자동으로 닫히게 한다. 이슈를 새로 만드는 것은 사용자에게 확인받은 뒤에
+  - 이슈 읽기: `gh api repos/HwangGwiMan/News-Aggregator/issues/{번호} --jq '.title, .body'` (목록은 `.../issues?state=open&labels=backend`). `gh issue view`/`gh issue list`는 GraphQL을 써서 클라우드 세션에서 막힐 수 있으므로 REST(`gh api`)를 쓴다
+  - `gh`가 없거나 로그인되어 있지 않으면 추측해서 진행하지 말고 사용자에게 이슈 본문을 붙여 달라고 한다
+- PR 본문은 `.github/pull_request_template.md`의 제목(요약 / 변경 내용 / 테스트 / 확인)을 따르고, "확인" 체크리스트는 실제로 한 것만 체크한다
 
 ## 환경
 - Windows 개발 환경 (Git, SourceTree 사용)
