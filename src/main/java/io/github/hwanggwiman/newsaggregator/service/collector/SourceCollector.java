@@ -2,6 +2,7 @@ package io.github.hwanggwiman.newsaggregator.service.collector;
 
 import io.github.hwanggwiman.newsaggregator.domain.Source;
 import io.github.hwanggwiman.newsaggregator.domain.SourceType;
+import io.github.hwanggwiman.newsaggregator.service.collector.adapter.AdapterException;
 import io.github.hwanggwiman.newsaggregator.service.collector.adapter.SourceAdapter;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.CacheValidators;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchOutcome;
@@ -84,7 +85,9 @@ public class SourceCollector {
     public CollectResult collect(Source source) {
         SourceAdapter adapter = adapters.get(source.getType());
         if (adapter == null) {
-            throw new IllegalStateException("지원하지 않는 소스 유형: " + source.getType());
+            // Adapter 단계의 실패로 본다. 등록 때 거부하므로(supports) DB를 직접 고쳐야 생기는 경우지만,
+            // Dispatcher가 last_error에 메시지를 그대로 남기는 예상한 실패로 두어 이유가 보이게 한다.
+            throw new AdapterException("이 소스 유형을 수집할 Adapter가 없음: " + source.getType());
         }
 
         RedirectCheck redirectCheck = RedirectCheck.NONE;

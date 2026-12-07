@@ -89,14 +89,14 @@ class CollectorAddressGuardIntegrationTest {
 
         Source rss = sourceRepository.findById(rssId).orElseThrow();
         assertThat(rss.getConsecutiveFailures()).isEqualTo(1);
-        assertThat(rss.getLastError()).contains("FetchException").contains("내부 주소라 요청하지 않음");
+        assertThat(rss.getLastError()).startsWith("가져오기 실패").contains("내부 주소라 요청하지 않음");
         // last_error는 GET /api/sources로 누구에게나 보인다
         assertNoResolvedAddress(rss.getLastError());
 
         // HTML은 robots.txt를 먼저 확인하므로 거기서 막힌다: "가져올 수 없음" = 전부 금지
         Source html = sourceRepository.findById(htmlId).orElseThrow();
         assertThat(html.getConsecutiveFailures()).isEqualTo(1);
-        assertThat(html.getLastError()).contains("RobotsDisallowedException").contains("내부 주소라 요청하지 않음");
+        assertThat(html.getLastError()).startsWith("robots.txt를 가져올 수 없어").contains("내부 주소라 요청하지 않음");
         assertNoResolvedAddress(html.getLastError());
     }
 

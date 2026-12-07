@@ -5,6 +5,9 @@ import io.github.hwanggwiman.newsaggregator.domain.CollectSettings;
 import io.github.hwanggwiman.newsaggregator.domain.Source;
 import io.github.hwanggwiman.newsaggregator.service.collector.CollectResult;
 import io.github.hwanggwiman.newsaggregator.service.collector.SourceCollector;
+import io.github.hwanggwiman.newsaggregator.service.collector.adapter.AdapterException;
+import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchException;
+import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.RobotsDisallowedException;
 import java.time.Clock;
 import java.util.List;
 import org.slf4j.Logger;
@@ -68,10 +71,36 @@ public class Dispatcher {
             log.debug("소스 수집 성공 (id={}): {}", source.getId(), result);
             return true;
         } catch (RuntimeException e) {
-            String error = e.getClass().getSimpleName() + ": " + e.getMessage();
-            log.warn("소스 수집 실패 (id={}, {}): {}", source.getId(), source.getName(), error);
+            String error = failureMessage(e);
+            if (isExpectedFailure(e)) {
+                // 상대 사이트·피드 문제다. 우리 버그가 아니므로 스택은 남기지 않는다.
+                log.warn("소스 수집 실패 (id={}, {}): {}", source.getId(), source.getName(), error);
+            } else {
+                // last_error에는 메시지를 넣지 않으므로, 원인은 여기(서버 로그)에서만 찾을 수 있다.
+                log.error("소스 수집 중 예상 못 한 오류 (id={}, {})", source.getId(), source.getName(), e);
+            }
             scheduleService.recordFailure(source.getId(), settings, clock.instant(), error);
             return false;
         }
+    }
+
+    /**
+     * last_error에 남길 문구. last_error는 인증 없는 GET /api/sources의 lastError로 누구에게나 보인다.
+     *
+     * <p>사용자용 메시지라고 정한 예외(허용 목록)만 메시지를 그대로 쓰고, 나머지는 고정 문구로 둔다.
+     * DB 예외 메시지에는 실행한 SQL과 넣으려던 행 전체가 들어가기 때문이다. 막을 예외를 고르는 방식은
+     * 새 예외가 생길 때 빠뜨리기 쉬워서 쓰지 않는다. 클래스 이름은 화면에 의미가 없어 앞에 붙이지 않는다.
+     */
+    static String failureMessage(RuntimeException e) {
+        if (isExpectedFailure(e)) {
+            return e.getMessage();
+        }
+        // 클래스 이름은 원인을 짐작하는 데 쓰이고 내부 정보는 아니므로 남긴다.
+        return "내부 오류로 수집 실패 (" + e.getClass().getSimpleName() + ")";
+    }
+
+    /** 소스 하나의 수집 실패로 정한 예외. 메시지는 만드는 곳에서 사용자용으로 다듬는다. */
+    private static boolean isExpectedFailure(RuntimeException e) {
+        return e instanceof FetchException || e instanceof AdapterException || e instanceof RobotsDisallowedException;
     }
 }

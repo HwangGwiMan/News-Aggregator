@@ -106,13 +106,14 @@ class DispatcherIntegrationTest {
 
         Source gone = sourceRepository.findById(goneId).orElseThrow();
         assertThat(gone.getConsecutiveFailures()).isEqualTo(1);
-        assertThat(gone.getLastError()).contains("FetchException").contains("HTTP 404");
+        // 사용자용 메시지 그대로, 앞에 클래스 이름 없이
+        assertThat(gone.getLastError()).isEqualTo("가져오기 실패 [" + server.url("/gone.xml") + "]: HTTP 404");
         // 실패 1회: 주기(30분) × 2
         assertThat(gone.getNextFetchAt()).isBetween(before.plus(minutes(60)), after.plus(minutes(60)));
 
         Source api = sourceRepository.findById(apiId).orElseThrow();
         assertThat(api.getConsecutiveFailures()).isEqualTo(1);
-        assertThat(api.getLastError()).contains("지원하지 않는 소스 유형");
+        assertThat(api.getLastError()).isEqualTo("이 소스 유형을 수집할 Adapter가 없음: API");
     }
 
     /** 다음 수집 시각을 지나간 것으로 바꿔, 주기를 기다리지 않고 다시 수집 대상이 되게 한다. */
@@ -282,7 +283,7 @@ class DispatcherIntegrationTest {
 
         Source source = sourceRepository.findById(id).orElseThrow();
         assertThat(source.getConsecutiveFailures()).isEqualTo(1);
-        assertThat(source.getLastError()).contains("AdapterException").contains("div.article-list > article");
+        assertThat(source.getLastError()).startsWith("기사 선택자에 맞는 요소가 없음").contains("div.article-list > article");
         assertThat(itemRepository.count()).isZero();
     }
 
@@ -313,6 +314,23 @@ class DispatcherIntegrationTest {
     }
 
     // ---- robots.txt ----
+
+    @Test
+    void unexpectedErrorIsRecordedWithoutInternalMessage() {
+        // 저장 단계에서 DB가 거부하게 만든다. Spring DB 예외 메시지에는 SQL과 넣으려던 행 전체가 들어간다.
+        jdbcTemplate.execute("alter table item add constraint test_reject_all check (false) not valid");
+        try {
+            Long id = save("RSS", SourceType.RSS, server.url("/feed.xml")).getId();
+
+            assertThat(dispatcher.dispatchDue()).isEqualTo(new DispatchResult(1, 0, 1));
+
+            // last_error는 GET /api/sources로 누구에게나 보이므로 고정 문구만 (원인은 서버 로그에)
+            assertThat(sourceRepository.findById(id).orElseThrow().getLastError())
+                    .isEqualTo("내부 오류로 수집 실패 (DataIntegrityViolationException)");
+        } finally {
+            jdbcTemplate.execute("alter table item drop constraint test_reject_all");
+        }
+    }
 
     private void robotsTxt(String content) {
         server.respond("/robots.txt", 200, "text/plain", content.getBytes(StandardCharsets.UTF_8));
@@ -352,7 +370,7 @@ class DispatcherIntegrationTest {
         assertThat(itemRepository.count()).isZero();
         // 등록한 주소가 아니라 옮겨 간 주소가 막혔다는 것을 알 수 있게
         assertThat(sourceRepository.findById(id).orElseThrow().getLastError())
-                .contains("RobotsDisallowedException")
+                .startsWith("리다이렉트된 주소(")
                 .contains("리다이렉트된 주소(" + server.url("/private/list") + ")")
                 .contains(server.url("/robots.txt"));
     }
@@ -372,7 +390,7 @@ class DispatcherIntegrationTest {
             assertThat(targetRequests).hasValue(0);
             // 어느 사이트의 규칙인지 알 수 있게 옮겨 간 쪽의 robots.txt 주소가 남는다
             assertThat(sourceRepository.findById(id).orElseThrow().getLastError())
-                    .contains("RobotsDisallowedException")
+                    .startsWith("리다이렉트된 주소(")
                     .contains(other.url("/robots.txt"));
         }
     }
@@ -433,7 +451,7 @@ class DispatcherIntegrationTest {
         Source source = sourceRepository.findById(id).orElseThrow();
         assertThat(source.getConsecutiveFailures()).isEqualTo(1);
         assertThat(source.getLastError())
-                .contains("RobotsDisallowedException")
+                .startsWith("robots.txt가 이 페이지 수집을 허용하지 않음")
                 .contains(server.url("/robots.txt"));
         // 자동으로 끄지 않는다: 사이트가 허용을 바꾸면 다음 수집에서 다시 된다.
         assertThat(source.isEnabled()).isTrue();
