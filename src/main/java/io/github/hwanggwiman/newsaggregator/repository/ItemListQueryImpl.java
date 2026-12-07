@@ -6,6 +6,7 @@ import io.github.hwanggwiman.newsaggregator.dto.SearchTerms;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.TypedQuery;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 
 /**
@@ -25,13 +26,22 @@ class ItemListQueryImpl implements ItemListQuery {
     }
 
     @Override
-    public List<ItemListRow> findPage(Long sourceId, SearchTerms search, ItemCursor after, int limit) {
+    public List<ItemListRow> findPage(
+            Long sourceId, Collection<Long> sourceIn, SearchTerms search, ItemCursor after, int limit) {
+        if (sourceIn != null && sourceIn.isEmpty()) {
+            // 빈 in ()은 SQL 문법 오류이고, 어차피 결과가 없다
+            return List.of();
+        }
         List<String> conditions = new ArrayList<>();
         List<String> patterns = search == null ? List.of() : search.likePatterns();
         if (sourceId != null) {
             // SQL에는 join한 source 쪽(s.id = ?)으로 나가지만, PostgreSQL이 join 조건으로 item.source_id = ?를 이끌어내
             // (source_id, display_at, id) 인덱스를 쓴다. (실행 계획으로 확인)
             conditions.add("i.source.id = :sourceId");
+        }
+        if (sourceIn != null) {
+            // 라벨 필터. 라벨 대신 소스 id 목록으로 받는 이유는 ItemQueryService.list 참고
+            conditions.add("i.source.id in :sourceIn");
         }
         for (int n = 0; n < patterns.size(); n++) {
             // 단어마다 (제목 or 요약), 단어끼리는 and. ilike는 PostgreSQL ILIKE로 나가고 pg_trgm GIN 인덱스를 쓴다(V5).
@@ -58,6 +68,9 @@ class ItemListQueryImpl implements ItemListQuery {
         TypedQuery<ItemListRow> query = em.createQuery(jpql, ItemListRow.class).setMaxResults(limit);
         if (sourceId != null) {
             query.setParameter("sourceId", sourceId);
+        }
+        if (sourceIn != null) {
+            query.setParameter("sourceIn", sourceIn);
         }
         for (int n = 0; n < patterns.size(); n++) {
             query.setParameter("q" + n, patterns.get(n));

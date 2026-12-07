@@ -56,7 +56,7 @@ class SourceConcurrentUpdateTest {
 
     @BeforeEach
     void setUp() {
-        id = sourceService.create(new SourceCreateRequest("원래 이름", SourceType.RSS, URL, null, null)).id();
+        id = sourceService.create(new SourceCreateRequest("원래 이름", SourceType.RSS, URL, null, null, null)).id();
     }
 
     @AfterEach
@@ -79,7 +79,7 @@ class SourceConcurrentUpdateTest {
         CountDownLatch updated = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         CompletableFuture<Void> api = holdInTransaction(
-                () -> sourceService.update(id, new SourceUpdateRequest("새 이름", null, null, null, null)), updated, release);
+                () -> sourceService.update(id, new SourceUpdateRequest("새 이름", null, null, null, null, null)), updated, release);
         LockWaits.await(updated);
 
         CompletableFuture<Void> dispatcher = CompletableFuture.runAsync(
@@ -103,7 +103,7 @@ class SourceConcurrentUpdateTest {
         LockWaits.await(recorded);
 
         CompletableFuture<Void> api = CompletableFuture.runAsync(
-                () -> sourceService.update(id, new SourceUpdateRequest("새 이름", null, null, null, null)));
+                () -> sourceService.update(id, new SourceUpdateRequest("새 이름", null, null, null, null, null)));
         LockWaits.awaitBlockedOnLock(jdbcTemplate);
         release.countDown();
         dispatcher.get(10, TimeUnit.SECONDS);
@@ -112,5 +112,28 @@ class SourceConcurrentUpdateTest {
         Source source = sourceRepository.findById(id).orElseThrow();
         assertThat(source.getName()).isEqualTo("새 이름");
         assertThat(source.getConsecutiveFailures()).isEqualTo(1);
+    }
+
+    @Test
+    void labelChangeWaitsForDispatcherRecordAndKeepsIt() throws Exception {
+        // 라벨만 바꿔도 수정 시각을 갱신하려고 source 행 전체를 UPDATE한다(BaseTimeEntity.touch).
+        // 잠그지 않으면 Dispatcher가 먼저 커밋한 실패 기록을 옛 값으로 덮는다.
+        CountDownLatch recorded = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CompletableFuture<Void> dispatcher = holdInTransaction(
+                () -> scheduleService.recordFailure(id, new CollectSettings(URL, null), Instant.now(), "HTTP 500"), recorded, release);
+        LockWaits.await(recorded);
+
+        CompletableFuture<Void> api = CompletableFuture.runAsync(() -> sourceService.update(id,
+                new SourceUpdateRequest(null, null, null, null, null, java.util.List.of("경제"))));
+        LockWaits.awaitBlockedOnLock(jdbcTemplate);
+        release.countDown();
+        dispatcher.get(10, TimeUnit.SECONDS);
+        api.get(10, TimeUnit.SECONDS);
+
+        assertThat(sourceService.find(id).labels()).containsExactly("경제");
+        Source source = sourceRepository.findById(id).orElseThrow();
+        assertThat(source.getConsecutiveFailures()).isEqualTo(1);
+        assertThat(source.getLastError()).isEqualTo("HTTP 500");
     }
 }

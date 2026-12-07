@@ -18,7 +18,8 @@ Content-Type: application/json
   "name": "내 피드",
   "type": "RSS",
   "url": "https://example.com/rss.xml",
-  "fetchIntervalMinutes": 30
+  "fetchIntervalMinutes": 30,
+  "labels": ["경제", "국내"]
 }
 
 ### 전체 목록
@@ -49,6 +50,26 @@ Content-Type: application/json
 
 {
   "url": "https://example.com/new-rss.xml"
+}
+
+### 라벨 바꾸기: 목록 전체를 바꾼다 ([]이면 모두 지움, 필드를 빼면 그대로). 이미 모은 기사에도 바로 적용
+# 앞뒤 공백은 지우고 같은 이름은 하나로. 1~30자, 소스당 10개, 대소문자 구분("AI"와 "ai"는 다름)
+PATCH {{host}}/api/sources/1
+Content-Type: application/json
+
+{
+  "labels": ["경제", "공공"]
+}
+
+### 라벨 목록: 이름순, 라벨마다 붙은 소스 수(꺼진 소스 포함)
+GET {{host}}/api/labels
+
+### 오류 예시: 31자 라벨, 빈 라벨 → 400, errors에 labels (문제마다 하나씩)
+PATCH {{host}}/api/sources/1
+Content-Type: application/json
+
+{
+  "labels": ["가나다라마바사아자차카타파하가나다라마바사아자차카타파하가나다", " "]
 }
 
 ### 지금 수집 → 202 Accepted. nextFetchAt이 지금으로 당겨지고 1분 안에 수집된다

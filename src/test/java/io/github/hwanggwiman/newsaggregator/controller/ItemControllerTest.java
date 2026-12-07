@@ -53,7 +53,7 @@ class ItemControllerTest {
         assertThat(result).bodyJson().extractingPath("$.status").isEqualTo(400);
         assertThat(result).bodyJson().extractingPath("$.errors[*].field").asArray()
                 .containsExactlyInAnyOrder((Object[]) fields);
-        verify(service, never()).list(any(), any(), any(), anyInt());
+        verify(service, never()).list(any(), any(), any(), any(), anyInt());
     }
 
     @Test
@@ -62,7 +62,7 @@ class ItemControllerTest {
         ItemResponse item = new ItemResponse(
                 7L, "제목", "https://example.com/a", "요약", null, null, collected, collected,
                 new ItemResponse.SourceRef(3L, "뉴스"));
-        given(service.list(null, null, null, ItemQueryService.DEFAULT_PAGE_SIZE))
+        given(service.list(null, null, null, null, ItemQueryService.DEFAULT_PAGE_SIZE))
                 .willReturn(new ItemPageResponse(List.of(item), "NEXT"));
 
         MvcTestResult result = getItems("");
@@ -83,43 +83,78 @@ class ItemControllerTest {
     @Test
     void passesSourceIdCursorAndSize() {
         ItemCursor cursor = new ItemCursor(Instant.parse("2026-12-04T01:00:00.5Z"), 42L);
-        given(service.list(3L, null, cursor, 50)).willReturn(new ItemPageResponse(List.of(), null));
+        given(service.list(3L, null, null, cursor, 50)).willReturn(new ItemPageResponse(List.of(), null));
 
         MvcTestResult result = getItems("?sourceId=3&cursor=" + cursor.encode() + "&size=50");
 
         assertThat(result).hasStatusOk();
         assertThat(result).bodyJson().extractingPath("$.items").asArray().isEmpty();
         assertThat(result).bodyJson().extractingPath("$.nextCursor").isNull();
-        verify(service).list(3L, null, cursor, 50);
+        verify(service).list(3L, null, null, cursor, 50);
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"?cursor=", "?size=", "?cursor=&size=", "?q="})
     void emptyValuesMeanDefaults(String query) {
-        given(service.list(null, null, null, ItemQueryService.DEFAULT_PAGE_SIZE))
+        given(service.list(null, null, null, null, ItemQueryService.DEFAULT_PAGE_SIZE))
                 .willReturn(new ItemPageResponse(List.of(), null));
 
         assertThat(getItems(query)).hasStatusOk();
-        verify(service).list(null, null, null, ItemQueryService.DEFAULT_PAGE_SIZE);
+        verify(service).list(null, null, null, null, ItemQueryService.DEFAULT_PAGE_SIZE);
     }
 
     @Test
     void passesSearchTerms() {
         SearchTerms terms = new SearchTerms(List.of("경제", "성장"));
-        given(service.list(null, terms, null, ItemQueryService.DEFAULT_PAGE_SIZE))
+        given(service.list(null, null, terms, null, ItemQueryService.DEFAULT_PAGE_SIZE))
                 .willReturn(new ItemPageResponse(List.of(), null));
 
         assertThat(search(" 경제  성장 ")).hasStatusOk();
-        verify(service).list(null, terms, null, ItemQueryService.DEFAULT_PAGE_SIZE);
+        verify(service).list(null, null, terms, null, ItemQueryService.DEFAULT_PAGE_SIZE);
     }
 
     @Test
     void blankSearchQueryMeansNoSearch() {
-        given(service.list(null, null, null, ItemQueryService.DEFAULT_PAGE_SIZE))
+        given(service.list(null, null, null, null, ItemQueryService.DEFAULT_PAGE_SIZE))
                 .willReturn(new ItemPageResponse(List.of(), null));
 
         assertThat(search("   ")).hasStatusOk();
-        verify(service).list(null, null, null, ItemQueryService.DEFAULT_PAGE_SIZE);
+        verify(service).list(null, null, null, null, ItemQueryService.DEFAULT_PAGE_SIZE);
+    }
+
+    @Test
+    void passesNormalizedLabel() {
+        given(service.list(null, "국내 경제", null, null, ItemQueryService.DEFAULT_PAGE_SIZE))
+                .willReturn(new ItemPageResponse(List.of(), null));
+
+        // 소스에 저장할 때와 같이 정리해서 찾는다 (앞뒤 공백, 안쪽 여러 공백)
+        assertThat(mvc.get().uri("/api/items").param("label", " 국내\u3000 경제 ").exchange()).hasStatusOk();
+        verify(service).list(null, "국내 경제", null, null, ItemQueryService.DEFAULT_PAGE_SIZE);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "   "})
+    void blankLabelMeansNoFilter(String label) {
+        given(service.list(null, null, null, null, ItemQueryService.DEFAULT_PAGE_SIZE))
+                .willReturn(new ItemPageResponse(List.of(), null));
+
+        assertThat(mvc.get().uri("/api/items").param("label", label).exchange()).hasStatusOk();
+        verify(service).list(null, null, null, null, ItemQueryService.DEFAULT_PAGE_SIZE);
+    }
+
+    /** 저장될 수 없는 라벨은 찾을 것도 없지만, 빈 목록 대신 400으로 잘못 보낸 것을 알려 준다. */
+    @ParameterizedTest
+    @ValueSource(strings = {"경제\u0000", "\u0007"})
+    void rejectsLabelWithControlCharacters(String label) {
+        assertInvalidFields(mvc.get().uri("/api/items").param("label", label).exchange(), "label");
+    }
+
+    @Test
+    void rejectsTooLongLabel() {
+        MvcTestResult result = mvc.get().uri("/api/items").param("label", "가".repeat(31)).exchange();
+
+        assertInvalidFields(result, "label");
+        assertThat(result).bodyJson().extractingPath("$.errors[0].message").asString().contains("30자");
     }
 
     static List<String> overLimitQueries() {
@@ -138,10 +173,10 @@ class ItemControllerTest {
     @ParameterizedTest
     @ValueSource(strings = {"1", "100"})
     void acceptsSizeAtBounds(String size) {
-        given(service.list(any(), any(), any(), anyInt())).willReturn(new ItemPageResponse(List.of(), null));
+        given(service.list(any(), any(), any(), any(), anyInt())).willReturn(new ItemPageResponse(List.of(), null));
 
         assertThat(getItems("?size=" + size)).hasStatusOk();
-        verify(service).list(null, null, null, Integer.parseInt(size));
+        verify(service).list(null, null, null, null, Integer.parseInt(size));
     }
 
     @ParameterizedTest

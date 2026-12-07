@@ -3,12 +3,14 @@ package io.github.hwanggwiman.newsaggregator.service.source;
 import io.github.hwanggwiman.newsaggregator.domain.HtmlSelectors;
 import io.github.hwanggwiman.newsaggregator.domain.Source;
 import io.github.hwanggwiman.newsaggregator.domain.SourceType;
+import io.github.hwanggwiman.newsaggregator.dto.LabelResponse;
 import io.github.hwanggwiman.newsaggregator.dto.SourceCreateRequest;
 import io.github.hwanggwiman.newsaggregator.dto.SourceResponse;
 import io.github.hwanggwiman.newsaggregator.dto.SourceUpdateRequest;
 import io.github.hwanggwiman.newsaggregator.repository.SourceRepository;
 import io.github.hwanggwiman.newsaggregator.service.collector.SourceCollector;
 import java.time.Clock;
+import java.util.Comparator;
 import java.util.List;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -49,6 +51,13 @@ public class SourceService {
         return SourceResponse.from(sourceRepository.findById(id).orElseThrow(() -> new SourceNotFoundException(id)));
     }
 
+    /** 라벨과 그 라벨이 붙은 소스 수. 이름순(Java 문자열 순서, SourceResponse.labels와 같은 순서). */
+    public List<LabelResponse> findLabels() {
+        return sourceRepository.countSourcesByLabel().stream()
+                .sorted(Comparator.comparing(LabelResponse::name))
+                .toList();
+    }
+
     @Transactional
     public SourceResponse create(SourceCreateRequest request) {
         // 수집할 수 없는 유형은 등록해 봐야 매번 실패만 쌓이므로 미리 거른다. Adapter가 생기면 자동으로 허용된다.
@@ -66,6 +75,9 @@ public class SourceService {
         Source source = new Source(request.name().strip(), request.type(), url, selectors);
         if (request.fetchIntervalMinutes() != null) {
             source.changeFetchInterval(request.fetchIntervalMinutes());
+        }
+        if (request.labels() != null) {
+            source.changeLabels(request.labels(), clock.instant());
         }
         // id가 IDENTITY라 save() 순간에 INSERT가 나간다. 그래서 중복 예외도 save()에서 난다.
         translateUrlConflict(() -> sourceRepository.saveAndFlush(source), url);
@@ -96,6 +108,10 @@ public class SourceService {
         }
         if (request.fetchIntervalMinutes() != null) {
             source.changeFetchInterval(request.fetchIntervalMinutes());
+        }
+        if (request.labels() != null) {
+            // 라벨은 수집 설정이 아니므로 URL·선택자와 달리 수집 상태(조건부 요청 값, 다음 수집 시각)를 건드리지 않는다.
+            source.changeLabels(request.labels(), clock.instant());
         }
         if (request.enabled() != null) {
             if (request.enabled()) {

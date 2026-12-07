@@ -1,19 +1,26 @@
 package io.github.hwanggwiman.newsaggregator.domain;
 
+import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
+import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
 import jakarta.persistence.Table;
 import java.net.IDN;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.hibernate.annotations.Generated;
@@ -92,6 +99,18 @@ public class Source extends BaseTimeEntity {
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "html_selectors")
     private HtmlSelectors htmlSelectors;
+
+    /**
+     * 사용자가 붙인 라벨 (Flyway V7 source_label). 기사는 소스를 통해 라벨을 따라간다.
+     *
+     * <p>@ElementCollection: 이름 말고 속성이 없는 값이라 엔티티로 만들지 않고 소스에 딸린 값 집합으로 둔다.
+     * 기본이 지연 로딩이라 목록 조회는 SourceRepository.findAllByOrderByIdAsc가 함께 읽는다(N+1 방지).
+     * 수집 설정이 아니므로 CollectSettings에 넣지 않는다 (바꿔도 다시 수집하지 않음).
+     */
+    @ElementCollection
+    @CollectionTable(name = "source_label", joinColumns = @JoinColumn(name = "source_id"))
+    @Column(name = "label", nullable = false, length = SourceLabels.MAX_LENGTH)
+    private Set<String> labels = new HashSet<>();
 
     /** JPA 전용. Hibernate가 DB에서 읽은 값으로 객체를 만들 때 쓴다. */
     protected Source() {
@@ -230,6 +249,27 @@ public class Source extends BaseTimeEntity {
         this.nextFetchAt = now;
     }
 
+    /**
+     * 라벨 전체를 바꾼다 (정리·검사는 SourceLabels). 같은 집합이면 아무것도 바꾸지 않는다.
+     *
+     * <p>clear() 후 addAll()로 바꾸지 않고 빠진 것만 지우고 새것만 더한다. 컬렉션을 통째로 비우면 Hibernate가
+     * 전부 지우고 다시 넣을 수 있어서, 바뀐 행만 DELETE/INSERT 되게 한다.
+     *
+     * <p>라벨은 source 행의 컬럼이 아니라서 행을 직접 "바뀜"으로 표시해야 수정 시각(updatedAt)이 갱신된다(touch).
+     *
+     * @return 바뀌었으면 true
+     */
+    public boolean changeLabels(Collection<String> labels, Instant now) {
+        Set<String> next = SourceLabels.require(Objects.requireNonNull(labels, "labels"));
+        if (next.equals(this.labels)) {
+            return false;
+        }
+        this.labels.retainAll(next);
+        this.labels.addAll(next);
+        touch(now);
+        return true;
+    }
+
     /** 지금 설정으로 수집하면 결과가 어떤 설정의 것인지. 결과를 기록할 때 설정이 바뀌었는지 비교하는 데 쓴다. */
     public CollectSettings collectSettings() {
         return new CollectSettings(url, htmlSelectors);
@@ -351,6 +391,11 @@ public class Source extends BaseTimeEntity {
 
     public String getLastModified() {
         return lastModified;
+    }
+
+    /** 이름순(Java 문자열 순서). DB 정렬 규칙(collation)에 따라 순서가 달라지지 않게 Java에서 정렬한다. */
+    public List<String> getLabels() {
+        return labels.stream().sorted().toList();
     }
 
     public HtmlSelectors getHtmlSelectors() {

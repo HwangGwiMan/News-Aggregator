@@ -26,11 +26,12 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 각 단계는 인터페이스로 분리해서 독립적으로 테스트할 수 있게 유지한다.
 
 ## 현재 상태
-- 동작하는 것: 수집 파이프라인 전 단계(RSS/Atom·HTML 수집, 자동 수집, 조건부 요청, robots.txt 확인, 외부 요청 주소 제한), 기사 목록·검색 API, 소스 관리 API(HTML 선택자 미리보기 포함). 기능별 규칙과 결정은 아래 "도메인 결정 사항", 코드 위치는 "구조"
+- 동작하는 것: 수집 파이프라인 전 단계(RSS/Atom·HTML 수집, 자동 수집, 조건부 요청, robots.txt 확인, 외부 요청 주소 제한), 기사 목록·검색 API(라벨 필터 포함), 소스 관리 API(HTML 선택자 미리보기, 라벨 포함). 기능별 규칙과 결정은 아래 "도메인 결정 사항", 코드 위치는 "구조"
 - 이력(언제 무엇을 왜 바꿨나)은 git 커밋과 PR이 원본이다 (`git log --oneline`, squash merge라 기능 하나 = 커밋 하나)
 - 작업 요약과 배운 점: **`docs/worklog.md`**
 - 다음 작업은 **GitHub Issues**로 관리 (라벨 `backend`/`frontend`, 계획은 이슈 본문). 백엔드 쪽 현재 순서:
-  1. #53 소스 라벨 API (화면은 #54, 프론트엔드 세션)
+  1. #56 입력의 NUL 문자가 500이 됨 (소스 이름, 검색어, HTML 선택자)
+  - 소스 라벨 화면은 #54 (프론트엔드 세션)
   - #30 CI의 남은 부분(프론트엔드 서식·린트 검사)은 프론트엔드 세션 몫 (아래 "CI")
   - #28 운영 준비 (배포 방식·SPA fallback·API 인증은 프론트엔드 세션과 함께 결정)
 - 프론트엔드(Vue 3)는 별도 세션에서 진행 (아래 "프론트엔드 작업" 참고)
@@ -167,8 +168,20 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 수정은 PATCH, 보낸 필드만 바꿈(null = 그대로). URL을 바꾸면 `etag`/`last_modified`/실패 기록 초기화 + 바로 수집 대상. 같은 URL이면 아무것도 안 바뀜
     - `html`을 보내면 설정 **전체**를 바꿈(일부 필드만 바꾸면 null이 "그대로"인지 "지움"인지 모호). 바뀌면 URL 변경과 같이 초기화 + 바로 수집 대상 — 조건부 요청 값이 남으면 페이지가 바뀌지 않는 동안 304를 받아 새 선택자가 적용되지 않기 때문. HTML이 아닌 소스에 보내면 400(`HtmlSelectorsNotAllowedException`, `errors`에 `html`)
   - 삭제는 제공하지 않음: 기사(`item.source_id` FK)가 참조하므로 `enabled=false`로 끈다
+  - **라벨** (`domain/SourceLabels`, Flyway V7 `source_label`): 사용자가 소스에 붙이는 주제 이름. 기사는 소스를 통해 라벨을 따라간다
+    - 저장: `Source`의 `@ElementCollection Set<String> labels` ↔ 표 `source_label(source_id, label)`(기본 키 둘 다, `label` 인덱스, 소스를 지우면 함께 지움). 이름 말고 속성이 없어 라벨 엔티티를 두지 않음(아무 소스도 안 쓰는 라벨을 치울 일이 없다)
+    - **기사에는 저장하지 않는다**: 라벨을 바꾸면 이미 모은 기사에도 바로 적용되고, 수집 파이프라인·기사 삭제(#34 메모)와 얽히지 않음. 한계: 같은 기사를 두 소스가 가져오면 먼저 저장한 소스의 라벨만 따라간다(중복 판별이 전역)
+    - 규칙: 유니코드 공백을 하나로 줄이고 앞뒤를 지운 뒤 1~30자(코드 포인트, DB `varchar(30)`과 같은 단위), 소스당 10개(같은 이름을 하나로 친 뒤), 제어 문자 금지(NUL은 PostgreSQL이 받지 않아 400이 아니라 500이 됨). **대소문자 구분**("AI"와 "ai"는 다름. 화면에서 기존 이름을 고르게 해서 줄임)
+    - 요청 검증(`@SourceLabelsFormat`)과 엔티티(`Source.changeLabels`)가 같은 `SourceLabels` 함수를 쓴다. 어기면 400(`errors`에 `labels`, 문제마다 한 번씩)
+    - 오류 메시지에 입력한 라벨이 들어가므로 `MessageTemplates.literal`로 `{`·`}`·`$`·`\`를 이스케이프한다. 검증 메시지는 템플릿이라 그대로 두면 `{키}`가 메시지 번들 값으로 바뀐다(`${식}`은 기본 설정에선 그대로지만 설정에 따라 EL로 해석)
+    - 등록 `labels`는 선택(생략 = 없음). PATCH `labels`는 **전체를 바꿈**(null = 그대로, `[]` = 모두 지움. `html`과 같은 이유). 응답 `labels`는 이름순, 없으면 `[]`
+    - 라벨은 수집 설정이 아니다: `CollectSettings`에 넣지 않고, 바꿔도 조건부 요청 값·실패 기록·다음 수집 시각을 건드리지 않음. 같은 라벨이면 아무것도 바뀌지 않음
+    - 바꿀 때 컬렉션을 비우고 다시 넣지 않고 `retainAll` + `addAll`로 바뀐 행만 지우고 넣는다(Hibernate는 `clear()`하면 행을 모두 지우고 다시 넣음)
+    - **라벨만 바꿔도 `updated_at`을 바꾼다** (`BaseTimeEntity.touch`): JPA Auditing은 엔티티 행이 UPDATE될 때만(`@PreUpdate`) 시각을 바꾸는데, 컬렉션만 바뀌면 컬렉션 표만 고치고 `source` 행은 UPDATE하지 않기 때문
+    - 목록(`GET /api/sources`)은 `@EntityGraph(attributePaths = "labels")`로 라벨을 join해 한 쿼리로 읽음 (없으면 소스마다 라벨 쿼리, N+1)
+    - 라벨 목록 `GET /api/labels`(`LabelController`): `[{name, sourceCount}]` 이름순(Java에서 정렬. DB 정렬 규칙(collation)에 맡기지 않음), 꺼진 소스도 센다. 화면의 필터 칩·입력 제안용. 만들고 고치는 것은 소스 API로
   - 지금 수집(`fetch-now`)은 `next_fetch_at = now`로 당기기만 함 (202). 요청 안에서 직접 수집하지 않아 "한 소스는 한 곳에서만 수집"이 유지됨
-  - **동시 수정**: `Source`를 고치는 트랜잭션(API 수정, Dispatcher 결과 기록)은 모두 `SourceRepository.findByIdForUpdate`(FOR UPDATE)로 읽는다. Hibernate는 모든 컬럼을 UPDATE하므로 잠그지 않으면 나중 커밋이 먼저 커밋한 변경을 덮어씀(lost update)
+  - **동시 수정**: `Source`를 고치는 트랜잭션(API 수정, Dispatcher 결과 기록)은 모두 `SourceRepository.findByIdForUpdate`(FOR UPDATE)로 읽는다. Hibernate는 모든 컬럼을 UPDATE하므로 잠그지 않으면 나중 커밋이 먼저 커밋한 변경을 덮어씀(lost update). 라벨 수정도 같은 트랜잭션이라 Dispatcher 결과 기록과 서로 덮지 않음
   - Dispatcher 결과 기록 시 수집할 때의 설정(`domain/CollectSettings` = URL + HTML 선택자)과 현재 설정이 다르면(수집 중 API로 변경) 성공/실패 모두 기록하지 않음. 새 설정은 이미 바로 수집 대상
 - HTML 선택자 미리보기 (`POST /api/sources/html-preview`, `service/collector/HtmlPreviewService`):
   - 본문 `{url, html}`. 검증은 등록과 같음(`@HttpUrl`, `HtmlSelectorsDto`), URL도 등록처럼 공백 제거 + 한글 도메인 punycode로 바꿔 요청. 성공은 `200`
@@ -186,7 +199,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
     - 본문(ProblemDetail)이 있는 502라 화면은 Vite 프록시의 "서버 연결 불가" 502와 Content-Type으로 구분할 수 있음
   - 요청 안에서 외부 HTTP를 기다림(robots.txt + 페이지, 각각 최대 연결 5초 + 읽기 10초). DB를 쓰지 않으므로 트랜잭션 없음. 저장하지 않으므로 "한 소스는 한 곳에서만 수집"과 충돌하지 않음
   - 인증이 없어 누구나 부를 수 있음: 주소 제한·크기 제한·원문 미반환으로 줄이고, 속도 제한은 API 인증과 함께 정함 (#28)
-- 기사 목록 조회 (`GET /api/items?sourceId=&q=&cursor=&size=`, `ItemController` → `ItemQueryService` → `ItemRepository.findPage`):
+- 기사 목록 조회 (`GET /api/items?sourceId=&label=&q=&cursor=&size=`, `ItemController` → `ItemQueryService` → `ItemRepository.findPage`):
   - 정렬: **표시 시각(`item.display_at`) 내림차순, 같으면 `id` 내림차순**. 한 수집분은 `created_at`이 같아 동률이 흔하므로 `id`가 필수
   - 표시 시각 = `coalesce(published_at, created_at)`. DB 생성 컬럼(Flyway V4, `STORED`)으로 규칙을 한 곳에 둔다. 엔티티에서는 `@Generated` 읽기 전용
     - PostgreSQL 18은 생성 컬럼 기본이 `VIRTUAL`이고 VIRTUAL에는 인덱스를 못 건다. 그래서 `STORED`를 명시
@@ -208,6 +221,13 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
     - 인덱스(V5, `pg_trgm` 확장): `title`, `summary`에 각각 GIN `gin_trgm_ops` (조건이 OR라 컬럼별 인덱스를 BitmapOr로 합쳐 씀). JPQL은 `ilike`를 써야 함 — `lower(..) like`는 인덱스를 못 씀
     - 한계: **2글자 이하 검색어는 trigram이 없어 인덱스를 못 쓰고 전체를 읽음** (20만 건에서 약 70ms, 3글자 이상은 1ms 미만). 개인 프로젝트 규모라 받아들이고, 느려지면 `pg_bigm`(2글자 단위, 공식 이미지에 없어 직접 빌드 필요)을 검토
     - 검색어를 바꾸면 커서는 처음부터(클라이언트가 `cursor` 없이 요청)
+  - 라벨 `label`: 그 라벨이 붙은 소스(꺼진 소스 포함)의 기사. `sourceId`, `q`와는 AND. 하나만 받음(여러 개면 AND/OR가 모호)
+    - 소스에 저장할 때와 같이 정리(`SourceLabels.normalize`)해서 찾는다. 비었거나 공백뿐이면 조건 없음, 없는 라벨은 빈 목록, 저장될 수 없는 값(31자 이상, 제어 문자)은 400(`errors`에 `label`, `@LabelFormat`)
+    - **두 번에 나눠 찾는다**: 라벨 → 소스 id 목록(`SourceRepository.findIdsByLabel`), 그다음 기사를 `source_id in (...)`으로. 없으면 기사 쿼리를 하지 않음
+      - 기사 쿼리 안에서 `exists (select 1 from source_label ...)`로 거르면 플래너가 "라벨 하나 ≈ 소스 하나 ≈ 기사의 1/소스 수"로 어림하고 최신순 인덱스를 따라 읽는다. 그 라벨의 소스 기사가 적거나 오래됐으면 기사 전체를 읽음 — 20만 건·소스 50개에서 약 80ms, 없는 라벨 약 50ms
+      - id를 넘기면 소스별 통계로 고른다: 기사가 적은 소스는 `(source_id, display_at, id)` 인덱스 + 정렬(0.1ms), 많으면 최신순 인덱스(0.1ms). 쿼리가 하나 늘지만 `source_label` 인덱스 조회라 무시할 만함
+      - 라벨 + 결과 없는 2글자 검색은 약 70ms (2글자 검색의 기존 한계와 같음)
+    - 응답 `ItemResponse`에는 라벨을 싣지 않는다: 화면이 불러오는 소스 목록으로 소스 id → 라벨을 잇는다(기사마다 라벨을 싣지 않음)
   - 화면 규칙: `summary`/`title`은 일반 텍스트이므로 Vue에서 `{{ }}`로만 출력하고 `v-html`은 쓰지 않는다. 원문 링크는 `rel="noopener noreferrer"`
 - 현재 시각이 필요한 코드는 `Instant.now()` 대신 `Clock` 빈(`config/ClockConfig`)을 주입받는다 (테스트에서 `Clock.fixed`로 고정)
   - `Clock` 빈은 **마이크로초 단위**(`ClockConfig.systemMicros()`): PostgreSQL `timestamptz` 정밀도와 맞춰 저장 직후 응답과 다시 읽은 값이 같게 함
@@ -249,7 +269,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 ## 구조
 - 기본 패키지: `io.github.hwanggwiman.newsaggregator`
 - **계층별 패키지 구조** (기본 패키지 아래):
-  - `controller`: HTTP 요청/응답 처리 (`SourceController`, `ItemController`, 공통 오류 처리 `ApiExceptionHandler`)
+  - `controller`: HTTP 요청/응답 처리 (`SourceController`, `ItemController`, `LabelController`, 공통 오류 처리 `ApiExceptionHandler`)
   - `service`: 비즈니스 로직, 트랜잭션 경계 (루트: 기사 조회 `ItemQueryService`)
     - `service/source`: 소스 관리 (`SourceService`, 서비스 예외)
     - `service/collector`: 수집 파이프라인. 단계별 하위 패키지로 나눈다
@@ -261,8 +281,8 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
       - 루트: 단계를 잇는 `SourceCollector`, `CollectResult`, 저장 없이 단계를 거치는 선택자 미리보기 `HtmlPreviewService`
       - `dispatcher`: Dispatcher 단계 (`Dispatcher`, `SourceScheduleService`, `DispatchResult`)
   - `repository`: Spring Data JPA 리포지토리. 쿼리를 직접 조립해야 하면 조각 인터페이스 + `~Impl` 구현 (`ItemListQuery`/`ItemListQueryImpl`)
-  - `domain`: JPA 엔티티와 엔티티가 쓰는 값 record (`HtmlSelectors`, `CollectSettings`)
-  - `dto`: 요청/응답 등 계층 간 전달 객체 (값 객체 `ItemCursor`, `SearchTerms` 포함). `dto/validation`: 직접 만든 검증 어노테이션(`@HttpUrl`, `@ItemCursorFormat`, `@SearchQueryFormat`, `@CssSelector`, `@TimeZoneId`, 클래스 수준 `@HtmlSelectorsMatchType`)
+  - `domain`: JPA 엔티티와 엔티티가 쓰는 값 record (`HtmlSelectors`, `CollectSettings`), 요청 검증과 엔티티가 함께 쓰는 규칙(`SourceLabels`)
+  - `dto`: 요청/응답 등 계층 간 전달 객체 (값 객체 `ItemCursor`, `SearchTerms` 포함). `dto/validation`: 직접 만든 검증 어노테이션(`@HttpUrl`, `@ItemCursorFormat`, `@SearchQueryFormat`, `@CssSelector`, `@TimeZoneId`, `@SourceLabelsFormat`, `@LabelFormat`, 클래스 수준 `@HtmlSelectorsMatchType`. 입력이 섞인 메시지는 `MessageTemplates.literal`)
   - `config`: 설정 클래스. 설정값은 `@ConfigurationProperties` record로 두고 `@ConfigurationPropertiesScan`이 등록
 - 마이그레이션: `src/main/resources/db/migration/V{번호}__{설명}.sql`
 - 문서: `docs/worklog.md`(작업 기록과 배운 점. 백엔드/프론트엔드 절을 각 세션이 따로 고침)

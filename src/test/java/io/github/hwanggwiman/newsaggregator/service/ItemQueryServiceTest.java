@@ -54,7 +54,7 @@ class ItemQueryServiceTest {
         long noPublishedAt = insert(news, "발행 시각 없음", null, T0.plusSeconds(60));
         long latest = insert(news, "최신 기사", T0.plusSeconds(120), T0.plusSeconds(180));
 
-        ItemPageResponse page = service.list(null, null, null, 20);
+        ItemPageResponse page = service.list(null, null, null, null, 20);
 
         assertThat(page.items()).extracting(ItemResponse::id).containsExactly(latest, noPublishedAt, oldButCollectedLate);
         ItemResponse fallback = page.items().get(1);
@@ -70,7 +70,7 @@ class ItemQueryServiceTest {
         long second = insert(news, "b", null, T0);
         long third = insert(news, "c", null, T0);
 
-        assertThat(service.list(null, null, null, 20).items())
+        assertThat(service.list(null, null, null, null, 20).items())
                 .extracting(ItemResponse::id).containsExactly(third, second, first);
     }
 
@@ -78,7 +78,7 @@ class ItemQueryServiceTest {
     void returnsSourceIdAndName() {
         insert(blog, "블로그 글", T0, T0);
 
-        ItemResponse item = service.list(null, null, null, 20).items().getFirst();
+        ItemResponse item = service.list(null, null, null, null, 20).items().getFirst();
 
         assertThat(item.source()).isEqualTo(new ItemResponse.SourceRef(blog.getId(), "블로그"));
         assertThat(item.title()).isEqualTo("블로그 글");
@@ -96,7 +96,7 @@ class ItemQueryServiceTest {
         List<Long> seen = readAll(null, 2);
 
         assertThat(seen).containsExactlyInAnyOrderElementsOf(expected).doesNotHaveDuplicates();
-        assertThat(seen).isEqualTo(service.list(null, null, null, 100).items().stream().map(ItemResponse::id).toList());
+        assertThat(seen).isEqualTo(service.list(null, null, null, null, 100).items().stream().map(ItemResponse::id).toList());
     }
 
     @Test
@@ -105,7 +105,7 @@ class ItemQueryServiceTest {
         for (int i = 0; i < 5; i++) {
             existing.add(insert(news, "기사" + i, T0.plusSeconds(i * 60L), T0.plusSeconds(i * 60L)));
         }
-        ItemPageResponse first = service.list(null, null, null, 2);
+        ItemPageResponse first = service.list(null, null, null, null, 2);
 
         // 첫 페이지를 본 뒤 최신 기사가 들어온다. offset 방식이면 다음 페이지에 앞 페이지 기사가 또 나온다.
         insert(news, "새 기사", T0.plusSeconds(3600), T0.plusSeconds(3600));
@@ -114,7 +114,7 @@ class ItemQueryServiceTest {
         List<Long> seen = new ArrayList<>(first.items().stream().map(ItemResponse::id).toList());
         String cursor = first.nextCursor();
         while (cursor != null) {
-            ItemPageResponse page = service.list(null, null, ItemCursor.decode(cursor), 2);
+            ItemPageResponse page = service.list(null, null, null, ItemCursor.decode(cursor), 2);
             page.items().forEach(item -> seen.add(item.id()));
             cursor = page.nextCursor();
         }
@@ -137,7 +137,7 @@ class ItemQueryServiceTest {
     void unknownSourceGivesEmptyPage() {
         insert(news, "기사", T0, T0);
 
-        ItemPageResponse page = service.list(Long.MAX_VALUE, null, null, 20);
+        ItemPageResponse page = service.list(Long.MAX_VALUE, null, null, null, 20);
 
         assertThat(page.items()).isEmpty();
         assertThat(page.nextCursor()).isNull();
@@ -148,7 +148,7 @@ class ItemQueryServiceTest {
         insert(news, "a", T0, T0);
         insert(news, "b", T0.plusSeconds(1), T0);
 
-        ItemPageResponse page = service.list(null, null, null, 2);
+        ItemPageResponse page = service.list(null, null, null, null, 2);
 
         // 하나 더 읽어 봐서 없으면 끝이다. 빈 다음 페이지를 한 번 더 요청하게 만들지 않는다.
         assertThat(page.items()).hasSize(2);
@@ -159,7 +159,7 @@ class ItemQueryServiceTest {
 
     /** 검색 결과의 제목들 (한 페이지에 다 들어오게). */
     private List<String> searchTitles(String query) {
-        return service.list(null, SearchTerms.parse(query), null, 100).items().stream().map(ItemResponse::title).toList();
+        return service.list(null, null, SearchTerms.parse(query), null, 100).items().stream().map(ItemResponse::title).toList();
     }
 
     @Test
@@ -224,15 +224,99 @@ class ItemQueryServiceTest {
         assertThat(readAll(news.getId(), SearchTerms.parse("반도체"), 2)).containsExactlyElementsOf(expected.reversed());
     }
 
+    // ---- 라벨 ----
+
+    private Source labeled(String name, String url, String... labels) {
+        Source source = new Source(name, SourceType.RSS, url);
+        source.changeLabels(List.of(labels), T0);
+        return sourceRepository.save(source);
+    }
+
+    @Test
+    void filtersByLabelAcrossSourcesAndPages() {
+        Source economy = labeled("경제 신문", "https://economy.example.com/rss", "경제", "국내");
+        Source agency = labeled("공공 기관", "https://agency.example.com/rss", "공공", "경제");
+        Source tech = labeled("기술 블로그", "https://tech.example.com/rss", "IT");
+        List<Long> expected = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            expected.add(insert(economy, "경제 기사" + i, T0.plusSeconds(i * 60L), T0));
+            expected.add(insert(agency, "기관 소식" + i, T0.plusSeconds(i * 60L + 30), T0));
+            insert(tech, "기술 글" + i, T0.plusSeconds(i * 60L + 10), T0);
+            insert(news, "라벨 없는 소스" + i, T0.plusSeconds(i * 60L + 20), T0);
+        }
+
+        assertThat(readAll(null, "경제", null, 2)).containsExactlyElementsOf(expected.reversed());
+    }
+
+    @Test
+    void unknownLabelGivesEmptyPage() {
+        labeled("경제 신문", "https://economy.example.com/rss", "경제");
+        insert(news, "기사", T0, T0);
+
+        assertThat(service.list(null, "없는 라벨", null, null, 20).items()).isEmpty();
+    }
+
+    @Test
+    void labelCombinesWithSourceAndSearch() {
+        Source economy = labeled("경제 신문", "https://economy.example.com/rss", "경제");
+        Source agency = labeled("공공 기관", "https://agency.example.com/rss", "경제");
+        long wanted = insert(economy, "금리 인상 소식", null);
+        insert(economy, "환율 소식", null);
+        insert(agency, "금리 동결 발표", null);
+
+        assertThat(readAll(economy.getId(), "경제", SearchTerms.parse("금리"), 20)).containsExactly(wanted);
+        // 소스와 라벨이 맞지 않으면 빈 목록 (조건끼리는 AND)
+        assertThat(readAll(news.getId(), "경제", null, 20)).isEmpty();
+    }
+
+    @Test
+    void disabledSourceKeepsItsItemsUnderTheLabel() {
+        // 소스를 꺼도 이미 모은 기사는 목록에 남으므로(소스 필터와 같음) 라벨로도 찾을 수 있어야 한다
+        Source economy = labeled("경제 신문", "https://economy.example.com/rss", "경제");
+        long kept = insert(economy, "끄기 전 기사", null);
+        economy.disable();
+        sourceRepository.flush();
+
+        assertThat(readAll(null, "경제", null, 20)).containsExactly(kept);
+    }
+
+    @Test
+    void labelChangesApplyToItemsAlreadyCollected() {
+        // 기사는 라벨을 저장하지 않고 소스를 통해 따라가므로, 소스 라벨을 바꾸면 지난 기사에도 바로 적용된다.
+        long old = insert(news, "예전 기사", T0, T0);
+        assertThat(readAll(null, "경제", null, 20)).isEmpty();
+
+        news.changeLabels(List.of("경제"), T0);
+        sourceRepository.flush();
+
+        assertThat(readAll(null, "경제", null, 20)).containsExactly(old);
+    }
+
+    @Test
+    void sharedArticleFollowsTheSourceThatSavedItFirst() {
+        // 중복 판별이 전역이라 같은 기사는 먼저 저장한 소스(news)에만 남고, 그 소스의 라벨을 따라간다.
+        Source tech = labeled("기술 블로그", "https://tech.example.com/rss", "IT");
+        String url = "https://example.com/shared";
+        String dedupKey = "f".repeat(64);
+        itemRepository.insertIfAbsent(news.getId(), "같은 기사", url, url, dedupKey, null, null, T0, T0);
+        itemRepository.insertIfAbsent(tech.getId(), "같은 기사", url, url, dedupKey, null, null, T0, T0);
+
+        assertThat(readAll(null, "IT", null, 20)).isEmpty();
+    }
+
     private List<Long> readAll(Long sourceId, int size) {
         return readAll(sourceId, null, size);
     }
 
     private List<Long> readAll(Long sourceId, SearchTerms search, int size) {
+        return readAll(sourceId, null, search, size);
+    }
+
+    private List<Long> readAll(Long sourceId, String label, SearchTerms search, int size) {
         List<Long> seen = new ArrayList<>();
         ItemCursor cursor = null;
         do {
-            ItemPageResponse page = service.list(sourceId, search, cursor, size);
+            ItemPageResponse page = service.list(sourceId, label, search, cursor, size);
             assertThat(page.items()).hasSizeLessThanOrEqualTo(size);
             page.items().forEach(item -> seen.add(item.id()));
             cursor = page.nextCursor() == null ? null : ItemCursor.decode(page.nextCursor());
