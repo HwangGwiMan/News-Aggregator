@@ -30,7 +30,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - 이력(언제 무엇을 왜 바꿨나)은 git 커밋과 PR이 원본이다 (`git log --oneline`, squash merge라 기능 하나 = 커밋 하나)
 - 작업 요약과 배운 점: **`docs/worklog.md`**
 - 다음 작업은 **GitHub Issues**로 관리 (라벨 `backend`/`frontend`, 계획은 이슈 본문). 백엔드 쪽 현재 순서:
-  1. #34 오래된 기사 보관 방침
+  1. #53 소스 라벨 API (화면은 #54, 프론트엔드 세션)
   - #30 CI의 남은 부분(프론트엔드 서식·린트 검사)은 프론트엔드 세션 몫 (아래 "CI")
   - #28 운영 준비 (배포 방식·SPA fallback·API 인증은 프론트엔드 세션과 함께 결정)
 - 프론트엔드(Vue 3)는 별도 세션에서 진행 (아래 "프론트엔드 작업" 참고)
@@ -64,6 +64,13 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 소스 한 번 수집분 = 한 트랜잭션. 예상 못 한 오류면 전부 롤백하고 다음 수집에서 재시도
   - 네이티브 쿼리는 JPA Auditing을 거치지 않으므로 `created_at`/`updated_at`은 `Clock` 시각을 직접 넣음 (한 번 수집분은 같은 시각)
   - 결과는 `SaveResult(inserted, duplicates)`
+- 기사 보관: **지금은 지우지 않는다** (기사 삭제 API·주기 삭제 없음)
+  - 이유: 늘어나서 드는 비용은 저장 공간과 **2글자 이하 검색**(trigram 인덱스를 못 써 전체를 읽음)뿐이고, 목록·3글자 이상 검색은 인덱스라 기사 수에 거의 영향받지 않는다. 지우는 쪽은 아래 함정 때문에 설계가 필요하고, 보관 기간은 배포 환경(#28)이 정해져야 고를 수 있다
+  - **다시 볼 기준** (하나라도 넘으면 삭제를 설계): 실제 환경에서 2글자 검색이 **200ms 초과**, 또는 `item` 표+인덱스가 **5GB 초과**
+    - 기사 수로 정하지 않는 이유: 같은 20만 건이 측정 환경에 따라 약 70ms(#17)와 약 210ms(4코어 컨테이너, 요약 150자)로 갈렸다. 기사 수가 아니라 그 환경에서 잰 시간으로 본다
+    - 크기 참고: 20만 건(제목 25자, 요약 150자)에 표 142MB + 인덱스 208MB(trigram GIN이 표보다 큼)
+    - 확인 SQL: `select count(*), pg_size_pretty(pg_total_relation_size('item')), min(created_at) from item;` / 결과가 거의 없는 2글자로 `explain analyze select id from item where title ilike '%쀍쀍%' or summary ilike '%쀍쀍%' order by display_at desc, id desc limit 21;` (흔한 말은 일찍 20개를 채워 빨라 보이므로 결과가 없는 말로 재야 최악이 나옴)
+  - 지울 때의 함정: 피드가 아직 내보내는 기사를 지우면 다음 수집에서 중복 판별을 통과해 **다시 저장**된다(`published_at`이 없으면 새 기사처럼 목록 맨 위에). 지운 기사의 `dedup_key`를 따로 남겨 저장할 때 함께 확인해야 한다 — 설계 메모는 #34 댓글
 - 수집 흐름 (`SourceCollector.collect(source)`): (HTML이면 robots.txt 확인) → Fetcher → Adapter(소스 유형별, `adapt(source, fetched)`) → Normalizer → ArticleStore → `CollectResult(fetched, skipped, inserted, duplicates)`
   - 전체에 트랜잭션을 걸지 않음. HTTP를 기다리는 동안 DB 연결을 붙잡지 않도록 트랜잭션은 저장 단계에서만
   - 기사 하나가 잘못되면(`InvalidArticleException`) 그 기사만 건너뛰고 WARN 로그
