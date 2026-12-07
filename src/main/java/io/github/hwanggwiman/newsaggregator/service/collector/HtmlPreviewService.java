@@ -24,7 +24,7 @@ import org.springframework.stereotype.Service;
  * HTML 선택자 미리보기: 등록하기 전에 "이 URL과 선택자로 무엇이 수집되는지"를 보여 준다.
  *
  * <p>SourceCollector와 같은 단계를 같은 순서로 거치고 저장만 하지 않는다:
- * robots.txt 확인 → Fetcher → HtmlAdapter → Normalizer. 정리 규칙을 흉내 내지 않고 실제 Normalizer를 써야
+ * robots.txt 확인(리다이렉트된 주소 포함) → Fetcher → HtmlAdapter → Normalizer. 정리 규칙을 흉내 내지 않고 실제 Normalizer를 써야
  * 화면에 보이는 것과 실제로 저장되는 것이 같다.
  *
  * <p>트랜잭션이 없다: DB를 쓰지 않으므로 외부 HTTP를 기다리는 동안 DB 연결을 붙잡지 않는다.
@@ -85,7 +85,8 @@ public class HtmlPreviewService {
 
     /** 미리보기는 저장된 조건부 요청 값이 없으므로 늘 200(본문)을 기대한다. */
     private FetchResult fetchWithoutValidators(String url) {
-        return switch (fetcher.fetch(url, CacheValidators.NONE)) {
+        // 실제 수집과 같이 리다이렉트된 주소도 요청하기 전에 robots.txt로 확인한다.
+        return switch (fetcher.fetch(url, CacheValidators.NONE, robotsPolicy::check)) {
             case FetchOutcome.Modified(FetchResult result) -> result;
             // 조건부 헤더를 보내지 않으면 HttpFetcher가 304를 FetchException으로 바꾸므로 오지 않는다.
             case FetchOutcome.NotModified() -> throw new FetchException(url, "HTTP 304 (조건부 요청을 보내지 않음)");

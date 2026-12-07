@@ -24,6 +24,10 @@ import org.springframework.http.client.support.HttpRequestWrapper;
  * (HttpClient에 맡기던 때는 Location이 없으면 IOException이 나서 robots.txt가 "가져올 수 없음"이 됐다.
  * 문서화한 규칙과 맞지 않던 부분이라 이쪽으로 맞춘다.)
  *
+ * <p>요청 속성 {@link #REDIRECT_CHECK_ATTRIBUTE}에 {@link RedirectCheck}가 있으면, 다음 주소로 가기 전에 주소 검사
+ * <b>다음에</b> 부른다(HTML 소스의 robots.txt 확인). 내부 주소는 주소 검사에서 먼저 막히므로 그곳의 robots.txt를 요청하지 않는다.
+ * 확인이 던진 예외는 그대로 나간다: RestClient는 IOException만 ResourceAccessException으로 감싸고 그 밖의 예외는 다시 던진다.
+ *
  * <p>마지막으로 요청한 주소(리다이렉트가 없으면 처음 주소)는 요청 속성 {@link #FINAL_URI_ATTRIBUTE}에 남긴다.
  * HTML 소스의 상대 링크를 풀 기준이 되기 때문이다. 응답에 담지 않는 이유: RestClient의 {@code exchange}가 받는
  * 응답은 Spring이 한 번 더 감싼 것이라 원래 응답을 꺼낼 수 없다. 반면 요청은 인터셉터가 받은 객체가 그대로
@@ -37,6 +41,9 @@ public class GuardedRedirectInterceptor implements ClientHttpRequestInterceptor 
     /** 마지막으로 요청한 주소({@link URI})를 담는 요청 속성 이름. 받는 쪽: {@link HttpFetcher} */
     public static final String FINAL_URI_ATTRIBUTE = GuardedRedirectInterceptor.class.getName() + ".finalUri";
 
+    /** 리다이렉트된 다음 주소를 확인할 {@link RedirectCheck}를 담는 요청 속성 이름. 넣는 쪽: {@link HttpFetcher} */
+    public static final String REDIRECT_CHECK_ATTRIBUTE = GuardedRedirectInterceptor.class.getName() + ".redirectCheck";
+
     private static final Set<Integer> REDIRECT_STATUSES = Set.of(301, 302, 303, 307, 308);
 
     private final OutboundAddressPolicy addressPolicy;
@@ -49,6 +56,9 @@ public class GuardedRedirectInterceptor implements ClientHttpRequestInterceptor 
     public ClientHttpResponse intercept(HttpRequest request, byte[] body, ClientHttpRequestExecution execution)
             throws IOException {
         addressPolicy.check(request.getURI());
+        RedirectCheck redirectCheck = request.getAttributes().get(REDIRECT_CHECK_ATTRIBUTE) instanceof RedirectCheck check
+                ? check
+                : RedirectCheck.NONE;
         HttpRequest current = request;
         ClientHttpResponse response = execution.execute(current, body);
         for (int redirects = 0; redirects < MAX_REDIRECTS; redirects++) {
@@ -56,9 +66,10 @@ public class GuardedRedirectInterceptor implements ClientHttpRequestInterceptor 
             if (next == null) {
                 break;
             }
-            // 검사에서 막혀도 이전 연결이 남지 않게 먼저 닫는다.
+            // 검사·확인에서 막혀도 이전 연결이 남지 않게 먼저 닫는다.
             response.close();
             addressPolicy.check(next);
+            redirectCheck.check(next.toString());
             current = withUri(current, next);
             // 체인 끝(EndOfChainRequestExecution)은 부를 때마다 넘긴 요청의 URI로 새 요청을 만든다. 헤더도 그대로 옮긴다.
             response = execution.execute(current, body);

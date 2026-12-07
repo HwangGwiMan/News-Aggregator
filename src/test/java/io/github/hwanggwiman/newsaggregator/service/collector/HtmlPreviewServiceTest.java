@@ -30,9 +30,11 @@ class HtmlPreviewServiceTest {
 
     private final HtmlPreviewService service = new HtmlPreviewService(
             robotsChecked::add,
-            (url, validators) -> {
+            (url, validators, redirectCheck) -> {
                 fetched.add(url);
                 sentValidators.add(validators);
+                // 실제 Fetcher라면 리다이렉트를 따라가기 전에 부른다
+                redirectCheck.check("https://moved.example/list");
                 return new FetchOutcome.Modified(new FetchResult(
                         "<ul><li><a href=\"/news/1\">기사</a></li></ul>".getBytes(StandardCharsets.UTF_8),
                         "text/html; charset=UTF-8"));
@@ -46,7 +48,8 @@ class HtmlPreviewServiceTest {
                 new HtmlSelectorsDto("li", null, null, null, null, null)));
 
         // 등록과 같이 앞뒤 공백을 빼고 한글 도메인은 punycode로 (JDK HttpClient와 robots.txt 주소 계산은 ASCII 호스트만 다룬다)
-        assertThat(robotsChecked).containsExactly("https://xn--bj0bj06e.kr/news/list");
+        // 리다이렉트된 주소도 실제 수집과 같이 robots.txt로 확인한다
+        assertThat(robotsChecked).containsExactly("https://xn--bj0bj06e.kr/news/list", "https://moved.example/list");
         assertThat(fetched).containsExactly("https://xn--bj0bj06e.kr/news/list");
         // 저장된 ETag 등이 없으므로 조건부 요청을 보내지 않는다
         assertThat(sentValidators).containsExactly(CacheValidators.NONE);

@@ -27,7 +27,7 @@ public class HttpFetcher implements Fetcher {
     }
 
     @Override
-    public FetchOutcome fetch(String url, CacheValidators validators) {
+    public FetchOutcome fetch(String url, CacheValidators validators, RedirectCheck redirectCheck) {
         URI uri;
         try {
             uri = URI.create(url);
@@ -40,6 +40,9 @@ public class HttpFetcher implements Fetcher {
             // exchange: 응답 본문을 스트림으로 직접 읽어서, 크기 제한을 넘는 순간 멈출 수 있게 한다.
             return restClient.get().uri(uri)
                     .headers(headers -> addConditionalHeaders(headers, previous))
+                    // 리다이렉트를 따라가는 인터셉터가 꺼내 쓴다. 여기서 던진 예외는 RestClient가 감싸지 않는다(IOException만 감쌈).
+                    .attribute(GuardedRedirectInterceptor.REDIRECT_CHECK_ATTRIBUTE,
+                            redirectCheck == null ? RedirectCheck.NONE : redirectCheck)
                     .exchange((request, response) -> handle(url, previous, finalUrl(request, url), response));
         } catch (FetchException e) {
             throw e;
