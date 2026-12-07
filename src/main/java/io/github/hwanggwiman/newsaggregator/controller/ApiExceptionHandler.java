@@ -74,10 +74,19 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_CONTENT, e.getMessage());
     }
 
-    /** robots.txt가 금지하거나 robots.txt를 가져올 수 없음(명세상 전부 금지). 이 사이트는 수집하지 않는다. */
+    /**
+     * robots.txt 때문에 수집하지 않음. 수집기에게는 이유와 상관없이 "전부 금지"지만, 사용자가 할 일은 이유마다 다르다.
+     * <ul>
+     *   <li>규칙이 금지 → 422 (다른 페이지를 골라야 함)</li>
+     *   <li>robots.txt 요청이 내부 주소라 막힘 → 422 (URL을 고쳐야 함. FetchException의 내부 주소와 같은 판단)</li>
+     *   <li>robots.txt를 가져올 수 없음(429·5xx·연결 실패·타임아웃) → 502 (상대 서버 문제, 나중에 다시)</li>
+     * </ul>
+     */
     @ExceptionHandler(RobotsDisallowedException.class)
     public ProblemDetail handleRobotsDisallowed(RobotsDisallowedException e) {
-        return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_CONTENT, e.getMessage());
+        HttpStatus status = e.isUnavailable() && !e.isBlockedAddress()
+                ? HttpStatus.BAD_GATEWAY : HttpStatus.UNPROCESSABLE_CONTENT;
+        return ProblemDetail.forStatusAndDetail(status, e.getMessage());
     }
 
     /**

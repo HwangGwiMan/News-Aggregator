@@ -392,6 +392,28 @@ class SourceControllerTest {
         }
 
         @Test
+        void robotsTxtUnavailableIsBadGateway() {
+            // 상대 서버가 robots.txt에 5xx 등으로 답함: 명세상 전부 금지지만 입력 문제가 아니라 상대 사이트 문제
+            given(htmlPreviewService.preview(any())).willThrow(RobotsDisallowedException.unavailable(
+                    "robots.txt를 가져올 수 없어 수집하지 않음 (https://example.com/robots.txt): HTTP 503"));
+
+            MvcTestResult result = post(URI, VALID);
+
+            assertProblem(result, HttpStatus.BAD_GATEWAY);
+            assertThat(result).bodyJson().extractingPath("$.detail").asString().contains("HTTP 503");
+        }
+
+        @Test
+        void robotsTxtBlockedAddressIsUnprocessable() {
+            // robots.txt를 "가져올 수 없음"이지만 원인이 내부 주소라면 URL을 고쳐야 하는 경우다
+            BlockedAddressException blocked = new BlockedAddressException("내부 주소라 요청하지 않음: example.com");
+            given(htmlPreviewService.preview(any())).willThrow(RobotsDisallowedException.unavailable(
+                    "robots.txt를 가져올 수 없어 수집하지 않음", new ResourceAccessException("I/O error", blocked)));
+
+            assertProblem(post(URI, VALID), HttpStatus.UNPROCESSABLE_CONTENT);
+        }
+
+        @Test
         void fetchFailureIsBadGatewayWithBody() {
             given(htmlPreviewService.preview(any())).willThrow(new FetchException("https://example.com/news", "HTTP 404"));
 
@@ -405,7 +427,7 @@ class SourceControllerTest {
         @Test
         void blockedAddressIsUnprocessableNotBadGateway() {
             // HttpFetcher가 던지는 모양 그대로: FetchException ← ResourceAccessException ← BlockedAddressException
-            BlockedAddressException blocked = new BlockedAddressException("내부 주소라 요청하지 않음: example.com → 127.0.0.1");
+            BlockedAddressException blocked = new BlockedAddressException("내부 주소라 요청하지 않음: example.com");
             given(htmlPreviewService.preview(any())).willThrow(new FetchException("https://example.com/news",
                     blocked.getMessage(), new ResourceAccessException("I/O error", blocked)));
 

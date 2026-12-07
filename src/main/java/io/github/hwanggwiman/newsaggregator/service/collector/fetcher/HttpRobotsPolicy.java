@@ -115,7 +115,7 @@ public class HttpRobotsPolicy implements RobotsPolicy {
         } catch (RestClientException e) {
             // 연결 실패, 타임아웃, 본문 읽기 실패, 내부 주소라 막힘(robots.txt로 가는 리다이렉트 포함).
             // 명세상 "가져올 수 없음" = 전부 금지. 막힌 리다이렉트를 "따라가지 못한 리다이렉트"(= 허용)로 보지 않는다.
-            throw new RobotsDisallowedException("robots.txt를 가져올 수 없어 수집하지 않음 (" + robotsUri + "): "
+            throw RobotsDisallowedException.unavailable("robots.txt를 가져올 수 없어 수집하지 않음 (" + robotsUri + "): "
                     + e.getMessage(), e);
         }
     }
@@ -131,7 +131,7 @@ public class HttpRobotsPolicy implements RobotsPolicy {
             return rules;
         }
         if (status == 429 || status >= 500) {
-            throw new RobotsDisallowedException("robots.txt를 가져올 수 없어 수집하지 않음 (" + robotsUri
+            throw RobotsDisallowedException.unavailable("robots.txt를 가져올 수 없어 수집하지 않음 (" + robotsUri
                     + "): HTTP " + status);
         }
         // 4xx, 그리고 따라가지 못한 3xx: robots.txt가 없는 것으로 본다.

@@ -93,7 +93,9 @@ class PublicAddressPolicyTest {
         assertThatThrownBy(() -> policy.check(URI.create("https://mixed.example/rss")))
                 .isInstanceOf(BlockedAddressException.class)
                 .hasMessageContaining("mixed.example")
-                .hasMessageContaining("10.0.0.5");
+                // 메시지는 미리보기 응답·last_error로 누구에게나 보인다. 풀린 주소는 로그에만 남기고 넣지 않는다.
+                .hasMessageNotContaining("10.0.0.5")
+                .hasMessageNotContaining("93.184.215.14");
     }
 
     @Test

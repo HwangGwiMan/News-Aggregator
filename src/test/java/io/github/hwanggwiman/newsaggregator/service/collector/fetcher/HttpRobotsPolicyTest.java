@@ -85,7 +85,12 @@ class HttpRobotsPolicyTest {
         assertThatThrownBy(() -> policy.check(server.url("/private/list")))
                 .isInstanceOf(RobotsDisallowedException.class)
                 .hasMessageContaining("허용하지 않음")
-                .hasMessageContaining(server.url("/robots.txt"));
+                .hasMessageContaining(server.url("/robots.txt"))
+                // 규칙이 금지한 것이지 가져오지 못한 것이 아니다 (미리보기에서 422)
+                .isInstanceOfSatisfying(RobotsDisallowedException.class, e -> {
+                    assertThat(e.isUnavailable()).isFalse();
+                    assertThat(e.isBlockedAddress()).isFalse();
+                });
         // 같은 User-Agent로 요청해야 사이트가 우리를 알아본다.
         assertThat(userAgent.get()).startsWith("NewsAggregator/");
     }
@@ -172,7 +177,12 @@ class HttpRobotsPolicyTest {
         assertThatThrownBy(() -> policy.check(server.url("/news")))
                 .isInstanceOf(RobotsDisallowedException.class)
                 .hasMessageContaining("가져올 수 없어")
-                .hasMessageContaining("HTTP " + code);
+                .hasMessageContaining("HTTP " + code)
+                // 상대 서버 문제라 나중에 다시 될 수 있다 (미리보기에서 502)
+                .isInstanceOfSatisfying(RobotsDisallowedException.class, e -> {
+                    assertThat(e.isUnavailable()).isTrue();
+                    assertThat(e.isBlockedAddress()).isFalse();
+                });
     }
 
     @Test
@@ -182,7 +192,11 @@ class HttpRobotsPolicyTest {
 
         assertThatThrownBy(() -> policy.check(url))
                 .isInstanceOf(RobotsDisallowedException.class)
-                .hasMessageContaining("가져올 수 없어");
+                .hasMessageContaining("가져올 수 없어")
+                .isInstanceOfSatisfying(RobotsDisallowedException.class, e -> {
+                    assertThat(e.isUnavailable()).isTrue();
+                    assertThat(e.isBlockedAddress()).isFalse();
+                });
     }
 
     @Test
@@ -205,7 +219,10 @@ class HttpRobotsPolicyTest {
         assertThatThrownBy(() -> guardedPolicy.check(server.url("/news")))
                 .isInstanceOf(RobotsDisallowedException.class)
                 .hasMessageContaining("가져올 수 없어")
-                .hasMessageContaining("내부 주소라 요청하지 않음");
+                .hasMessageContaining("내부 주소라 요청하지 않음")
+                // 미리보기는 이것을 "URL을 고쳐야 함"(422)으로 본다
+                .isInstanceOfSatisfying(RobotsDisallowedException.class,
+                        e -> assertThat(e.isBlockedAddress()).isTrue());
         assertThat(robotsRequests).hasValue(0);
     }
 
@@ -231,7 +248,9 @@ class HttpRobotsPolicyTest {
 
             assertThatThrownBy(() -> guardedPolicy.check(redirecting.url("/news")))
                     .isInstanceOf(RobotsDisallowedException.class)
-                    .hasMessageContaining("가져올 수 없어");
+                    .hasMessageContaining("가져올 수 없어")
+                    .isInstanceOfSatisfying(RobotsDisallowedException.class,
+                            e -> assertThat(e.isBlockedAddress()).isTrue());
             // /robots.txt 한 번만. /internal/robots.txt로는 요청이 가지 않았다.
             assertThat(redirecting.requestCount()).isEqualTo(1);
         } finally {
