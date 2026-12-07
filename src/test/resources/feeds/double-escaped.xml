@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- HTML을 한 번 더 이스케이프한 피드 (#49). 내용은 지어낸 것이고 실제 기사가 아니다.
+     1: CDATA 안에 이스케이프한 HTML / 2: CDATA 없이 두 번 이스케이프 / 3: 정상 HTML / 4: 진짜 HTML 안에서 태그를 글자로 설명 -->
+<rss version="2.0">
+  <channel>
+    <title>이중 이스케이프 피드</title>
+    <link>https://escaped.example.com/</link>
+    <description>테스트용</description>
+    <item>
+      <title>CDATA 안에 이스케이프</title>
+      <link>https://escaped.example.com/1</link>
+      <description><![CDATA[&lt;p style="text-align: justify;"&gt;&lt;span style="font-size: 14pt;"&gt;1.&amp;nbsp;최근 경기 흐름을&amp;nbsp;&lt;/span&gt;&lt;span style="font-size: 14pt;"&gt;살펴본다&lt;/span&gt;&lt;/p&gt;]]></description>
+    </item>
+    <item>
+      <title>두 번 이스케이프</title>
+      <link>https://escaped.example.com/2</link>
+      <description>&amp;lt;p style="text-align: justify;"&amp;gt;1.&amp;amp;nbsp;물가와 환율&amp;lt;/p&amp;gt;</description>
+    </item>
+    <item>
+      <title>정상 HTML</title>
+      <link>https://escaped.example.com/3</link>
+      <description><![CDATA[<p style="text-align: justify;">1.&nbsp;정상 요약</p>]]></description>
+    </item>
+    <item>
+      <title>태그 설명 기사</title>
+      <link>https://escaped.example.com/4</link>
+      <description><![CDATA[<p>&lt;/p&gt; 닫는 태그와 &lt;span class="x"&gt; 사용법</p>]]></description>
+    </item>
+  </channel>
+</rss>
