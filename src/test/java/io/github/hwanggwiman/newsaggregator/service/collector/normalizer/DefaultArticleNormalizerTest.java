@@ -124,6 +124,44 @@ class DefaultArticleNormalizerTest {
         }
     }
 
+    /** HTML을 한 번 더 이스케이프한 피드 (#49). 진짜 태그가 없고 한 번 푼 글이 HTML 모양일 때만 한 번 더 푼다. */
+    @Nested
+    class DoubleEscapedHtml {
+
+        @ParameterizedTest(name = "[{index}] {0}")
+        @CsvSource(delimiterString = " | ", textBlock = """
+                '&lt;p style="text-align: justify;"&gt;1.&amp;nbsp;최근 경기&lt;/p&gt;'                     | 1. 최근 경기
+                '&#60;span style="font-size: 14pt;"&#62;1.&#38;nbsp;물가와 환율&#60;/span&#62;'            | 1. 물가와 환율
+                '첫 문단&lt;br /&gt;둘째 &lt;b&gt;문단&lt;/b&gt;'                                          | 첫 문단 둘째 문단
+                '&lt;A HREF="https://x.example/"&gt;링크&lt;/A&gt; 요약'                                  | 링크 요약
+                """)
+        void unescapesOnceMore(String summary, String expected) {
+            // 두 번째 줄: ROME은 CDATA 안의 &lt; 등을 숫자 엔티티(&#60;)로 넘긴다
+            assertThat(normalize("제목", URL, summary, null, null).summary()).isEqualTo(expected);
+        }
+
+        @Test
+        void titleFollowsSameRule() {
+            assertThat(normalize("&lt;b&gt;속보&lt;/b&gt; 금리", URL, null, null, null).title()).isEqualTo("속보 금리");
+        }
+
+        @ParameterizedTest(name = "[{index}] {0}")
+        @CsvSource(delimiterString = " | ", textBlock = """
+                '<p>&lt;/p&gt; 닫는 태그 설명</p>'           | </p> 닫는 태그 설명
+                '<b>&lt;span class="x"&gt;</b> 사용법'      | <span class="x"> 사용법
+                '&lt;div&gt; 레이아웃 기초'                  | <div> 레이아웃 기초
+                '3 &lt; 5 그리고 7 &gt; 2'                  | 3 < 5 그리고 7 > 2
+                '&lt;bold style="x"&gt;모르는 태그&lt;/bold&gt;' | <bold style="x">모르는 태그</bold>
+                '&amp;lt;p class="a"&amp;gt;세 번&amp;lt;/p&amp;gt;' | &lt;p class="a"&gt;세 번&lt;/p&gt;
+                """)
+        void keepsLiteralTextWhenNotDoubleEscaped(String summary, String expected) {
+            // 1~2: 진짜 태그가 있는 HTML 안에서 태그를 글자로 설명한 것 (원문에 요소가 있으면 한 번만 푼다)
+            // 3: 속성 없는 여는 태그만으로는 이중 이스케이프로 보지 않는다
+            // 4: 태그 모양이 아닌 부등호 / 5: 흔한 태그가 아님 / 6: 최대 한 번만 더 푼다(세 번 이스케이프는 그대로)
+            assertThat(normalize("제목", URL, summary, null, null).summary()).isEqualTo(expected);
+        }
+    }
+
     @Nested
     class Author {
 
