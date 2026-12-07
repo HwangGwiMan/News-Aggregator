@@ -14,7 +14,7 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 | 2026-12-02 | 프로젝트 생성, PostgreSQL/Flyway 연결 |
 | 2026-12-03 | 수집 파이프라인 전 단계: 엔티티 → URL 정규화 → Normalizer → 저장 → Fetcher/RSS Adapter → Dispatcher → 조건부 요청 |
 | 2026-12-04 | 조회 API(목록·검색), 소스 관리 API, HTML Adapter, robots.txt / 프론트엔드 시작 (목록, 소스 관리, 등록·수정 폼, 선택자 설정, 검색) |
-| 2026-12-07 | 수집기 외부 요청 주소 제한 (SSRF 방어), HTML 선택자 미리보기 API, HTML 상대 링크를 리다이렉트 뒤 주소 기준으로, 리다이렉트된 주소의 robots.txt 확인 |
+| 2026-12-07 | 수집기 외부 요청 주소 제한 (SSRF 방어), HTML 선택자 미리보기 API, HTML 상대 링크를 리다이렉트 뒤 주소 기준으로, 리다이렉트된 주소의 robots.txt 확인, 수집 실패 메시지 정리 |
 
 ## 백엔드
 
@@ -40,6 +40,7 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 | #42 | 미리보기 오류 응답 다듬기 (#41) | 예외 메시지에 풀린 주소를 넣지 않음(만드는 곳에서 빼고 로그로). robots.txt를 못 가져오면 수집기는 금지, 미리보기는 502 |
 | #44 | HTML 상대 링크를 리다이렉트 뒤 주소 기준으로 (#38) | 인터셉터가 최종 주소를 요청 속성으로 넘김. 영구 이동이어도 소스 URL은 자동으로 바꾸지 않고 미리보기 `finalUrl`로 알림 |
 | #46 | 리다이렉트된 주소의 robots.txt 확인 (#45) | 확인을 빈 대신 요청마다 콜백(`RedirectCheck`)으로 넘겨 순환 의존 없이. 주소 검사 → robots.txt 순, 첫 주소는 지금처럼 Fetcher 전에 |
+| (이번 PR) | 수집 실패 메시지 정리 (#43) | 원인 예외의 메시지 대신 **종류**로 짧은 한국어 이유를 정함(Fetcher·robots.txt 공용 `RequestFailureReason`). 리다이렉트된 곳에서 막히면 그 사실과 옮겨 간 주소를 넣음(`checkRedirect`) |
 
 ## 프론트엔드
 
@@ -92,6 +93,8 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 - RFC 9309의 "robots.txt를 가져올 수 없음 = 전부 금지"는 수집기의 판단이고, 사용자에게는 "입력을 고쳐라"(422)가 아니라 "상대 서버 문제"(502)다. 같은 예외에 이유 플래그(`isUnavailable()`)를 두고 보여 주는 쪽만 나눔 (#42)
 - **RestClient `exchange`가 받는 응답은 Spring이 한 번 더 감싼 것이라 인터셉터가 돌려준 응답 객체를 꺼낼 수 없다.** 인터셉터가 알게 된 것(리다이렉트 뒤 최종 주소)은 **요청 속성**으로 넘긴다: 인터셉터가 받은 요청과 `exchange`의 요청이 같은 객체라 속성 맵도 같다 (Spring 7.1 `DefaultRestClient`·`InterceptingClientHttpRequest` 소스로 확인) (#44)
 - **빈 순환(A가 B를 쓰는데 B를 만들 때 A가 필요)은 늦게 꺼내기(`ObjectProvider`)보다 요청마다 넘길 수 있는지 먼저 본다.** robots.txt 확인을 인터셉터 빈에 넣는 대신 Fetcher 인자(`RedirectCheck`)로 넘기니 순환이 없어지고, robots.txt 요청 자신은 확인 없이 보내 무한 확인도 저절로 막혔다 (#46)
+- **JDK `ConnectException`은 메시지가 null이다.** `"요청 실패: " + e.getMessage()`로 이어 붙이던 메시지가 연결 거부 때 `...: null`로 끝났다. 예외 메시지를 사용자 문구로 쓰지 말고 원인 예외의 **종류**로 문구를 정한다. DNS 실패는 누가 푸느냐에 따라 `UnknownHostException`(우리 주소 검사)이거나 `ConnectException ← UnresolvedAddressException`(HttpClient)이라 연결 실패보다 먼저 본다 (#43)
+- **본문을 읽는 도중의 읽기 타임아웃은 원인 예외로 알아볼 수 없다.** Spring의 JDK 요청 팩토리는 시간이 지나면 본문 스트림을 닫아 버려서 `IOException("closed")`만 남는다(헤더 전의 타임아웃은 `HttpTimeoutException`). 계획 단계에서는 둘 다 "응답 시간 초과"로 나올 줄 알았는데 테스트로 확인해 보니 달랐다 → 본문을 읽는 곳에서 직접 "받는 중 끊김"으로 감쌈 (#43)
 - RestClient는 인터셉터가 던진 `IOException`만 `ResourceAccessException`으로 감싸고 그 밖의 예외는 그대로 던진다 (Spring 7.1 `DefaultRestClient`). 인터셉터에서 던진 `RobotsDisallowedException`이 Fetcher의 `catch (RestClientException)`에 걸리지 않고 받는 쪽까지 그대로 간다 (#46)
 - **Java `URI`는 한글 호스트를 예외 없이 받아들이고 `getHost()`만 `null`을 돌려준다** (호스트 대신 registry authority로 해석). "호스트가 없다"로 판단해 한글 도메인이 400이 됐다 → 호스트만 `IDN.toASCII`로 바꾼 뒤 판단·저장 (#35)
 

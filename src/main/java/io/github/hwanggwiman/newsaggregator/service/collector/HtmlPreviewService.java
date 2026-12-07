@@ -86,7 +86,7 @@ public class HtmlPreviewService {
     /** 미리보기는 저장된 조건부 요청 값이 없으므로 늘 200(본문)을 기대한다. */
     private FetchResult fetchWithoutValidators(String url) {
         // 실제 수집과 같이 리다이렉트된 주소도 요청하기 전에 robots.txt로 확인한다.
-        return switch (fetcher.fetch(url, CacheValidators.NONE, robotsPolicy::check)) {
+        return switch (fetcher.fetch(url, CacheValidators.NONE, robotsPolicy::checkRedirect)) {
             case FetchOutcome.Modified(FetchResult result) -> result;
             // 조건부 헤더를 보내지 않으면 HttpFetcher가 304를 FetchException으로 바꾸므로 오지 않는다.
             case FetchOutcome.NotModified() -> throw new FetchException(url, "HTTP 304 (조건부 요청을 보내지 않음)");

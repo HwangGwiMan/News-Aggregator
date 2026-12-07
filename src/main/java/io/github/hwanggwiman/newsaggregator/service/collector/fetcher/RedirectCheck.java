@@ -3,7 +3,7 @@ package io.github.hwanggwiman.newsaggregator.service.collector.fetcher;
 /**
  * 리다이렉트를 따라가기 전에 다음 주소로 가도 되는지 묻는다. 거부하려면 예외를 던진다.
  *
- * <p>HTML 소스는 {@code robotsPolicy::check}를 넘겨, 옮겨 간 주소의 robots.txt 규칙도 페이지를 요청하기 <b>전에</b> 확인한다.
+ * <p>HTML 소스는 {@code robotsPolicy::checkRedirect}를 넘겨, 옮겨 간 주소의 robots.txt 규칙도 페이지를 요청하기 <b>전에</b> 확인한다.
  * 확인 내용을 빈으로 주입하지 않고 요청마다 넘기는 이유: robots.txt 확인(HttpRobotsPolicy)이 수집용 RestClient를 쓰는데,
  * 그 RestClient를 만들 때 리다이렉트 인터셉터가 필요하다. 인터셉터가 RobotsPolicy 빈을 받으면 둘이 서로를 기다린다.
  * 요청마다 넘기면 인터셉터는 robots.txt를 몰라도 되고, robots.txt 요청 자신은 확인 없이(NONE) 보내므로 무한 확인도 없다.

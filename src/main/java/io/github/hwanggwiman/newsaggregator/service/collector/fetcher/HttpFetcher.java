@@ -47,12 +47,9 @@ public class HttpFetcher implements Fetcher {
         } catch (FetchException e) {
             throw e;
         } catch (RestClientException e) {
-            // 주소 제한(GuardedRedirectInterceptor)에 막힘. RestClient가 감싼 메시지 대신 막힌 이유만 남긴다.
-            if (e.getCause() instanceof BlockedAddressException blocked) {
-                throw new FetchException(url, blocked.getMessage(), e);
-            }
-            // 연결 실패, 타임아웃 등. RestClient는 이를 ResourceAccessException(RestClientException의 하위)으로 감싼다.
-            throw new FetchException(url, "요청 실패: " + e.getMessage(), e);
+            // 연결 실패, 타임아웃, 주소 제한에 막힘 등. RestClient는 이를 ResourceAccessException(RestClientException의 하위)으로
+            // 감싸고 영어 문구와 URL을 붙인다. 그 메시지 대신 짧은 이유만 남기고, 원인 체인은 그대로 둔다(isBlockedAddress가 봄).
+            throw new FetchException(url, RequestFailureReason.of(e), e);
         }
     }
 
@@ -109,7 +106,13 @@ public class HttpFetcher implements Fetcher {
     /** Content-Length가 없거나 틀린 응답도 있으므로, 실제로 읽은 양으로 한 번 더 확인한다. */
     private byte[] readLimited(String url, InputStream body) throws IOException {
         // 제한보다 1바이트 더 읽어 보고, 다 차면 초과로 판단한다.
-        byte[] bytes = body.readNBytes(Math.toIntExact(maxBodySize + 1));
+        byte[] bytes;
+        try {
+            bytes = body.readNBytes(Math.toIntExact(maxBodySize + 1));
+        } catch (IOException e) {
+            // 본문을 받다가 끊김(읽기 타임아웃 포함). RestClient에 넘기면 "IOException: closed"만 남아 이유를 알 수 없다.
+            throw new FetchException(url, RequestFailureReason.BODY_INTERRUPTED, e);
+        }
         if (bytes.length > maxBodySize) {
             throw new FetchException(url, "응답 크기 초과 (" + maxBodySize + " bytes 넘음)");
         }
