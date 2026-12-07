@@ -109,7 +109,17 @@ class SourceCollectorTest {
     @Test
     void htmlSourceIsCheckedAgainstRobotsBeforeFetching() {
         List<String> events = new ArrayList<>();
-        RobotsPolicy recordingPolicy = url -> events.add("robots " + url);
+        RobotsPolicy recordingPolicy = new RobotsPolicy() {
+            @Override
+            public void check(String url) {
+                events.add("robots " + url);
+            }
+
+            @Override
+            public void checkRedirect(String redirectedUrl) {
+                events.add("robots(redirect) " + redirectedUrl);
+            }
+        };
         Fetcher recordingFetcher = (url, validators, redirectCheck) -> {
             events.add("fetch " + url);
             // 실제 Fetcher라면 리다이렉트를 따라가기 전에 부른다
@@ -121,9 +131,9 @@ class SourceCollectorTest {
 
         collector.collect(htmlSource);
 
-        // 첫 주소는 Fetcher 전에, 리다이렉트된 주소는 Fetcher에 넘긴 확인으로
+        // 첫 주소는 Fetcher 전에, 리다이렉트된 주소는 Fetcher에 넘긴 확인으로 (메시지가 다른 checkRedirect)
         assertThat(events).containsExactly("robots https://example.com/news", "fetch https://example.com/news",
-                "robots https://www.example.com/moved");
+                "robots(redirect) https://www.example.com/moved");
     }
 
     @Test

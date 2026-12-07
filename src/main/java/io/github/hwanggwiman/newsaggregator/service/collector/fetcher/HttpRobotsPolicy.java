@@ -64,12 +64,27 @@ public class HttpRobotsPolicy implements RobotsPolicy {
 
     @Override
     public void check(String url) {
+        check(url, false);
+    }
+
+    /** 판단은 check와 같다. 메시지에 리다이렉트됐다는 사실과 옮겨 간 주소를 넣는다. */
+    @Override
+    public void checkRedirect(String redirectedUrl) {
+        check(redirectedUrl, true);
+    }
+
+    private void check(String url, boolean redirected) {
         if (!properties.enabled()) {
             return;
         }
         URI robotsUri = robotsUri(url);
-        if (!rulesFor(robotsUri).isAllowed(url)) {
-            throw new RobotsDisallowedException("robots.txt가 이 페이지 수집을 허용하지 않음 (" + robotsUri + ")");
+        // 첫 주소는 사용자가 입력한(= 소스의) URL이라 메시지에 다시 넣지 않는다. 옮겨 간 주소는 처음 보는 주소라 넣는다.
+        // 옮겨 간 주소는 상대 사이트가 Location으로 알려 준 공개 정보다(DNS로 풀린 주소가 아님).
+        String redirectedUrl = redirected ? url : null;
+        if (!rulesFor(robotsUri, redirectedUrl).isAllowed(url)) {
+            throw new RobotsDisallowedException(redirected
+                    ? "리다이렉트된 주소(" + url + ")를 robots.txt가 허용하지 않음 (" + robotsUri + ")"
+                    : "robots.txt가 이 페이지 수집을 허용하지 않음 (" + robotsUri + ")");
         }
     }
 
@@ -92,7 +107,8 @@ public class HttpRobotsPolicy implements RobotsPolicy {
         }
     }
 
-    private BaseRobotRules rulesFor(URI robotsUri) {
+    /** @param redirectedUrl 리다이렉트로 옮겨 간 주소를 확인하는 중이면 그 주소, 아니면 null (가져올 수 없을 때 메시지용) */
+    private BaseRobotRules rulesFor(URI robotsUri, String redirectedUrl) {
         String key = robotsUri.toString();
         Instant now = clock.instant();
         CachedRules cached = cache.get(key);
@@ -100,39 +116,52 @@ public class HttpRobotsPolicy implements RobotsPolicy {
             return cached.rules();
         }
         // 가져올 수 없으면 여기서 예외가 나서 캐시에 넣지 않는다.
-        BaseRobotRules rules = fetch(robotsUri);
+        BaseRobotRules rules = fetch(robotsUri, redirectedUrl);
         cache.put(key, new CachedRules(rules, now.plus(properties.cacheTtl())));
         return rules;
     }
 
-    private BaseRobotRules fetch(URI robotsUri) {
+    private BaseRobotRules fetch(URI robotsUri, String redirectedUrl) {
         try {
             return restClient.get().uri(robotsUri)
                     .accept(MediaType.TEXT_PLAIN, MediaType.ALL)
-                    .exchange((request, response) -> handle(robotsUri, response));
+                    .exchange((request, response) -> handle(robotsUri, redirectedUrl, response));
         } catch (RobotsDisallowedException e) {
             throw e;
         } catch (RestClientException e) {
-            // 연결 실패, 타임아웃, 본문 읽기 실패, 내부 주소라 막힘(robots.txt로 가는 리다이렉트 포함).
+            // 연결 실패, 타임아웃, 내부 주소라 막힘(robots.txt로 가는 리다이렉트 포함). 본문 읽기 실패는 handle에서 따로.
             // 명세상 "가져올 수 없음" = 전부 금지. 막힌 리다이렉트를 "따라가지 못한 리다이렉트"(= 허용)로 보지 않는다.
-            throw RobotsDisallowedException.unavailable("robots.txt를 가져올 수 없어 수집하지 않음 (" + robotsUri + "): "
-                    + e.getMessage(), e);
+            // RestClient의 메시지 대신 짧은 이유만 남기고, 원인 체인은 그대로 둔다(isBlockedAddress가 봄).
+            throw unavailable(robotsUri, redirectedUrl, RequestFailureReason.of(e), e);
         }
     }
 
-    private BaseRobotRules handle(URI robotsUri, ClientHttpResponse response) throws IOException {
+    private static RobotsDisallowedException unavailable(URI robotsUri, String redirectedUrl, String reason,
+            Throwable cause) {
+        String subject = redirectedUrl == null ? "" : "리다이렉트된 주소(" + redirectedUrl + ")의 ";
+        return RobotsDisallowedException.unavailable(
+                subject + "robots.txt를 가져올 수 없어 수집하지 않음 (" + robotsUri + "): " + reason, cause);
+    }
+
+    private BaseRobotRules handle(URI robotsUri, String redirectedUrl, ClientHttpResponse response)
+            throws IOException {
         int status = response.getStatusCode().value();
         if (status >= 200 && status < 300) {
             // 앞에서부터 maxSize까지만 읽는다. 그 뒤의 규칙은 무시한다(명세가 허용).
-            byte[] body = response.getBody().readNBytes(Math.toIntExact(properties.maxSize().toBytes()));
+            byte[] body;
+            try {
+                body = response.getBody().readNBytes(Math.toIntExact(properties.maxSize().toBytes()));
+            } catch (IOException e) {
+                // 본문을 받다가 끊김(읽기 타임아웃 포함) = 가져올 수 없음
+                throw unavailable(robotsUri, redirectedUrl, RequestFailureReason.BODY_INTERRUPTED, e);
+            }
             MediaType contentType = response.getHeaders().getContentType();
             BaseRobotRules rules = parse(robotsUri, body, contentType == null ? null : contentType.toString());
             log.info("robots.txt 받음 ({}): {}", robotsUri, describe(rules));
             return rules;
         }
         if (status == 429 || status >= 500) {
-            throw RobotsDisallowedException.unavailable("robots.txt를 가져올 수 없어 수집하지 않음 (" + robotsUri
-                    + "): HTTP " + status);
+            throw unavailable(robotsUri, redirectedUrl, "HTTP " + status, null);
         }
         // 4xx, 그리고 따라가지 못한 3xx: robots.txt가 없는 것으로 본다.
         log.info("robots.txt 없음 ({}): HTTP {} → 전부 허용", robotsUri, status);

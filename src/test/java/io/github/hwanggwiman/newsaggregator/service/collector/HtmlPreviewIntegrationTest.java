@@ -212,8 +212,28 @@ class HtmlPreviewIntegrationTest {
             MvcTestResult result = preview(strict.url("/old/home"), FULL_SELECTORS);
 
             assertProblem(result, HttpStatus.UNPROCESSABLE_CONTENT);
-            assertThat(result).bodyJson().extractingPath("$.detail").asString().contains("robots.txt");
+            // 입력한 /old/home이 아니라 옮겨 간 /list/today가 막혔다는 것을 알 수 있게
+            assertThat(result).bodyJson().extractingPath("$.detail").asString()
+                    .contains("리다이렉트된 주소(" + strict.url("/list/today") + ")")
+                    .contains(strict.url("/robots.txt"));
             assertThat(pageRequests).hasValue(0);
         }
+    }
+
+    @Test
+    void unreachablePageIsBadGatewayWithShortReason() {
+        // 닫힌 서버의 주소: robots.txt 요청부터 연결할 수 없다
+        String url;
+        try (TestHttpServer closed = new TestHttpServer()) {
+            url = closed.url("/list/today");
+        }
+
+        MvcTestResult result = preview(url, FULL_SELECTORS);
+
+        // 화면에 그대로 보이는 detail에 RestClient의 영어 문구와 ConnectException의 "null"이 없어야 한다
+        assertProblem(result, HttpStatus.BAD_GATEWAY);
+        assertThat(result).bodyJson().extractingPath("$.detail").asString()
+                .endsWith("): 연결할 수 없음")
+                .doesNotContain("I/O error");
     }
 }

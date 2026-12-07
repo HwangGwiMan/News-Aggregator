@@ -350,8 +350,11 @@ class DispatcherIntegrationTest {
 
         assertThat(targetRequests).hasValue(0);
         assertThat(itemRepository.count()).isZero();
+        // 등록한 주소가 아니라 옮겨 간 주소가 막혔다는 것을 알 수 있게
         assertThat(sourceRepository.findById(id).orElseThrow().getLastError())
-                .contains("RobotsDisallowedException");
+                .contains("RobotsDisallowedException")
+                .contains("리다이렉트된 주소(" + server.url("/private/list") + ")")
+                .contains(server.url("/robots.txt"));
     }
 
     @Test

@@ -95,6 +95,51 @@ class HttpRobotsPolicyTest {
         assertThat(userAgent.get()).startsWith("NewsAggregator/");
     }
 
+    // ---- 리다이렉트된 주소 (checkRedirect) ----
+
+    @Test
+    void redirectedUrlDisallowedNamesRedirectAndUrl() {
+        robots("User-agent: *\nDisallow: /private\n");
+        String url = server.url("/private/list");
+
+        // 사용자는 처음 보는 주소이므로 리다이렉트됐다는 사실과 막힌 주소를 넣는다. 판단은 check와 같다.
+        assertThatThrownBy(() -> policy.checkRedirect(url))
+                .isInstanceOf(RobotsDisallowedException.class)
+                .hasMessage("리다이렉트된 주소(" + url + ")를 robots.txt가 허용하지 않음 (" + server.url("/robots.txt") + ")")
+                .isInstanceOfSatisfying(RobotsDisallowedException.class, e -> {
+                    assertThat(e.isUnavailable()).isFalse();
+                    assertThat(e.isBlockedAddress()).isFalse();
+                });
+        // 첫 주소의 메시지는 그대로 (사용자가 입력한 주소라 다시 넣지 않음)
+        assertThatThrownBy(() -> policy.check(url))
+                .hasMessage("robots.txt가 이 페이지 수집을 허용하지 않음 (" + server.url("/robots.txt") + ")");
+        // 같은 캐시를 쓴다
+        assertThat(robotsRequests).hasValue(1);
+    }
+
+    @Test
+    void redirectedUrlAllowedPasses() {
+        robots("User-agent: *\nDisallow: /private\n");
+
+        assertThatCode(() -> policy.checkRedirect(server.url("/news"))).doesNotThrowAnyException();
+    }
+
+    @Test
+    void redirectedUrlWhoseRobotsTxtIsUnavailableNamesRedirectAndUrl() {
+        status.set(503);
+        String url = server.url("/news");
+
+        assertThatThrownBy(() -> policy.checkRedirect(url))
+                .isInstanceOf(RobotsDisallowedException.class)
+                .hasMessage("리다이렉트된 주소(" + url + ")의 robots.txt를 가져올 수 없어 수집하지 않음 ("
+                        + server.url("/robots.txt") + "): HTTP 503")
+                // 미리보기의 502 판단은 check와 같다
+                .isInstanceOfSatisfying(RobotsDisallowedException.class, e -> {
+                    assertThat(e.isUnavailable()).isTrue();
+                    assertThat(e.isBlockedAddress()).isFalse();
+                });
+    }
+
     @Test
     void ourGroupTakesPrecedenceOverWildcardGroup() {
         robots("""
@@ -190,13 +235,42 @@ class HttpRobotsPolicyTest {
         String url = server.url("/news");
         server.close(); // 연결 거부
 
+        // RestClient의 영어 문구, 겹친 URL, ConnectException의 "null" 없이 짧은 이유만
         assertThatThrownBy(() -> policy.check(url))
                 .isInstanceOf(RobotsDisallowedException.class)
-                .hasMessageContaining("가져올 수 없어")
+                .hasMessage("robots.txt를 가져올 수 없어 수집하지 않음 (" + server.url("/robots.txt") + "): 연결할 수 없음")
                 .isInstanceOfSatisfying(RobotsDisallowedException.class, e -> {
                     assertThat(e.isUnavailable()).isTrue();
                     assertThat(e.isBlockedAddress()).isFalse();
                 });
+    }
+
+    @Test
+    void robotsTxtBodyStallingDisallowsAllWithShortReason() {
+        CollectorHttpProperties shortRead = new CollectorHttpProperties(
+                Duration.ofSeconds(1), Duration.ofMillis(300), DataSize.ofMegabytes(5), "NewsAggregator/0.1 (test)", true);
+        HttpRobotsPolicy impatient = new HttpRobotsPolicy(new CollectorHttpConfig()
+                .collectorRestClient(RestClient.builder(), shortRead, new PublicAddressPolicy(true)), ROBOTS, clock);
+        try (TestHttpServer stalling = new TestHttpServer()) {
+            // 헤더는 바로 보내고 본문에서 멈춘다 (읽기 타임아웃)
+            stalling.handle("/robots.txt", exchange -> {
+                exchange.sendResponseHeaders(200, 0);
+                try (var out = exchange.getResponseBody()) {
+                    out.write("User-agent: *\n".getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                    Thread.sleep(1500);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+
+            assertThatThrownBy(() -> impatient.check(stalling.url("/news")))
+                    .isInstanceOf(RobotsDisallowedException.class)
+                    .hasMessage("robots.txt를 가져올 수 없어 수집하지 않음 (" + stalling.url("/robots.txt")
+                            + "): 응답을 받는 중 끊김 (시간 초과 등)")
+                    .isInstanceOfSatisfying(RobotsDisallowedException.class,
+                            e -> assertThat(e.isUnavailable()).isTrue());
+        }
     }
 
     @Test
@@ -218,8 +292,8 @@ class HttpRobotsPolicyTest {
         // 테스트 서버는 127.0.0.1이다. robots.txt를 요청하지 않고 "가져올 수 없음" = 전부 금지.
         assertThatThrownBy(() -> guardedPolicy.check(server.url("/news")))
                 .isInstanceOf(RobotsDisallowedException.class)
-                .hasMessageContaining("가져올 수 없어")
-                .hasMessageContaining("내부 주소라 요청하지 않음")
+                .hasMessage("robots.txt를 가져올 수 없어 수집하지 않음 (" + server.url("/robots.txt")
+                        + "): 내부 주소라 요청하지 않음: 127.0.0.1")
                 // 미리보기는 이것을 "URL을 고쳐야 함"(422)으로 본다
                 .isInstanceOfSatisfying(RobotsDisallowedException.class,
                         e -> assertThat(e.isBlockedAddress()).isTrue());

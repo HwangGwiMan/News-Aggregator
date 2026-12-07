@@ -9,6 +9,7 @@ import io.github.hwanggwiman.newsaggregator.service.collector.adapter.HtmlAdapte
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.CacheValidators;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchOutcome;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchResult;
+import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.RobotsPolicy;
 import io.github.hwanggwiman.newsaggregator.service.collector.normalizer.DedupKeyGenerator;
 import io.github.hwanggwiman.newsaggregator.service.collector.normalizer.DefaultArticleNormalizer;
 import io.github.hwanggwiman.newsaggregator.service.collector.normalizer.UrlNormalizer;
@@ -29,7 +30,17 @@ class HtmlPreviewServiceTest {
     private final List<CacheValidators> sentValidators = new ArrayList<>();
 
     private final HtmlPreviewService service = new HtmlPreviewService(
-            robotsChecked::add,
+            new RobotsPolicy() {
+                @Override
+                public void check(String url) {
+                    robotsChecked.add(url);
+                }
+
+                @Override
+                public void checkRedirect(String redirectedUrl) {
+                    robotsChecked.add("(redirect) " + redirectedUrl);
+                }
+            },
             (url, validators, redirectCheck) -> {
                 fetched.add(url);
                 sentValidators.add(validators);
@@ -48,8 +59,9 @@ class HtmlPreviewServiceTest {
                 new HtmlSelectorsDto("li", null, null, null, null, null)));
 
         // 등록과 같이 앞뒤 공백을 빼고 한글 도메인은 punycode로 (JDK HttpClient와 robots.txt 주소 계산은 ASCII 호스트만 다룬다)
-        // 리다이렉트된 주소도 실제 수집과 같이 robots.txt로 확인한다
-        assertThat(robotsChecked).containsExactly("https://xn--bj0bj06e.kr/news/list", "https://moved.example/list");
+        // 리다이렉트된 주소도 실제 수집과 같이 robots.txt로 확인한다 (메시지가 다른 checkRedirect)
+        assertThat(robotsChecked).containsExactly("https://xn--bj0bj06e.kr/news/list",
+                "(redirect) https://moved.example/list");
         assertThat(fetched).containsExactly("https://xn--bj0bj06e.kr/news/list");
         // 저장된 ETag 등이 없으므로 조건부 요청을 보내지 않는다
         assertThat(sentValidators).containsExactly(CacheValidators.NONE);
