@@ -30,7 +30,8 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - 이력(언제 무엇을 왜 바꿨나)은 git 커밋과 PR이 원본이다 (`git log --oneline`, squash merge라 기능 하나 = 커밋 하나)
 - 작업 요약과 배운 점: **`docs/worklog.md`**
 - 다음 작업은 **GitHub Issues**로 관리 (라벨 `backend`/`frontend`, 계획은 이슈 본문). 백엔드 쪽 현재 순서:
-  1. #43 수집 실패 메시지 정리 (RestClient 영어 문구·중복 URL 제거. 미리보기 화면 #26이 `detail`을 보여 주기 전에)
+  1. #45 robots.txt: 리다이렉트된 주소의 규칙도 확인 (지금은 등록한 URL만 확인)
+  2. #43 수집 실패 메시지 정리 (RestClient 영어 문구·중복 URL 제거. 미리보기 화면 #26이 `detail`을 보여 주기 전에)
   - #30 CI 도입 (프론트엔드 세션의 검사용 스크립트가 먼저)
   - #34 오래된 기사 보관 방침
   - #28 운영 준비 (배포 방식·SPA fallback·API 인증은 프론트엔드 세션과 함께 결정)
@@ -107,7 +108,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - robots.txt 확인 (`fetcher/RobotsPolicy` → `HttpRobotsPolicy`, 설정 `collector.robots.*`):
   - 대상은 `SourceType.respectsRobotsTxt()`가 true인 유형(HTML, API). **RSS는 확인하지 않음**: 피드는 사이트가 가져가라고 내놓은 것이고, 피드 리더도 보지 않는다. 기준을 enum에 둬서 유형을 추가할 때 함께 정하게 함
   - 확인은 Fetcher **전에**(`SourceCollector`). 금지면 페이지를 요청하지 않고 `RobotsDisallowedException` → Dispatcher가 실패로 기록(`last_error`에 robots.txt 주소, 백오프). 소스를 자동으로 끄지 않고 등록 시점에도 확인하지 않음 (사이트가 허용을 바꾸면 다음 수집에서 다시 됨)
-  - **한계**: 확인하는 것은 등록한 URL뿐이다. 페이지가 다른 호스트·경로로 리다이렉트되면 그 주소의 robots.txt 규칙은 보지 않는다 (리다이렉트 단계마다 확인하려면 robots.txt 요청 자신도 지나가는 인터셉터와 따로 설계해야 함)
+  - **한계**: 확인하는 것은 등록한 URL뿐이다. 페이지가 다른 호스트·경로로 리다이렉트되면 그 주소의 robots.txt 규칙은 보지 않는다 (리다이렉트 단계마다 확인하려면 robots.txt 요청 자신도 지나가는 인터셉터와 따로 설계해야 함, #45)
   - 해석은 crawler-commons(`SimpleRobotRulesParser`)에 맡김: 그룹 고르기, 가장 긴 규칙 우선, `*`/`$`. 우리 이름(`agent-name`, 기본 `NewsAggregator`)과 **정확히 같은** 그룹만 적용(대소문자 무시. `NewsAggregatorPro` 그룹은 우리 것이 아님), 없으면 `*`. 라이브러리는 이름을 소문자로만 받음
   - 상태 코드 (RFC 9309): 2xx → 내용대로 / 4xx(403 포함) → robots.txt 없음 = 전부 허용 / 429·5xx·연결 실패·타임아웃·내부 주소라 막힘 → 전부 금지(서버가 아픈데 긁지 않음) / 따라가지 못한 리다이렉트 → 허용
     - 수집기에게는 "규칙이 금지"와 "가져올 수 없어 금지"가 같은 `RobotsDisallowedException`(소스 실패, 백오프)이다. 이유는 `isUnavailable()`(가져올 수 없음, `RobotsDisallowedException.unavailable(...)`로 만듦)과 `isBlockedAddress()`로 알 수 있고, 사용자에게 이유를 알려 줘야 하는 미리보기만 이것으로 나눈다

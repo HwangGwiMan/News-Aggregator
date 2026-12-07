@@ -125,7 +125,8 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 | 이슈 | 영역 | 내용 | 순서 |
 |---|---|---|---|
 | #26 | frontend | HTML 선택자 미리보기 화면 | API 준비됨 (#40, #42, 리다이렉트 안내용 `finalUrl`은 #44) |
-| #43 | backend | 수집 실패 메시지 정리 (RestClient 문구·중복 URL 제거) | 다음 백엔드 작업 |
+| #45 | backend | robots.txt: 리다이렉트된 주소의 규칙도 확인 | 다음 백엔드 작업 |
+| #43 | backend | 수집 실패 메시지 정리 (RestClient 문구·중복 URL 제거) | #45 다음 |
 | #30 | backend, frontend | CI 도입 | 프론트엔드 검사용 스크립트 먼저 |
 | #34 | backend | 오래된 기사 보관 방침 | 방침 결정 |
 | #28 | backend, frontend | 운영 준비: 배포 방식, SPA fallback, API 인증 결정 | 함께 결정 |
