@@ -11,7 +11,7 @@
 - RSS/Atom 파싱: ROME 2.1.0 (마지막 릴리스 2023-03. 형식이 안정된 분야라 채택), HTML 정리: jsoup
 - robots.txt 해석: crawler-commons 1.6 (RFC 9309. Apache Nutch, StormCrawler가 쓰는 라이브러리)
 - DB 마이그레이션: **Flyway** (Liquibase 검토 후 Flyway로 결정 — SQL 기반이라 단순하고 PostgreSQL 단일 DB에 충분)
-- 프론트엔드(예정): Vue 3 + Vite. 같은 저장소의 `frontend/`에 둔다 (API와 화면을 한 PR로 바꾸고 함께 리뷰하기 위해. 클라이언트가 늘거나 배포 주기가 갈라지면 그때 분리)
+- 프론트엔드: Vue 3 + Vite (규칙은 `frontend/CLAUDE.md`). 같은 저장소의 `frontend/`에 둔다 (API와 화면을 한 PR로 바꾸고 함께 리뷰하기 위해. 클라이언트가 늘거나 배포 주기가 갈라지면 그때 분리)
 
 ## 아키텍처: 수집 파이프라인
 ```
@@ -26,22 +26,9 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 각 단계는 인터페이스로 분리해서 독립적으로 테스트할 수 있게 유지한다.
 
 ## 현재 상태
-- 완료:
-  - Spring Boot 프로젝트 생성 + PostgreSQL/Flyway 연결
-  - 도메인 모델: `Source`, `Item` 엔티티 + Flyway V1 (`source`, `item` 테이블)
-  - URL 정규화: `UrlNormalizer`(→ `canonical_url`), `DedupKeyGenerator`(→ `dedup_key`)
-  - Normalizer 단계: 공통 모델(`RawArticle` → `NormalizedArticle`) + `ArticleNormalizer`/`DefaultArticleNormalizer`
-  - Item 저장 단계: `ArticleStore`/`DefaultArticleStore` (`NormalizedArticle` → `item`, 중복은 건너뜀)
-  - Fetcher(`HttpFetcher`) + Adapter(`RssAdapter`, RSS/Atom) + 단일 소스 수집(`SourceCollector`)
-  - Dispatcher: 수집 주기에 따른 자동 수집 (Flyway V2 수집 일정 컬럼, `@Scheduled` 대신 `SchedulingConfigurer`)
-  - 조건부 요청(ETag/If-Modified-Since): 바뀌지 않은 피드는 304로 받아 뒤 단계를 건너뜀 (Flyway V3)
-  - 소스 관리 API (`/api/sources`: 등록/목록/조회/부분 수정/지금 수집) + 수동 테스트용 `http/sources.http`
-  - 기사 목록 조회 API `GET /api/items` (표시 시각 최신순, keyset 페이지 나누기, 소스 필터. Flyway V4)
-  - 기사 검색: 같은 API에 `q` (제목/요약 부분 일치, `pg_trgm` GIN 인덱스. Flyway V5)
-  - HTML Adapter: RSS가 없는 사이트를 소스별 CSS 선택자로 수집 (`HtmlAdapter`, Flyway V6 `source.html_selectors`)
-  - robots.txt 확인: HTML 소스는 수집 전에 사이트의 robots.txt로 허용 여부 확인 (`RobotsPolicy`/`HttpRobotsPolicy`)
-  - 수집기 외부 요청 주소 제한 (SSRF 방어): 내부망 주소로는 요청하지 않고, 리다이렉트도 한 단계씩 검사 (`PublicAddressPolicy`, `GuardedRedirectInterceptor`)
-- 지금까지 한 작업의 요약과 배운 점: **`docs/worklog.md`**
+- 동작하는 것: 수집 파이프라인 전 단계(RSS/Atom·HTML 수집, 자동 수집, 조건부 요청, robots.txt 확인, 외부 요청 주소 제한), 기사 목록·검색 API, 소스 관리 API. 기능별 규칙과 결정은 아래 "도메인 결정 사항", 코드 위치는 "구조"
+- 이력(언제 무엇을 왜 바꿨나)은 git 커밋과 PR이 원본이다 (`git log --oneline`, squash merge라 기능 하나 = 커밋 하나)
+- 작업 요약과 배운 점: **`docs/worklog.md`**
 - 다음 작업은 **GitHub Issues**로 관리 (라벨 `backend`/`frontend`, 계획은 이슈 본문). 백엔드 쪽 현재 순서:
   1. #25 HTML 선택자 미리보기 API (화면은 #26, 프론트엔드)
   - #28 운영 준비 (배포 방식·SPA fallback·API 인증은 프론트엔드 세션과 함께 결정)
@@ -51,7 +38,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - 기사 중복 판별은 **전역**: `item.dedup_key`(정규화 URL의 SHA-256, 16진수 64자)에 unique. 다른 소스가 같은 기사를 가져와도 한 번만 저장
 - 시각은 `timestamptz` + Java `Instant`(UTC)로 저장하고, 표시할 때만 시간대 변환
 - `Item → Source`는 `@ManyToOne(fetch = LAZY)` 단방향. `Source`에 기사 컬렉션은 두지 않음
-- URL 정규화 규칙 (`UrlNormalizer`): 정규화 URL은 중복 판별용이고, 링크는 `item.url`의 원본을 쓴다
+- URL 정규화 규칙 (`UrlNormalizer`): 정규화 URL(`item.canonical_url`)은 중복 판별용이고, 링크는 `item.url`의 원본을 쓴다
   - 고정: 공백 제거, http/https만 허용, scheme/host 소문자, 한글 도메인 punycode, 기본 포트 제거, fragment 제거, 추적 파라미터 제거, `.`/`..` 정리, 퍼센트 인코딩 통일
   - 선택(같은 기사로 보기로 한 것): http→https 통일, `www.` 제거, 쿼리 이름순 정렬(같은 이름끼리는 순서 유지), 경로 끝 `/` 제거
   - 하지 않음: 경로 대소문자 통일, `m.` 등 모바일 도메인 제거
@@ -135,6 +122,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 트랜잭션은 선점 / 소스별 결과 기록으로 짧게 나눔. HTTP 수집 동안 DB 연결과 행 잠금을 붙잡지 않음 (트랜잭션 메서드는 별도 빈에 둬야 프록시를 거침)
   - 소스는 한 번에 하나씩 순서대로 수집. 한 소스의 어떤 `RuntimeException`도 실패로 기록하고 다음 소스로 계속
   - 스케줄: `collector.scheduler.*` (enabled, fixed-delay 1분, batch-size 20). fixedDelay라 이전 실행이 끝나야 다음 실행이 시작됨
+    - `@Scheduled` 대신 `SchedulingConfigurer`(`CollectorSchedulerConfig`)로 등록: 간격을 설정 record의 `Duration`에서 그대로 받기 위해
   - 테스트에서는 스케줄러를 끔 (`build.gradle.kts`의 테스트 시스템 속성 `collector.scheduler.enabled=false`). 필요하면 `dispatchDue()`를 직접 호출
 - 소스 관리 (`SourceService`, `/api/sources`):
   - 등록: 이름/URL 앞뒤 공백 제거, 주기 생략 시 30분. 수집할 Adapter가 없는 유형(지금은 API)은 거부 (`SourceCollector.supports`)
@@ -167,7 +155,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
     - 부분 일치라 형태소 분석 없이 조사가 붙은 말도 찾음("경제" → "경제가", "한국경제"). PostgreSQL 전문 검색(`tsvector`)은 한국어 분석기가 없어 쓰지 않음
     - 사용자가 넣은 `%`, `_`, `\`는 이스케이프해서 글자 그대로 찾음 (`escape '\'` 명시)
     - 최대 100자(공백을 하나로 줄인 뒤 문자 수), 단어 5개. 넘으면 400(`errors`에 `q`, `@SearchQueryFormat`). 비었거나 공백뿐이면 검색 안 함
-    - 인덱스(V5): `title`, `summary`에 각각 GIN `gin_trgm_ops` (조건이 OR라 컬럼별 인덱스를 BitmapOr로 합쳐 씀). JPQL은 `ilike`를 써야 함 — `lower(..) like`는 인덱스를 못 씀
+    - 인덱스(V5, `pg_trgm` 확장): `title`, `summary`에 각각 GIN `gin_trgm_ops` (조건이 OR라 컬럼별 인덱스를 BitmapOr로 합쳐 씀). JPQL은 `ilike`를 써야 함 — `lower(..) like`는 인덱스를 못 씀
     - 한계: **2글자 이하 검색어는 trigram이 없어 인덱스를 못 쓰고 전체를 읽음** (20만 건에서 약 70ms, 3글자 이상은 1ms 미만). 개인 프로젝트 규모라 받아들이고, 느려지면 `pg_bigm`(2글자 단위, 공식 이미지에 없어 직접 빌드 필요)을 검토
     - 검색어를 바꾸면 커서는 처음부터(클라이언트가 `cursor` 없이 요청)
   - 화면 규칙: `summary`/`title`은 일반 텍스트이므로 Vue에서 `{{ }}`로만 출력하고 `v-html`은 쓰지 않는다. 원문 링크는 `rel="noopener noreferrer"`
@@ -259,6 +247,10 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - 작업 단위는 작게, 기능 하나마다 테스트 포함
 - 커밋/푸시: 작업이 끝나고 `./gradlew build`(테스트 포함)가 통과하면 작업 브랜치에 커밋하고 푸시까지 진행한다. 테스트가 실패하면 커밋하지 않고 결과를 보고한다.
 - PR 생성: 별도 요청이 있을 때만
+- **기록 위치** (`CLAUDE.md`와 `frontend/CLAUDE.md` 모두): 정보의 종류에 따라 한 곳에만 둔다
+  - `CLAUDE.md`: **지금 맞는 것**만 — 규칙, 결정과 그 이유, 구조. 기능을 추가하면 해당 절에 결정을 적는다. "완료 목록"이나 날짜·PR별 이력은 적지 않는다 (매 세션 통째로 읽히고, 두 세션이 같은 파일을 고치면 충돌한다)
+  - 이력: git 커밋과 PR 본문 / 다음 작업: GitHub Issues / 여러 PR에 걸친 배운 점·함정: `docs/worklog.md`
+  - 결정이 바뀌면 `CLAUDE.md`의 옛 설명을 고친다 (덧붙이지 않음). 바뀐 경위는 PR과 worklog에
 - 작업 기록: PR을 만들 때 `docs/worklog.md`의 해당 영역 표에 한 줄, 새로 배운 점이 있으면 "배운 점"에 추가한다 (같은 PR에 포함)
 - 다음 작업 관리: 새 작업 후보는 이 문서에 길게 적지 않고 GitHub Issue로 만든다 (계획·배경은 이슈 본문, 라벨 `backend`/`frontend`). 이슈를 해결하는 PR 본문에는 `Closes #번호`를 넣어 합칠 때 자동으로 닫히게 한다. 이슈를 새로 만드는 것은 사용자에게 확인받은 뒤에
   - 이슈 읽기: `gh api repos/HwangGwiMan/News-Aggregator/issues/{번호} --jq '.title, .body'` (목록은 `.../issues?state=open&labels=backend`). `gh issue view`/`gh issue list`는 GraphQL을 써서 클라우드 세션에서 막힐 수 있으므로 REST(`gh api`)를 쓴다
