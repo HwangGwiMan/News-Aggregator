@@ -8,11 +8,14 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.net.IDN;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.hibernate.annotations.Generated;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
@@ -31,6 +34,11 @@ public class Source extends BaseTimeEntity {
     public static final int DEFAULT_FETCH_INTERVAL_MINUTES = 30;
     /** 실패가 계속돼도 수집 간격은 이보다 길어지지 않는다. */
     public static final Duration MAX_BACKOFF = Duration.ofHours(24);
+
+    /** scheme://authority 나머지. authority는 다음 '/', '?', '#' 전까지. */
+    private static final Pattern SCHEME_AND_AUTHORITY = Pattern.compile("^([^:/?#]+://)([^/?#]*)(.*)$", Pattern.DOTALL);
+    /** authority 끝의 :포트 (호스트와 나누는 데 쓴다). */
+    private static final Pattern PORT_SUFFIX = Pattern.compile(":\\d*$");
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -110,15 +118,52 @@ public class Source extends BaseTimeEntity {
     }
 
     /**
-     * http/https 절대 URL인지 확인한다. 요청 검증(dto.validation.HttpUrl)도 이 메서드를 써서,
-     * API 입력 검사와 엔티티 검사가 같은 규칙을 따르게 한다.
+     * 호스트에 ASCII가 아닌 글자(한글 도메인 등)가 있으면 호스트만 punycode(xn--...)로 바꾼다.
+     * 예: {@code https://한글.kr/rss} → {@code https://xn--bj0bj06e.kr/rss}
+     *
+     * <p>소스 URL은 이 형태로 저장한다. Java URI, JDK HttpClient, robots.txt 주소 계산이 모두 ASCII 호스트만 다루고,
+     * 한글/punycode로 각각 등록해도 같은 문자열이 되어 중복으로 걸린다. (기사 URL 정규화 UrlNormalizer와 같은 변환)
+     *
+     * <p>경로·쿼리는 건드리지 않는다. 호스트가 이미 ASCII이거나 URL 모양이 아니거나 바꿀 수 없는 호스트면
+     * 입력을 그대로 돌려준다. 판단은 isHttpUrl이 한다. 여러 번 적용해도 결과가 같다.
+     */
+    public static String toAsciiHost(String url) {
+        if (url == null) {
+            return null;
+        }
+        Matcher matcher = SCHEME_AND_AUTHORITY.matcher(url);
+        if (!matcher.matches()) {
+            return url;
+        }
+        String authority = matcher.group(2);
+        if (authority.chars().allMatch(c -> c < 0x80)) {
+            return url;
+        }
+        // authority = [userinfo@]host[:port]. 호스트만 바꾼다 (userinfo는 IDN 규칙의 대상이 아님)
+        int at = authority.lastIndexOf('@');
+        String userInfo = authority.substring(0, at + 1);
+        String hostAndPort = authority.substring(at + 1);
+        Matcher port = PORT_SUFFIX.matcher(hostAndPort);
+        String portPart = port.find() ? port.group() : "";
+        String host = hostAndPort.substring(0, hostAndPort.length() - portPart.length());
+        try {
+            String asciiHost = IDN.toASCII(host, IDN.ALLOW_UNASSIGNED);
+            return matcher.group(1) + userInfo + asciiHost + portPart + matcher.group(3);
+        } catch (IllegalArgumentException e) {
+            return url;   // 라벨이 너무 긴 경우 등. 그대로 두면 isHttpUrl이 거부한다
+        }
+    }
+
+    /**
+     * http/https 절대 URL인지 확인한다. 한글 도메인은 toAsciiHost로 바꾼 뒤 판단한다(저장되는 형태와 같게).
+     * 요청 검증(dto.validation.HttpUrl)도 이 메서드를 써서, API 입력 검사와 엔티티 검사가 같은 규칙을 따르게 한다.
      */
     public static boolean isHttpUrl(String value) {
         if (value == null || value.isBlank() || !value.equals(value.strip())) {
             return false;
         }
         try {
-            URI uri = new URI(value);
+            URI uri = new URI(toAsciiHost(value));
             String scheme = uri.getScheme();
             return uri.isAbsolute()
                     && ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
@@ -136,11 +181,12 @@ public class Source extends BaseTimeEntity {
         return name;
     }
 
+    /** 검사하고, 저장할 형태(호스트는 ASCII)로 바꿔 돌려준다. */
     private static String requireHttpUrl(String url) {
         if (!isHttpUrl(url)) {
             throw new IllegalArgumentException("http/https 절대 URL이어야 함: " + url);
         }
-        return url;
+        return toAsciiHost(url);
     }
 
     public void rename(String name) {

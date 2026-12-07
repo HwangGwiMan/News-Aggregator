@@ -55,7 +55,8 @@ public class SourceService {
         if (!sourceCollector.supports(request.type())) {
             throw new UnsupportedSourceTypeException(request.type());
         }
-        String url = request.url().strip();
+        // 중복 확인도 저장될 형태로 한다. 한글 도메인과 그 punycode는 같은 URL로 본다.
+        String url = Source.toAsciiHost(request.url().strip());
         // 미리 확인하는 건 알아보기 쉬운 오류를 주기 위해서다. 동시 등록은 아래 DB 제약조건이 막는다.
         if (sourceRepository.existsByUrl(url)) {
             throw new DuplicateSourceUrlException(url);
@@ -80,7 +81,7 @@ public class SourceService {
         }
         String url = null;
         if (request.url() != null) {
-            url = request.url().strip();
+            url = Source.toAsciiHost(request.url().strip());
             if (sourceRepository.existsByUrlAndIdNot(url, id)) {
                 throw new DuplicateSourceUrlException(url);
             }

@@ -126,7 +126,8 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - 소스 관리 (`SourceService`, `/api/sources`):
   - 등록: 이름/URL 앞뒤 공백 제거, 주기 생략 시 30분. 수집할 Adapter가 없는 유형(지금은 API)은 거부 (`SourceCollector.supports`)
   - HTML 소스는 `html`(선택자 설정) 필수, 다른 유형은 보내면 400. 두 필드를 함께 봐야 해서 클래스 수준 제약 `@HtmlSelectorsMatchType`이 검사하고 오류를 `html` 필드에 붙임 (`errors` 형식 유지)
-  - URL: http/https 절대 URL만 (`Source.isHttpUrl` — 엔티티와 요청 검증 `@HttpUrl`이 같은 규칙 사용). 입력 문자열 그대로 비교해 중복이면 409
+  - URL: http/https 절대 URL만 (`Source.isHttpUrl` — 엔티티와 요청 검증 `@HttpUrl`이 같은 규칙 사용). 저장될 형태(공백 제거, 아래 punycode 변환) 그대로 문자열로 비교해 중복이면 409
+    - 한글 도메인은 **호스트만 punycode로 바꿔 저장**(`Source.toAsciiHost`, `https://한글.kr/rss` → `https://xn--bj0bj06e.kr/rss`). Java `URI`·JDK HttpClient·robots.txt 주소 계산이 ASCII 호스트만 다루기 때문. 검증·중복 비교·저장이 모두 바꾼 값으로 해서 한글/punycode로 각각 등록하면 409. 경로·쿼리는 바꾸지 않음. 응답도 punycode(한글 표시는 화면에서 결정)
     - 중복은 사전 조회로 알아보기 쉬운 오류를 주고, 동시 등록은 DB unique(`source_url_key`)가 막는다. 그 예외도 제약조건 이름을 확인해 409로 바꿈 (save/flush를 서비스 안에서 해야 잡을 수 있음. IDENTITY라 INSERT는 `save()` 순간에 나감)
   - 수정은 PATCH, 보낸 필드만 바꿈(null = 그대로). URL을 바꾸면 `etag`/`last_modified`/실패 기록 초기화 + 바로 수집 대상. 같은 URL이면 아무것도 안 바뀜
     - `html`을 보내면 설정 **전체**를 바꿈(일부 필드만 바꾸면 null이 "그대로"인지 "지움"인지 모호). 바뀌면 URL 변경과 같이 초기화 + 바로 수집 대상 — 조건부 요청 값이 남으면 페이지가 바뀌지 않는 동안 304를 받아 새 선택자가 적용되지 않기 때문. HTML이 아닌 소스에 보내면 400(`HtmlSelectorsNotAllowedException`, `errors`에 `html`)
