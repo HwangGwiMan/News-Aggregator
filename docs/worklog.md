@@ -33,6 +33,7 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 | #17 | 기사 검색 | 부분 일치(`ilike`) + `pg_trgm` GIN. 한국어 분석기가 없어 전문 검색은 쓰지 않음 |
 | #19 | HTML Adapter | 소스별 CSS 선택자를 `jsonb` 한 컬럼에. 맞는 요소가 0개면 소스 실패(사이트 구조 변경 감지) |
 | #21 | robots.txt 확인 | HTML 소스만, RFC 9309 상태 코드 처리, crawler-commons, 출처별 24시간 캐시 |
+| #35 | 한글 도메인 소스 URL 등록 (#27) | 호스트만 punycode로 바꿔 저장. 검증·중복 비교·저장이 모두 바꾼 값 기준 |
 
 ## 프론트엔드
 
@@ -76,6 +77,7 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 - HTML에서 제목을 `text()`로 꺼내면 글자 `&lt;b&gt;`가 태그로 오인되어 지워진다 → 내부 HTML을 넘기고 Normalizer가 한 번만 정리 (#19)
 - 사이트 구조가 바뀌어 선택자가 아무것도 못 찾는 것은 "기사 0개 성공"이 아니라 실패로 기록해야 알아챌 수 있다 (#19)
 - robots.txt: 4xx는 "없음 = 전부 허용", 429·5xx·연결 실패는 "전부 금지"(RFC 9309). crawler-commons는 이름을 소문자로만 받는다 (#21)
+- **Java `URI`는 한글 호스트를 예외 없이 받아들이고 `getHost()`만 `null`을 돌려준다** (호스트 대신 registry authority로 해석). "호스트가 없다"로 판단해 한글 도메인이 400이 됐다 → 호스트만 `IDN.toASCII`로 바꾼 뒤 판단·저장 (#35)
 
 ### Spring / API
 - `@RequestParam`에 제약을 직접 달면 범위 오류·타입 오류가 서로 다른 예외로 갈라진다 → record + `@Valid @ModelAttribute`로 하나의 `errors` 형식. record는 생성자로 받으므로 타입 변환 실패가 있으면 나머지 검증은 실행되지 않는다 (#15)
@@ -108,5 +110,4 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 | #24 | backend | 수집기 외부 요청 주소 제한 (SSRF 방어) | 먼저 |
 | #25 | backend | HTML 선택자 미리보기 API | #24 다음 |
 | #26 | frontend | HTML 선택자 미리보기 화면 | #25 다음 |
-| #27 | backend | 한글 도메인 소스 URL 등록 거부 (버그) | 아무 때나 (작음) |
 | #28 | backend, frontend | 운영 준비: 배포 방식, SPA fallback, API 인증 결정 | 함께 결정 |

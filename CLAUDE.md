@@ -44,7 +44,6 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - 다음 작업은 **GitHub Issues**로 관리 (라벨 `backend`/`frontend`, 계획은 이슈 본문). 백엔드 쪽 현재 순서:
   1. #24 수집기 외부 요청 주소 제한 (SSRF 방어) — #25의 선행 작업
   2. #25 HTML 선택자 미리보기 API (화면은 #26, 프론트엔드)
-  - #27 한글 도메인 소스 URL 등록 거부 (작은 버그, 아무 때나)
   - #28 운영 준비 (배포 방식·SPA fallback·API 인증은 프론트엔드 세션과 함께 결정)
 - 프론트엔드(Vue 3)는 별도 세션에서 진행 (아래 "프론트엔드 작업" 참고)
 
