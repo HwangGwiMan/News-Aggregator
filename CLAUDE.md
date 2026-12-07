@@ -30,8 +30,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - 이력(언제 무엇을 왜 바꿨나)은 git 커밋과 PR이 원본이다 (`git log --oneline`, squash merge라 기능 하나 = 커밋 하나)
 - 작업 요약과 배운 점: **`docs/worklog.md`**
 - 다음 작업은 **GitHub Issues**로 관리 (라벨 `backend`/`frontend`, 계획은 이슈 본문). 백엔드 쪽 현재 순서:
-  1. #45 robots.txt: 리다이렉트된 주소의 규칙도 확인 (지금은 등록한 URL만 확인)
-  2. #43 수집 실패 메시지 정리 (RestClient 영어 문구·중복 URL 제거. 미리보기 화면 #26이 `detail`을 보여 주기 전에)
+  1. #43 수집 실패 메시지 정리 (RestClient 영어 문구·중복 URL 제거. 미리보기 화면 #26이 `detail`을 보여 주기 전에)
   - #30 CI 도입 (프론트엔드 세션의 검사용 스크립트가 먼저)
   - #34 오래된 기사 보관 방침
   - #28 운영 준비 (배포 방식·SPA fallback·API 인증은 프론트엔드 세션과 함께 결정)
@@ -78,6 +77,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
     - 해석은 JDK HttpClient와 같은 `InetAddress.getAllByName`. JDK는 `2130706433`, `127.1`을 127.0.0.1로, `0177.0.0.1`은 (8진수가 아니라) 177.0.0.1로 읽는다 — 검사와 연결이 같은 해석기를 써야 판단이 갈리지 않으므로 문자열 패턴으로 막지 않는다
   - **리다이렉트는 인터셉터가 직접 따라간다**: HttpClient는 `Redirect.NEVER`. HttpClient가 따라가면 공개 주소가 `Location: http://127.0.0.1/`로 보낼 때 검사를 건너뛰기 때문
     - 301/302/303/307/308, GET/HEAD만, 최대 5번(RFC 9309 최소), 매번 주소 검사. 상대 `Location`은 현재 주소 기준, fragment는 버림. 요청 헤더(User-Agent, 조건부 요청)는 그대로 옮김
+    - 요청 속성 `REDIRECT_CHECK_ATTRIBUTE`에 `RedirectCheck`가 있으면 다음 주소로 가기 전에 부른다. 순서는 **주소 검사 → 확인**(내부 주소의 robots.txt를 요청하지 않게). 첫 주소에는 부르지 않음. 확인이 던진 예외는 감싸지지 않고 그대로 나간다(RestClient는 인터셉터의 `IOException`만 `ResourceAccessException`으로 감쌈)
     - 마지막으로 요청한 주소를 **요청 속성** `GuardedRedirectInterceptor.FINAL_URI_ATTRIBUTE`에 남기고, Fetcher가 읽어 `FetchResult.finalUrl`로 넘긴다 (리다이렉트가 없으면 요청한 URL). 응답에 담지 않는 이유: `exchange`가 받는 응답은 Spring이 감싼 것이라 원래 응답을 꺼낼 수 없지만, 요청은 인터셉터가 받은 객체가 그대로 넘어온다(속성 맵도 같음)
     - 영구 이동(301/308)이어도 소스 URL은 바꾸지 않는다: 바뀐 URL이 이미 다른 소스면 unique 충돌, 사이트 쪽의 일시적 실수도 영구히 남음. 등록 전에는 미리보기의 `finalUrl`로 알 수 있음
     - 따라가지 않는 3xx(https→http, 5번 초과, `Location` 없음/잘못됨)는 그대로 돌려줌 → Fetcher는 `HTTP 3xx` 실패, robots.txt는 "따라가지 못한 리다이렉트" = 허용
@@ -107,8 +107,9 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 검증: 선택자 문법은 jsoup 파서(`HtmlSelectors.isValidSelector`, 요청 검증 `@CssSelector`도 같은 메서드), 최대 500자, 시간대는 `ZoneId.of`로 읽히는 이름(`@TimeZoneId`). 빈 선택자는 "기본값 사용"(null)
 - robots.txt 확인 (`fetcher/RobotsPolicy` → `HttpRobotsPolicy`, 설정 `collector.robots.*`):
   - 대상은 `SourceType.respectsRobotsTxt()`가 true인 유형(HTML, API). **RSS는 확인하지 않음**: 피드는 사이트가 가져가라고 내놓은 것이고, 피드 리더도 보지 않는다. 기준을 enum에 둬서 유형을 추가할 때 함께 정하게 함
-  - 확인은 Fetcher **전에**(`SourceCollector`). 금지면 페이지를 요청하지 않고 `RobotsDisallowedException` → Dispatcher가 실패로 기록(`last_error`에 robots.txt 주소, 백오프). 소스를 자동으로 끄지 않고 등록 시점에도 확인하지 않음 (사이트가 허용을 바꾸면 다음 수집에서 다시 됨)
-  - **한계**: 확인하는 것은 등록한 URL뿐이다. 페이지가 다른 호스트·경로로 리다이렉트되면 그 주소의 robots.txt 규칙은 보지 않는다 (리다이렉트 단계마다 확인하려면 robots.txt 요청 자신도 지나가는 인터셉터와 따로 설계해야 함, #45)
+  - 확인은 Fetcher **전에**(`SourceCollector`), **리다이렉트된 주소도 요청하기 전에** 확인한다. 금지면 페이지를 요청하지 않고 `RobotsDisallowedException` → Dispatcher가 실패로 기록(`last_error`에 robots.txt 주소, 백오프). 소스를 자동으로 끄지 않고 등록 시점에도 확인하지 않음 (사이트가 허용을 바꾸면 다음 수집에서 다시 됨)
+    - 리다이렉트: 부르는 쪽이 `robotsPolicy::check`를 `RedirectCheck`로 Fetcher에 넘기고(`fetch(url, validators, redirectCheck)`), 리다이렉트를 따라가는 인터셉터가 단계마다 부른다. RSS는 `RedirectCheck.NONE`. 같은 출처 안의 이동도 확인(경로 규칙이 다를 수 있음, 캐시라 추가 요청 없음). `last_error`에는 옮겨 간 쪽의 robots.txt 주소가 남음
+    - 확인을 빈으로 주입하지 않고 요청마다 넘기는 이유: `HttpRobotsPolicy`는 `collectorRestClient`를 쓰고, 그 RestClient를 만들 때 인터셉터가 필요하다. 인터셉터가 `RobotsPolicy` 빈을 받으면 서로를 기다린다(순환). 요청마다 넘기면 인터셉터는 robots.txt를 모르고, robots.txt 요청 자신은 확인 없이 보내므로 무한 확인도 없다
   - 해석은 crawler-commons(`SimpleRobotRulesParser`)에 맡김: 그룹 고르기, 가장 긴 규칙 우선, `*`/`$`. 우리 이름(`agent-name`, 기본 `NewsAggregator`)과 **정확히 같은** 그룹만 적용(대소문자 무시. `NewsAggregatorPro` 그룹은 우리 것이 아님), 없으면 `*`. 라이브러리는 이름을 소문자로만 받음
   - 상태 코드 (RFC 9309): 2xx → 내용대로 / 4xx(403 포함) → robots.txt 없음 = 전부 허용 / 429·5xx·연결 실패·타임아웃·내부 주소라 막힘 → 전부 금지(서버가 아픈데 긁지 않음) / 따라가지 못한 리다이렉트 → 허용
     - 수집기에게는 "규칙이 금지"와 "가져올 수 없어 금지"가 같은 `RobotsDisallowedException`(소스 실패, 백오프)이다. 이유는 `isUnavailable()`(가져올 수 없음, `RobotsDisallowedException.unavailable(...)`로 만듦)과 `isBlockedAddress()`로 알 수 있고, 사용자에게 이유를 알려 줘야 하는 미리보기만 이것으로 나눈다
@@ -149,7 +150,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - Dispatcher 결과 기록 시 수집할 때의 설정(`domain/CollectSettings` = URL + HTML 선택자)과 현재 설정이 다르면(수집 중 API로 변경) 성공/실패 모두 기록하지 않음. 새 설정은 이미 바로 수집 대상
 - HTML 선택자 미리보기 (`POST /api/sources/html-preview`, `service/collector/HtmlPreviewService`):
   - 본문 `{url, html}`. 검증은 등록과 같음(`@HttpUrl`, `HtmlSelectorsDto`), URL도 등록처럼 공백 제거 + 한글 도메인 punycode로 바꿔 요청. 성공은 `200`
-  - 실제 수집과 같은 단계를 거치고 **저장만 하지 않음**: robots.txt 확인 → Fetcher(조건부 요청 없이) → `HtmlAdapter.extract` → Normalizer. 정리 규칙을 흉내 내지 않고 실제 Normalizer를 써야 "보이는 것 = 저장될 것"
+  - 실제 수집과 같은 단계를 거치고 **저장만 하지 않음**: robots.txt 확인 → Fetcher(조건부 요청 없이, 리다이렉트된 주소도 robots.txt 확인) → `HtmlAdapter.extract` → Normalizer. 정리 규칙을 흉내 내지 않고 실제 Normalizer를 써야 "보이는 것 = 저장될 것"
     - `HtmlAdapter.extract(baseUrl, selectors, fetched)`: 저장된 `Source` 없이 꺼내는 메서드(`adapt`도 이것을 씀). 링크 기준은 수집과 같이 받은 주소(`fetched.baseUrl(url)`). 엔티티를 임시로 만들지 않으려고 값만 받음. 결과 `HtmlExtraction`은 자르기 전 맞은 수(`matchedCount`)도 담음
   - 응답 `HtmlPreviewResponse`: `finalUrl`(리다이렉트됐으면 실제로 받은 주소, 아니면 null — 화면이 입력값과 비교하지 않아도 되게. 입력은 서버가 공백 제거·punycode로 바꾸므로 단순 비교가 틀림), `matchedCount`, `maxItems`(200), `articleCount` + `articles`(정리된 기사, 앞 20개), `skippedCount` + `skipped`(`{position, url, reason}`, 앞 20개). `position`은 맞은 요소 중 몇 번째(1부터) — 제목이 없어 건너뛰는 기사도 페이지에서 찾을 수 있게
     - 건너뛰는 이유는 `InvalidArticleException.getReason()`(URL을 뺀 이유, 예: "제목 없음", "URL 오류 (비어 있음)")
@@ -222,7 +223,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
       - `model`: 단계 사이를 오가는 공통 모델 (`RawArticle`, `NormalizedArticle`)
       - `normalizer`: Normalizer 단계 (`ArticleNormalizer`, `UrlNormalizer`, `DedupKeyGenerator` 등)
       - `store`: Item 저장 단계 (`ArticleStore`, `SaveResult`)
-      - `fetcher`: Fetcher 단계 (`Fetcher`, `HttpFetcher`, `FetchOutcome`, `FetchResult`, `CacheValidators`, robots.txt 확인 `RobotsPolicy`/`HttpRobotsPolicy`/`RobotsDisallowedException`, 주소 제한 `OutboundAddressPolicy`/`PublicAddressPolicy`/`GuardedRedirectInterceptor`/`BlockedAddressException`)
+      - `fetcher`: Fetcher 단계 (`Fetcher`, `HttpFetcher`, 리다이렉트 전 확인 `RedirectCheck`, `FetchOutcome`, `FetchResult`, `CacheValidators`, robots.txt 확인 `RobotsPolicy`/`HttpRobotsPolicy`/`RobotsDisallowedException`, 주소 제한 `OutboundAddressPolicy`/`PublicAddressPolicy`/`GuardedRedirectInterceptor`/`BlockedAddressException`)
       - `adapter`: Adapter 단계 (`SourceAdapter`, `RssAdapter`, `HtmlAdapter`, `HtmlExtraction`, `HtmlDateTimeParser`)
       - 루트: 단계를 잇는 `SourceCollector`, `CollectResult`, 저장 없이 단계를 거치는 선택자 미리보기 `HtmlPreviewService`
       - `dispatcher`: Dispatcher 단계 (`Dispatcher`, `SourceScheduleService`, `DispatchResult`)

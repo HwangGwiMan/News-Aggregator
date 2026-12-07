@@ -9,6 +9,8 @@ import io.github.hwanggwiman.newsaggregator.support.TestHttpServer;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
@@ -136,6 +138,61 @@ class GuardedRedirectInterceptorTest {
     @Test
     void finalUrlIsRequestedUrlWithoutRedirect() {
         assertThat(fetchResult("/feed").finalUrl()).isEqualTo(server.url("/feed"));
+    }
+
+    // ---- 리다이렉트된 주소 확인 (HTML 소스의 robots.txt) ----
+
+    private FetchOutcome fetchWithCheck(String path, RedirectCheck check) {
+        return fetcher.fetch(server.url(path), CacheValidators.NONE, check);
+    }
+
+    @Test
+    void redirectCheckIsCalledBeforeEachHopButNotForFirstUrl() {
+        redirect("/news/hop1", 301, "hop2");
+        redirect("/news/hop2", 302, "/feed");
+        List<String> checked = new ArrayList<>();
+
+        fetchWithCheck("/news/hop1", checked::add);
+
+        // 첫 주소는 부르는 쪽(SourceCollector)이 Fetcher 전에 확인한다
+        assertThat(checked).containsExactly(server.url("/news/hop2"), server.url("/feed"));
+    }
+
+    @Test
+    void redirectCheckIsNotCalledWithoutRedirect() {
+        List<String> checked = new ArrayList<>();
+
+        fetchWithCheck("/feed", checked::add);
+
+        assertThat(checked).isEmpty();
+    }
+
+    @Test
+    void rejectedRedirectTargetIsNotRequestedAndExceptionPassesThrough() {
+        AtomicInteger targetRequests = new AtomicInteger();
+        server.handle("/private/list", exchange -> {
+            targetRequests.incrementAndGet();
+            TestHttpServer.send(exchange, 200, "text/html", new byte[0]);
+        });
+        redirect("/list", 301, "/private/list");
+
+        // RestClient는 IOException만 감싸므로, 확인이 던진 예외가 FetchException으로 바뀌지 않고 그대로 나온다
+        assertThatThrownBy(() -> fetchWithCheck("/list", next -> {
+            throw new RobotsDisallowedException("robots.txt가 이 페이지 수집을 허용하지 않음");
+        })).isInstanceOf(RobotsDisallowedException.class);
+        assertThat(targetRequests).hasValue(0);
+    }
+
+    @Test
+    void addressIsCheckedBeforeRedirectCheck() {
+        // 내부 주소로 가는 리다이렉트면 그곳의 robots.txt를 요청하지 않도록 주소 검사가 먼저다
+        redirect("/old", 302, "/blocked/secret");
+        List<String> checked = new ArrayList<>();
+
+        assertThatThrownBy(() -> fetchWithCheck("/old", checked::add))
+                .isInstanceOf(FetchException.class)
+                .hasMessageContaining("내부 주소라 요청하지 않음");
+        assertThat(checked).isEmpty();
     }
 
     @Test

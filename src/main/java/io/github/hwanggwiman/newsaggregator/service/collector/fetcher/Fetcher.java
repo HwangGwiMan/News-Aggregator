@@ -7,9 +7,16 @@ package io.github.hwanggwiman.newsaggregator.service.collector.fetcher;
 public interface Fetcher {
 
     /**
-     * @param validators 지난번 응답에서 받은 값. 있으면 조건부 요청을 보내고, 바뀐 게 없으면 NotModified를 돌려준다.
-     *                   처음 수집하거나 값이 없으면 CacheValidators.NONE
+     * @param validators    지난번 응답에서 받은 값. 있으면 조건부 요청을 보내고, 바뀐 게 없으면 NotModified를 돌려준다.
+     *                      처음 수집하거나 값이 없으면 CacheValidators.NONE
+     * @param redirectCheck 리다이렉트로 다음 주소에 가기 전에 부른다 (HTML 소스: robots.txt 확인). 확인하지 않으면 NONE
      * @throws FetchException 연결 실패, 타임아웃, 2xx/304가 아닌 응답, 크기 초과 등
+     * @throws RuntimeException redirectCheck가 던진 예외 그대로 (예: RobotsDisallowedException)
      */
-    FetchOutcome fetch(String url, CacheValidators validators);
+    FetchOutcome fetch(String url, CacheValidators validators, RedirectCheck redirectCheck);
+
+    /** 리다이렉트된 주소를 확인하지 않는 요청 (RSS). */
+    default FetchOutcome fetch(String url, CacheValidators validators) {
+        return fetch(url, validators, RedirectCheck.NONE);
+    }
 }

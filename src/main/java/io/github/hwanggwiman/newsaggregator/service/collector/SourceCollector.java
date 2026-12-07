@@ -7,6 +7,7 @@ import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.CacheValid
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchOutcome;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchResult;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.Fetcher;
+import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.RedirectCheck;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.RobotsPolicy;
 import io.github.hwanggwiman.newsaggregator.service.collector.model.NormalizedArticle;
 import io.github.hwanggwiman.newsaggregator.service.collector.model.RawArticle;
@@ -32,6 +33,7 @@ import org.springframework.stereotype.Service;
  * 새로 받은 값은 결과(CollectResult)에 담아 돌려줄 뿐 여기서 저장하지 않는다. 기사 저장이 끝난 뒤 Dispatcher가 기록한다.
  *
  * <p>robots.txt: 확인 대상 유형(SourceType.respectsRobotsTxt, 지금은 HTML)이면 Fetcher보다 먼저 RobotsPolicy로 확인한다.
+ * 리다이렉트되면 옮겨 간 주소도 요청하기 전에 확인한다(Fetcher에 robotsPolicy::check를 RedirectCheck로 넘김).
  * 금지면 페이지를 요청하지 않고 RobotsDisallowedException(소스 실패)을 던진다.
  *
  * <p>실패 처리:
@@ -85,13 +87,15 @@ public class SourceCollector {
             throw new IllegalStateException("지원하지 않는 소스 유형: " + source.getType());
         }
 
+        RedirectCheck redirectCheck = RedirectCheck.NONE;
         if (source.getType().respectsRobotsTxt()) {
             robotsPolicy.check(source.getUrl());
+            redirectCheck = robotsPolicy::check;
         }
 
         CacheValidators previous = new CacheValidators(source.getEtag(), source.getLastModified());
         // 패턴 매칭 switch: FetchOutcome이 sealed라 두 경우를 모두 다루지 않으면 컴파일되지 않는다.
-        return switch (fetcher.fetch(source.getUrl(), previous)) {
+        return switch (fetcher.fetch(source.getUrl(), previous, redirectCheck)) {
             case FetchOutcome.NotModified() -> {
                 log.info("변경 없음 (소스 id={}, {}): 304", source.getId(), source.getName());
                 yield CollectResult.notModifiedResult();

@@ -12,6 +12,7 @@ import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchExcep
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchOutcome;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchResult;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.Fetcher;
+import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.RedirectCheck;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.RobotsDisallowedException;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.RobotsPolicy;
 import io.github.hwanggwiman.newsaggregator.service.collector.model.NormalizedArticle;
@@ -44,7 +45,7 @@ class SourceCollectorTest {
     };
 
     private static final CacheValidators RECEIVED = new CacheValidators("\"v2\"", null);
-    private final Fetcher okFetcher = (url, validators) ->
+    private final Fetcher okFetcher = (url, validators, redirectCheck) ->
             new FetchOutcome.Modified(new FetchResult(new byte[0], null, RECEIVED));
 
     /** robots.txt 확인을 늘 통과시키는 가짜 정책. robots.txt 자체는 HttpRobotsPolicyTest에서 본다. */
@@ -81,7 +82,7 @@ class SourceCollectorTest {
 
     @Test
     void fetchFailureSavesNothing() {
-        Fetcher failingFetcher = (url, validators) -> {
+        Fetcher failingFetcher = (url, validators, redirectCheck) -> {
             throw new FetchException(url, "HTTP 500");
         };
         SourceCollector collector = new SourceCollector(failingFetcher, allowAll, List.of(fixedAdapter(SourceType.RSS, List.of())), normalizer, recordingStore);
@@ -109,8 +110,10 @@ class SourceCollectorTest {
     void htmlSourceIsCheckedAgainstRobotsBeforeFetching() {
         List<String> events = new ArrayList<>();
         RobotsPolicy recordingPolicy = url -> events.add("robots " + url);
-        Fetcher recordingFetcher = (url, validators) -> {
+        Fetcher recordingFetcher = (url, validators, redirectCheck) -> {
             events.add("fetch " + url);
+            // 실제 Fetcher라면 리다이렉트를 따라가기 전에 부른다
+            redirectCheck.check("https://www.example.com/moved");
             return okFetcher.fetch(url, validators);
         };
         SourceCollector collector = new SourceCollector(recordingFetcher, recordingPolicy,
@@ -118,13 +121,15 @@ class SourceCollectorTest {
 
         collector.collect(htmlSource);
 
-        assertThat(events).containsExactly("robots https://example.com/news", "fetch https://example.com/news");
+        // 첫 주소는 Fetcher 전에, 리다이렉트된 주소는 Fetcher에 넘긴 확인으로
+        assertThat(events).containsExactly("robots https://example.com/news", "fetch https://example.com/news",
+                "robots https://www.example.com/moved");
     }
 
     @Test
     void disallowedPageIsNotRequested() {
         List<String> fetched = new ArrayList<>();
-        Fetcher recordingFetcher = (url, validators) -> {
+        Fetcher recordingFetcher = (url, validators, redirectCheck) -> {
             fetched.add(url);
             return okFetcher.fetch(url, validators);
         };
@@ -144,10 +149,17 @@ class SourceCollectorTest {
         RobotsPolicy denyAll = url -> {
             throw new RobotsDisallowedException("호출되면 안 됨");
         };
-        SourceCollector collector = new SourceCollector(okFetcher, denyAll,
+        List<RedirectCheck> passed = new ArrayList<>();
+        Fetcher recordingFetcher = (url, validators, redirectCheck) -> {
+            passed.add(redirectCheck);
+            return okFetcher.fetch(url, validators);
+        };
+        SourceCollector collector = new SourceCollector(recordingFetcher, denyAll,
                 List.of(fixedAdapter(SourceType.RSS, List.of())), normalizer, recordingStore);
 
         assertThat(collector.collect(rssSource).notModified()).isFalse();
+        // 리다이렉트된 주소도 확인하지 않는다
+        assertThat(passed).containsExactly(RedirectCheck.NONE);
     }
 
     @Test
@@ -163,7 +175,7 @@ class SourceCollectorTest {
     @Test
     void notModifiedSkipsAdapterAndStore() {
         List<CacheValidators> sent = new ArrayList<>();
-        Fetcher notModifiedFetcher = (url, validators) -> {
+        Fetcher notModifiedFetcher = (url, validators, redirectCheck) -> {
             sent.add(validators);
             return new FetchOutcome.NotModified();
         };

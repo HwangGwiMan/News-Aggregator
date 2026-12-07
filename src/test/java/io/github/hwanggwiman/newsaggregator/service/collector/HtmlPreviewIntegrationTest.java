@@ -193,4 +193,27 @@ class HtmlPreviewIntegrationTest {
             assertThat(pageRequests).hasValue(0);
         }
     }
+
+    @Test
+    void redirectToPathDisallowedByRobotsTxtIsUnprocessableWithoutRequestingIt() {
+        // 입력한 주소(/old/home)는 허용이지만, 옮겨 간 /list/today는 robots.txt가 금지
+        try (TestHttpServer strict = new TestHttpServer()
+                .respond("/robots.txt", 200, "text/plain",
+                        "User-agent: *\nDisallow: /list/\n".getBytes(StandardCharsets.UTF_8))
+                .handle("/list/today", exchange -> {
+                    pageRequests.incrementAndGet();
+                    TestHttpServer.send(exchange, 200, "text/html", new byte[0]);
+                })) {
+            strict.handle("/old/home", exchange -> {
+                exchange.getResponseHeaders().set("Location", strict.url("/list/today"));
+                TestHttpServer.send(exchange, 301, null, new byte[0]);
+            });
+
+            MvcTestResult result = preview(strict.url("/old/home"), FULL_SELECTORS);
+
+            assertProblem(result, HttpStatus.UNPROCESSABLE_CONTENT);
+            assertThat(result).bodyJson().extractingPath("$.detail").asString().contains("robots.txt");
+            assertThat(pageRequests).hasValue(0);
+        }
+    }
 }

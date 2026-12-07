@@ -318,6 +318,100 @@ class DispatcherIntegrationTest {
         server.respond("/robots.txt", 200, "text/plain", content.getBytes(StandardCharsets.UTF_8));
     }
 
+    // ---- robots.txt: 리다이렉트된 주소 ----
+
+    private void redirect(TestHttpServer from, String path, String location) {
+        from.handle(path, exchange -> {
+            exchange.getResponseHeaders().set("Location", location);
+            TestHttpServer.send(exchange, 301, null, new byte[0]);
+        });
+    }
+
+    /** path로 온 요청 수를 세며 목록 페이지를 응답한다. 0이면 "요청하지 않았다". */
+    private static AtomicInteger countingPage(TestHttpServer target, String path) {
+        AtomicInteger requests = new AtomicInteger();
+        target.handle(path, exchange -> {
+            requests.incrementAndGet();
+            TestHttpServer.send(exchange, 200, "text/html", TestHttpServer.readResource("/pages/news-list.html"));
+        });
+        return requests;
+    }
+
+    @Test
+    void redirectToPathDisallowedByRobotsTxtIsNotRequested() {
+        // 등록한 /list/start는 허용이지만 옮겨 간 /private/list는 금지
+        robotsTxt("User-agent: *\nDisallow: /private/\n");
+        AtomicInteger targetRequests = countingPage(server, "/private/list");
+        redirect(server, "/list/start", "/private/list");
+        Long id = sourceRepository.save(
+                new Source("HTML", SourceType.HTML, server.url("/list/start"), SELECTORS)).getId();
+
+        assertThat(dispatcher.dispatchDue()).isEqualTo(new DispatchResult(1, 0, 1));
+
+        assertThat(targetRequests).hasValue(0);
+        assertThat(itemRepository.count()).isZero();
+        assertThat(sourceRepository.findById(id).orElseThrow().getLastError())
+                .contains("RobotsDisallowedException");
+    }
+
+    @Test
+    void redirectToOtherOriginIsCheckedAgainstItsOwnRobotsTxt() {
+        // 다른 출처(포트가 다른 테스트 서버)로 옮겨 간다. 등록한 쪽의 robots.txt는 없음(= 허용), 옮겨 간 쪽은 전부 금지
+        try (TestHttpServer other = new TestHttpServer()) {
+            other.respond("/robots.txt", 200, "text/plain", "User-agent: *\nDisallow: /\n".getBytes(StandardCharsets.UTF_8));
+            AtomicInteger targetRequests = countingPage(other, "/list/today");
+            redirect(server, "/moved", other.url("/list/today"));
+            Long id = sourceRepository.save(
+                    new Source("HTML", SourceType.HTML, server.url("/moved"), SELECTORS)).getId();
+
+            assertThat(dispatcher.dispatchDue()).isEqualTo(new DispatchResult(1, 0, 1));
+
+            assertThat(targetRequests).hasValue(0);
+            // 어느 사이트의 규칙인지 알 수 있게 옮겨 간 쪽의 robots.txt 주소가 남는다
+            assertThat(sourceRepository.findById(id).orElseThrow().getLastError())
+                    .contains("RobotsDisallowedException")
+                    .contains(other.url("/robots.txt"));
+        }
+    }
+
+    @Test
+    void redirectToOtherOriginAllowedByItsRobotsTxtIsCollected() {
+        try (TestHttpServer other = new TestHttpServer()) {
+            other.respond("/robots.txt", 200, "text/plain",
+                    "User-agent: *\nDisallow: /private/\n".getBytes(StandardCharsets.UTF_8));
+            countingPage(other, "/list/today");
+            redirect(server, "/moved", other.url("/list/today"));
+            sourceRepository.save(new Source("HTML", SourceType.HTML, server.url("/moved"), SELECTORS));
+
+            assertThat(dispatcher.dispatchDue()).isEqualTo(new DispatchResult(1, 1, 0));
+            assertThat(itemRepository.count()).isEqualTo(3);
+        }
+    }
+
+    @Test
+    void redirectedRssFeedIsNotCheckedAgainstRobotsTxt() {
+        robotsTxt("User-agent: *\nDisallow: /\n");
+        redirect(server, "/old-feed.xml", "/feed.xml");
+        save("RSS", SourceType.RSS, server.url("/old-feed.xml"));
+
+        assertThat(dispatcher.dispatchDue()).isEqualTo(new DispatchResult(1, 1, 0));
+    }
+
+    @Test
+    void redirectedRobotsTxtDoesNotCheckRobotsTxtAgain() {
+        // robots.txt 요청 자신은 확인 없이 보낸다. 확인을 붙이면 robots.txt를 받으려고 robots.txt를 확인하게 된다
+        redirect(server, "/robots.txt", "/real-robots.txt");
+        server.respond("/real-robots.txt", 200, "text/plain",
+                "User-agent: *\nDisallow: /private/\n".getBytes(StandardCharsets.UTF_8));
+        AtomicInteger targetRequests = countingPage(server, "/private/list");
+        redirect(server, "/list/start", "/private/list");
+        sourceRepository.save(new Source("HTML", SourceType.HTML, server.url("/list/start"), SELECTORS));
+
+        assertThat(dispatcher.dispatchDue()).isEqualTo(new DispatchResult(1, 0, 1));
+        // 옮겨 간 robots.txt의 규칙이 적용된다
+        assertThat(targetRequests).hasValue(0);
+    }
+
     @Test
     void htmlPageDisallowedByRobotsTxtIsNotRequestedAndRecordedAsFailure() {
         robotsTxt("User-agent: *\nDisallow: /list/\n");

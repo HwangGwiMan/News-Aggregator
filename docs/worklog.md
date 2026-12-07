@@ -14,7 +14,7 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 | 2026-12-02 | 프로젝트 생성, PostgreSQL/Flyway 연결 |
 | 2026-12-03 | 수집 파이프라인 전 단계: 엔티티 → URL 정규화 → Normalizer → 저장 → Fetcher/RSS Adapter → Dispatcher → 조건부 요청 |
 | 2026-12-04 | 조회 API(목록·검색), 소스 관리 API, HTML Adapter, robots.txt / 프론트엔드 시작 (목록, 소스 관리, 등록·수정 폼, 선택자 설정, 검색) |
-| 2026-12-07 | 수집기 외부 요청 주소 제한 (SSRF 방어), HTML 선택자 미리보기 API, HTML 상대 링크를 리다이렉트 뒤 주소 기준으로 |
+| 2026-12-07 | 수집기 외부 요청 주소 제한 (SSRF 방어), HTML 선택자 미리보기 API, HTML 상대 링크를 리다이렉트 뒤 주소 기준으로, 리다이렉트된 주소의 robots.txt 확인 |
 
 ## 백엔드
 
@@ -39,6 +39,7 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 | #40 | HTML 선택자 미리보기 API (#25) | 수집과 같은 단계를 거치고 저장만 안 함(보이는 것 = 저장될 것). 입력을 고쳐야 하면 422(내부 주소 포함), 상대 사이트 실패는 502 |
 | #42 | 미리보기 오류 응답 다듬기 (#41) | 예외 메시지에 풀린 주소를 넣지 않음(만드는 곳에서 빼고 로그로). robots.txt를 못 가져오면 수집기는 금지, 미리보기는 502 |
 | #44 | HTML 상대 링크를 리다이렉트 뒤 주소 기준으로 (#38) | 인터셉터가 최종 주소를 요청 속성으로 넘김. 영구 이동이어도 소스 URL은 자동으로 바꾸지 않고 미리보기 `finalUrl`로 알림 |
+| #46 | 리다이렉트된 주소의 robots.txt 확인 (#45) | 확인을 빈 대신 요청마다 콜백(`RedirectCheck`)으로 넘겨 순환 의존 없이. 주소 검사 → robots.txt 순, 첫 주소는 지금처럼 Fetcher 전에 |
 
 ## 프론트엔드
 
@@ -90,6 +91,8 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 - **예외 메시지는 여러 겹으로 감싸져 결국 API 응답·`last_error`로 나간다.** 내부 주소 차단 메시지의 풀린 주소(`db.internal → 10.0.0.5`)가 미리보기 `detail`로 나가 인증 없는 내부 DNS 조회 통로가 됐다. 메시지는 Fetcher·robots.txt(RestClient 예외 메시지 안) 두 경로로 퍼지므로, 응답 직전이 아니라 **처음 만드는 곳에서** 빼고 진단 정보는 로그로 (#42)
 - RFC 9309의 "robots.txt를 가져올 수 없음 = 전부 금지"는 수집기의 판단이고, 사용자에게는 "입력을 고쳐라"(422)가 아니라 "상대 서버 문제"(502)다. 같은 예외에 이유 플래그(`isUnavailable()`)를 두고 보여 주는 쪽만 나눔 (#42)
 - **RestClient `exchange`가 받는 응답은 Spring이 한 번 더 감싼 것이라 인터셉터가 돌려준 응답 객체를 꺼낼 수 없다.** 인터셉터가 알게 된 것(리다이렉트 뒤 최종 주소)은 **요청 속성**으로 넘긴다: 인터셉터가 받은 요청과 `exchange`의 요청이 같은 객체라 속성 맵도 같다 (Spring 7.1 `DefaultRestClient`·`InterceptingClientHttpRequest` 소스로 확인) (#44)
+- **빈 순환(A가 B를 쓰는데 B를 만들 때 A가 필요)은 늦게 꺼내기(`ObjectProvider`)보다 요청마다 넘길 수 있는지 먼저 본다.** robots.txt 확인을 인터셉터 빈에 넣는 대신 Fetcher 인자(`RedirectCheck`)로 넘기니 순환이 없어지고, robots.txt 요청 자신은 확인 없이 보내 무한 확인도 저절로 막혔다 (#46)
+- RestClient는 인터셉터가 던진 `IOException`만 `ResourceAccessException`으로 감싸고 그 밖의 예외는 그대로 던진다 (Spring 7.1 `DefaultRestClient`). 인터셉터에서 던진 `RobotsDisallowedException`이 Fetcher의 `catch (RestClientException)`에 걸리지 않고 받는 쪽까지 그대로 간다 (#46)
 - **Java `URI`는 한글 호스트를 예외 없이 받아들이고 `getHost()`만 `null`을 돌려준다** (호스트 대신 registry authority로 해석). "호스트가 없다"로 판단해 한글 도메인이 400이 됐다 → 호스트만 `IDN.toASCII`로 바꾼 뒤 판단·저장 (#35)
 
 ### Spring / API
@@ -125,8 +128,7 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 | 이슈 | 영역 | 내용 | 순서 |
 |---|---|---|---|
 | #26 | frontend | HTML 선택자 미리보기 화면 | API 준비됨 (#40, #42, 리다이렉트 안내용 `finalUrl`은 #44) |
-| #45 | backend | robots.txt: 리다이렉트된 주소의 규칙도 확인 | 다음 백엔드 작업 |
-| #43 | backend | 수집 실패 메시지 정리 (RestClient 문구·중복 URL 제거) | #45 다음 |
+| #43 | backend | 수집 실패 메시지 정리 (RestClient 문구·중복 URL 제거) | 다음 백엔드 작업 |
 | #30 | backend, frontend | CI 도입 | 프론트엔드 검사용 스크립트 먼저 |
 | #34 | backend | 오래된 기사 보관 방침 | 방침 결정 |
 | #28 | backend, frontend | 운영 준비: 배포 방식, SPA fallback, API 인증 결정 | 함께 결정 |
