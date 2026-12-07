@@ -14,7 +14,7 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 | 2026-12-02 | 프로젝트 생성, PostgreSQL/Flyway 연결 |
 | 2026-12-03 | 수집 파이프라인 전 단계: 엔티티 → URL 정규화 → Normalizer → 저장 → Fetcher/RSS Adapter → Dispatcher → 조건부 요청 |
 | 2026-12-04 | 조회 API(목록·검색), 소스 관리 API, HTML Adapter, robots.txt / 프론트엔드 시작 (목록, 소스 관리, 등록·수정 폼, 선택자 설정, 검색) |
-| 2026-12-07 | 수집기 외부 요청 주소 제한 (SSRF 방어) |
+| 2026-12-07 | 수집기 외부 요청 주소 제한 (SSRF 방어), HTML 선택자 미리보기 API |
 
 ## 백엔드
 
@@ -36,6 +36,7 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 | #21 | robots.txt 확인 | HTML 소스만, RFC 9309 상태 코드 처리, crawler-commons, 출처별 24시간 캐시 |
 | #35 | 한글 도메인 소스 URL 등록 (#27) | 호스트만 punycode로 바꿔 저장. 검증·중복 비교·저장이 모두 바꾼 값 기준 |
 | #37 | 수집기 외부 요청 주소 제한, SSRF 방어 (#24) | 풀린 주소 중 하나라도 내부면 거부. 리다이렉트는 HttpClient 대신 인터셉터가 따라가며 매번 검사 |
+| #40 | HTML 선택자 미리보기 API (#25) | 수집과 같은 단계를 거치고 저장만 안 함(보이는 것 = 저장될 것). 입력을 고쳐야 하면 422(내부 주소 포함), 상대 사이트 실패는 502 |
 
 ## 프론트엔드
 
@@ -87,6 +88,8 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 - **Java `URI`는 한글 호스트를 예외 없이 받아들이고 `getHost()`만 `null`을 돌려준다** (호스트 대신 registry authority로 해석). "호스트가 없다"로 판단해 한글 도메인이 400이 됐다 → 호스트만 `IDN.toASCII`로 바꾼 뒤 판단·저장 (#35)
 
 ### Spring / API
+- **HTTP 422의 이름은 RFC 9110에서 "Unprocessable Content"로 바뀌었다** (예전 RFC 4918은 "Unprocessable Entity"). Spring 7은 `HttpStatus.UNPROCESSABLE_CONTENT`를 쓴다 (#25)
+- 같은 예외라도 원인에 따라 상태 코드가 달라야 할 수 있다: 내부 주소라 막힌 `FetchException`은 상대 사이트 실패(502)가 아니라 입력을 고쳐야 하는 경우(422). 예외 클래스를 늘리지 않고 원인 체인을 보는 메서드(`isBlockedAddress()`)로 나눔 (#25)
 - `@RequestParam`에 제약을 직접 달면 범위 오류·타입 오류가 서로 다른 예외로 갈라진다 → record + `@Valid @ModelAttribute`로 하나의 `errors` 형식. record는 생성자로 받으므로 타입 변환 실패가 있으면 나머지 검증은 실행되지 않는다 (#15)
 - 두 필드를 함께 봐야 하는 검증은 클래스 수준 제약으로 하고 `addPropertyNode("html")`로 오류를 필드에 붙이면 `errors` 형식을 유지할 수 있다 (#19)
 - Hibernate 7.4는 `@JdbcTypeCode(SqlTypes.JSON)` 필드를 Jackson 3로 변환한다 → record를 `jsonb`에 그대로 저장 (#19)
@@ -115,7 +118,8 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 
 | 이슈 | 영역 | 내용 | 순서 |
 |---|---|---|---|
-| #24 | backend | 수집기 외부 요청 주소 제한 (SSRF 방어) | 먼저 |
-| #25 | backend | HTML 선택자 미리보기 API | #24 다음 |
-| #26 | frontend | HTML 선택자 미리보기 화면 | #25 다음 |
+| #26 | frontend | HTML 선택자 미리보기 화면 | #25 다음 (API 준비됨) |
+| #38 | backend | HTML 소스: 리다이렉트 뒤 최종 URL을 상대 링크 기준으로 | 다음 백엔드 작업 |
+| #30 | backend, frontend | CI 도입 | 프론트엔드 검사용 스크립트 먼저 |
+| #34 | backend | 오래된 기사 보관 방침 | 방침 결정 |
 | #28 | backend, frontend | 운영 준비: 배포 방식, SPA fallback, API 인증 결정 | 함께 결정 |

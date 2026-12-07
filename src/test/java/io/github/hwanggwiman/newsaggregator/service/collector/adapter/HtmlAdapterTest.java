@@ -155,6 +155,33 @@ class HtmlAdapterTest {
         assertThat(articles.getLast().url()).isEqualTo("https://news.example.com/n/" + (HtmlAdapter.MAX_ITEMS - 1));
     }
 
+    @Test
+    void extractReportsMatchedCountBeyondMaxItems() {
+        StringBuilder page = new StringBuilder("<ul>");
+        for (int i = 0; i < HtmlAdapter.MAX_ITEMS + 50; i++) {
+            page.append("<li><a href=\"/n/").append(i).append("\">기사 ").append(i).append("</a></li>");
+        }
+        page.append("</ul>");
+
+        HtmlExtraction extraction = adapter.extract(PAGE_URL, itemOnly("li"),
+                new FetchResult(page.toString().getBytes(StandardCharsets.UTF_8), null));
+
+        // 미리보기가 "몇 개가 맞았고 그중 몇 개만 수집하는지" 알려 줄 수 있게, 맞은 수는 자르기 전 값
+        assertThat(extraction.matchedCount()).isEqualTo(HtmlAdapter.MAX_ITEMS + 50);
+        assertThat(extraction.articles()).hasSize(HtmlAdapter.MAX_ITEMS);
+    }
+
+    @Test
+    void extractUsesGivenBaseUrlWithoutSource() {
+        HtmlExtraction extraction = adapter.extract("https://other.example.net/a/b", FULL,
+                new FetchResult(TestHttpServer.readResource("/pages/news-list.html"), null));
+
+        assertThat(extraction.matchedCount()).isEqualTo(4);
+        assertThat(extraction.articles()).extracting(RawArticle::url).containsExactly(
+                "https://other.example.net/news/1", "https://other.example.org/story?id=2", null,
+                "https://other.example.net/a/detail/4");
+    }
+
     @ParameterizedTest
     @CsvSource(delimiter = '|', nullValues = "null", value = {
             "text/html; charset=EUC-KR       | EUC-KR",

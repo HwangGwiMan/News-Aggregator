@@ -34,7 +34,7 @@ public class HtmlAdapter implements SourceAdapter {
     private static final Logger log = LoggerFactory.getLogger(HtmlAdapter.class);
 
     /** 한 페이지에서 꺼내는 최대 기사 수. 선택자를 잘못 써서 페이지 전체를 긁는 경우를 막는다. */
-    static final int MAX_ITEMS = 200;
+    public static final int MAX_ITEMS = 200;
 
     @Override
     public SourceType supportedType() {
@@ -48,23 +48,36 @@ public class HtmlAdapter implements SourceAdapter {
             // 엔티티와 DB 제약조건이 막으므로 일어나지 않아야 한다.
             throw new IllegalStateException("HTML 소스에 선택자 설정이 없음: id=" + source.getId());
         }
-        Document document = parse(fetched, source.getUrl());
+        HtmlExtraction extraction = extract(source.getUrl(), selectors, fetched);
+        if (extraction.matchedCount() > MAX_ITEMS) {
+            log.warn("기사 요소가 너무 많아 앞의 {}개만 씀 (소스 id={}, 찾은 수={}, 선택자={})",
+                    MAX_ITEMS, source.getId(), extraction.matchedCount(), selectors.itemSelector());
+        }
+        return extraction.articles();
+    }
+
+    /**
+     * 저장된 소스 없이 URL과 선택자만으로 기사를 꺼낸다. 선택자 미리보기(HtmlPreviewService)가 쓰고, adapt도 이것을 부른다.
+     * 미리보기에는 저장된 Source가 없으므로, 엔티티를 임시로 만들지 않도록 필요한 값만 받는다.
+     *
+     * @param baseUrl 상대 링크의 기준 URL (보통 요청한 페이지 주소). 문서에 base href가 있으면 그것이 우선
+     * @throws AdapterException HTML을 읽을 수 없거나 기사 선택자에 맞는 요소가 없을 때
+     */
+    public HtmlExtraction extract(String baseUrl, HtmlSelectors selectors, FetchResult fetched) {
+        Document document = parse(fetched, baseUrl);
 
         Elements items = document.select(selectors.itemSelector());
         if (items.isEmpty()) {
             // 빈 목록을 성공으로 두면 사이트 구조가 바뀌어도 아무도 모른다. 실패로 기록해 last_error에 남긴다.
             throw new AdapterException("기사 선택자에 맞는 요소가 없음 (" + selectors.itemSelector()
-                    + "). 사이트 구조가 바뀌었는지 확인하세요");
-        }
-        if (items.size() > MAX_ITEMS) {
-            log.warn("기사 요소가 너무 많아 앞의 {}개만 씀 (소스 id={}, 찾은 수={}, 선택자={})",
-                    MAX_ITEMS, source.getId(), items.size(), selectors.itemSelector());
+                    + "). 선택자가 맞는지, 사이트 구조가 바뀌었는지 확인하세요");
         }
         ZoneId zone = selectors.zone();
-        return items.stream()
+        List<RawArticle> articles = items.stream()
                 .limit(MAX_ITEMS)
                 .map(item -> toRawArticle(item, selectors, zone))
                 .toList();
+        return new HtmlExtraction(items.size(), articles);
     }
 
     /**

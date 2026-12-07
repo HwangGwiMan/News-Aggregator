@@ -78,6 +78,24 @@ Content-Type: application/json
   }
 }
 
+### HTML 선택자 미리보기 → 200. 등록 전에 이 url과 선택자로 무엇이 수집되는지 본다 (저장하지 않음)
+# 실제 수집과 같은 단계(robots.txt 확인 → 페이지 받기 → 선택자 → 정리)를 거친 "저장될 모습"이다.
+# 응답: matchedCount(맞은 요소 수), articleCount/articles(저장될 기사, 앞 20개), skippedCount/skipped(건너뛸 기사와 이유, 앞 20개)
+# 오류: 맞는 요소 0개·robots.txt 금지·내부 주소 → 422, 상대 사이트에서 받지 못함(404, 타임아웃 등) → 502
+POST {{host}}/api/sources/html-preview
+Content-Type: application/json
+
+{
+  "url": "https://example.com/news",
+  "html": {
+    "itemSelector": "ul.news > li",
+    "linkSelector": "a.headline",
+    "summarySelector": "p.lead",
+    "publishedAtSelector": "time",
+    "timeZone": "Asia/Seoul"
+  }
+}
+
 ### HTML 선택자 변경: 설정 전체를 바꾼다. 조건부 요청 값과 실패 기록이 초기화되고 바로 수집 대상이 된다
 PATCH {{host}}/api/sources/2
 Content-Type: application/json

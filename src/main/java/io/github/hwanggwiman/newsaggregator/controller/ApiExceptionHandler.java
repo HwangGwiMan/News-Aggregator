@@ -1,5 +1,8 @@
 package io.github.hwanggwiman.newsaggregator.controller;
 
+import io.github.hwanggwiman.newsaggregator.service.collector.adapter.AdapterException;
+import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchException;
+import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.RobotsDisallowedException;
 import io.github.hwanggwiman.newsaggregator.service.source.DuplicateSourceUrlException;
 import io.github.hwanggwiman.newsaggregator.service.source.HtmlSelectorsNotAllowedException;
 import io.github.hwanggwiman.newsaggregator.service.source.SourceNotFoundException;
@@ -55,6 +58,36 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(UnsupportedSourceTypeException.class)
     public ProblemDetail handleUnsupportedType(UnsupportedSourceTypeException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
+    }
+
+    /*
+     * 수집 단계의 실패(소스 실패와 같은 예외). Dispatcher는 이 예외를 안에서 잡아 last_error에 남기므로,
+     * 컨트롤러까지 올라오는 것은 요청 안에서 수집 단계를 실행하는 미리보기(HtmlPreviewService)뿐이다.
+     *
+     * 422: 요청 형식은 맞지만 이 설정으로는 수집할 수 없음 → 사용자가 URL이나 선택자를 고쳐야 한다
+     * 502: 상대 사이트에서 받지 못함 → 설정 문제가 아닐 수 있고, 나중에 다시 해 볼 수 있다
+     */
+
+    /** 선택자에 맞는 요소가 없음, HTML을 읽을 수 없음. */
+    @ExceptionHandler(AdapterException.class)
+    public ProblemDetail handleAdapterFailure(AdapterException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_CONTENT, e.getMessage());
+    }
+
+    /** robots.txt가 금지하거나 robots.txt를 가져올 수 없음(명세상 전부 금지). 이 사이트는 수집하지 않는다. */
+    @ExceptionHandler(RobotsDisallowedException.class)
+    public ProblemDetail handleRobotsDisallowed(RobotsDisallowedException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_CONTENT, e.getMessage());
+    }
+
+    /**
+     * 내부 주소라 막힌 경우는 상대 사이트가 실패한 것이 아니라 우리가 거부한 것이므로 422(URL을 고쳐야 함).
+     * 그 밖의 실패(연결 실패, 타임아웃, 2xx가 아닌 응답, 크기 초과)는 502.
+     */
+    @ExceptionHandler(FetchException.class)
+    public ProblemDetail handleFetchFailure(FetchException e) {
+        HttpStatus status = e.isBlockedAddress() ? HttpStatus.UNPROCESSABLE_CONTENT : HttpStatus.BAD_GATEWAY;
+        return ProblemDetail.forStatusAndDetail(status, e.getMessage());
     }
 
     /** @Valid 검증 실패: 틀린 필드를 모두 errors에 담아 한 번에 알려 준다. */

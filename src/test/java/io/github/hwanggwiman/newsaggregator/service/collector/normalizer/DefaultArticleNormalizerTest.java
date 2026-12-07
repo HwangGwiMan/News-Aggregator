@@ -59,6 +59,16 @@ class DefaultArticleNormalizerTest {
                     .isInstanceOf(InvalidArticleException.class)
                     .hasCauseInstanceOf(InvalidUrlException.class);
         }
+
+        @Test
+        void reasonIncludesUrlErrorWithoutUrl() {
+            assertThatThrownBy(() -> normalize("제목", "ftp://example.com/a", null, null, null))
+                    .isInstanceOfSatisfying(InvalidArticleException.class, e -> {
+                        // 미리보기 응답은 URL을 따로 보여 주므로, 이유에는 URL이 들어가지 않는다.
+                        assertThat(e.getReason()).isEqualTo("URL 오류 (http/https가 아님)");
+                        assertThat(e.getUrl()).isEqualTo("ftp://example.com/a");
+                    });
+        }
     }
 
     @Nested
@@ -84,7 +94,8 @@ class DefaultArticleNormalizerTest {
         void emptyTitleIsRejected(String title) {
             assertThatThrownBy(() -> normalize(title, URL, null, null, null))
                     .isInstanceOf(InvalidArticleException.class)
-                    .hasMessageContaining("제목 없음");
+                    .hasMessageContaining("제목 없음")
+                    .extracting("reason").isEqualTo("제목 없음");
         }
     }
 
