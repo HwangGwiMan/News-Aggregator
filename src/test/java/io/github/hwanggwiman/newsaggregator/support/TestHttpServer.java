@@ -11,6 +11,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 테스트용 HTTP 서버. JDK 내장 HttpServer라 추가 의존성이 없다.
@@ -20,6 +21,7 @@ public final class TestHttpServer implements AutoCloseable {
 
     private final HttpServer server;
     private final ExecutorService executor = Executors.newCachedThreadPool();
+    private final AtomicInteger requestCount = new AtomicInteger();
 
     public TestHttpServer() {
         try {
@@ -34,8 +36,16 @@ public final class TestHttpServer implements AutoCloseable {
     }
 
     public TestHttpServer handle(String path, HttpHandler handler) {
-        server.createContext(path, handler);
+        server.createContext(path, exchange -> {
+            requestCount.incrementAndGet();
+            handler.handle(exchange);
+        });
         return this;
+    }
+
+    /** 등록한 경로들이 받은 요청 수. "요청이 나가지 않았음"을 확인하는 데 쓴다. */
+    public int requestCount() {
+        return requestCount.get();
     }
 
     /** path에 고정 응답을 등록한다. */

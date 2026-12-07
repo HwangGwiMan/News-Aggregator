@@ -19,7 +19,7 @@ public class HttpFetcher implements Fetcher {
     private final RestClient restClient;
     private final long maxBodySize;
 
-    /** collectorRestClient: config.CollectorHttpConfig에서 타임아웃과 User-Agent를 설정한 RestClient */
+    /** collectorRestClient: config.CollectorHttpConfig에서 타임아웃, User-Agent, 주소 제한을 설정한 RestClient */
     public HttpFetcher(RestClient collectorRestClient, CollectorHttpProperties properties) {
         this.restClient = collectorRestClient;
         this.maxBodySize = properties.maxBodySize().toBytes();
@@ -43,6 +43,10 @@ public class HttpFetcher implements Fetcher {
         } catch (FetchException e) {
             throw e;
         } catch (RestClientException e) {
+            // 주소 제한(GuardedRedirectInterceptor)에 막힘. RestClient가 감싼 메시지 대신 막힌 이유만 남긴다.
+            if (e.getCause() instanceof BlockedAddressException blocked) {
+                throw new FetchException(url, blocked.getMessage(), e);
+            }
             // 연결 실패, 타임아웃 등. RestClient는 이를 ResourceAccessException(RestClientException의 하위)으로 감싼다.
             throw new FetchException(url, "요청 실패: " + e.getMessage(), e);
         }

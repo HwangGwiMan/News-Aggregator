@@ -20,9 +20,10 @@ class HttpFetcherTest {
     private static final int MAX_BYTES = 1024;
 
     private final CollectorHttpProperties properties = new CollectorHttpProperties(
-            Duration.ofSeconds(1), Duration.ofMillis(500), DataSize.ofBytes(MAX_BYTES), "TestAgent/1.0");
-    private final RestClient restClient =
-            new CollectorHttpConfig().collectorRestClient(RestClient.builder(), properties);
+            Duration.ofSeconds(1), Duration.ofMillis(500), DataSize.ofBytes(MAX_BYTES), "TestAgent/1.0", true);
+    /** 테스트 서버가 127.0.0.1이라 내부 주소를 허용한 정책으로 만든다. 주소 제한은 아래 별도 테스트와 GuardedRedirectInterceptorTest에서 */
+    private final RestClient restClient = new CollectorHttpConfig()
+            .collectorRestClient(RestClient.builder(), properties, new PublicAddressPolicy(true));
     private final HttpFetcher fetcher = new HttpFetcher(restClient, properties);
     private final TestHttpServer server = new TestHttpServer();
 
@@ -135,6 +136,21 @@ class HttpFetcherTest {
 
         assertThatThrownBy(() -> fetch(server.url("/chunked")))
                 .isInstanceOf(FetchException.class).hasMessageContaining("크기 초과");
+    }
+
+    @Test
+    void privateAddressIsBlockedByDefaultPolicy() {
+        server.respond("/feed", 200, "text/xml", bytes(10));
+        RestClient guarded = new CollectorHttpConfig()
+                .collectorRestClient(RestClient.builder(), properties, new PublicAddressPolicy(false));
+        HttpFetcher guardedFetcher = new HttpFetcher(guarded, properties);
+
+        // 테스트 서버는 127.0.0.1(loopback)이다. 요청이 나가지 않아야 한다.
+        assertThatThrownBy(() -> guardedFetcher.fetch(server.url("/feed"), CacheValidators.NONE))
+                .isInstanceOf(FetchException.class)
+                .hasMessageContaining("내부 주소라 요청하지 않음")
+                .hasMessageContaining("127.0.0.1");
+        assertThat(server.requestCount()).isZero();
     }
 
     @Test

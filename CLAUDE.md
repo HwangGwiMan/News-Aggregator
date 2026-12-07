@@ -40,10 +40,10 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 기사 검색: 같은 API에 `q` (제목/요약 부분 일치, `pg_trgm` GIN 인덱스. Flyway V5)
   - HTML Adapter: RSS가 없는 사이트를 소스별 CSS 선택자로 수집 (`HtmlAdapter`, Flyway V6 `source.html_selectors`)
   - robots.txt 확인: HTML 소스는 수집 전에 사이트의 robots.txt로 허용 여부 확인 (`RobotsPolicy`/`HttpRobotsPolicy`)
+  - 수집기 외부 요청 주소 제한 (SSRF 방어): 내부망 주소로는 요청하지 않고, 리다이렉트도 한 단계씩 검사 (`PublicAddressPolicy`, `GuardedRedirectInterceptor`)
 - 지금까지 한 작업의 요약과 배운 점: **`docs/worklog.md`**
 - 다음 작업은 **GitHub Issues**로 관리 (라벨 `backend`/`frontend`, 계획은 이슈 본문). 백엔드 쪽 현재 순서:
-  1. #24 수집기 외부 요청 주소 제한 (SSRF 방어) — #25의 선행 작업
-  2. #25 HTML 선택자 미리보기 API (화면은 #26, 프론트엔드)
+  1. #25 HTML 선택자 미리보기 API (화면은 #26, 프론트엔드)
   - #28 운영 준비 (배포 방식·SPA fallback·API 인증은 프론트엔드 세션과 함께 결정)
 - 프론트엔드(Vue 3)는 별도 세션에서 진행 (아래 "프론트엔드 작업" 참고)
 
@@ -79,7 +79,21 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - Fetcher (`HttpFetcher`): RSS/HTML/API 모두 HTTP GET이라 구현은 하나
   - 결과는 sealed interface `FetchOutcome`: `Modified(FetchResult)`(200) 또는 `NotModified`(304). 받는 쪽은 패턴 매칭 `switch`로 나눔
   - 본문은 바이트 그대로(`FetchResult`) 넘김. 인코딩(EUC-KR 등)은 XML 선언을 보고 Adapter가 해석
-  - 안전장치 (`collector.http.*`): 연결 5초/읽기 10초 타임아웃, 응답 5MB 제한(Content-Length와 실제 읽은 양 모두 확인), User-Agent 명시, 리다이렉트 따라감(https→http 제외)
+  - 안전장치 (`collector.http.*`): 연결 5초/읽기 10초 타임아웃, 응답 5MB 제한(Content-Length와 실제 읽은 양 모두 확인), User-Agent 명시, 내부 주소 금지, 리다이렉트 따라감(아래)
+- 외부 요청 주소 제한 (SSRF 방어, `fetcher/OutboundAddressPolicy` → `PublicAddressPolicy`, `fetcher/GuardedRedirectInterceptor`):
+  - 수집기는 사용자가 등록한 URL로 서버가 직접 요청하므로, 막지 않으면 `localhost`·사설망·클라우드 메타데이터(`169.254.169.254`)를 읽는 통로가 된다 (API에 인증도 없음)
+  - 호스트를 DNS로 풀어 나온 주소 중 **하나라도** 공개 주소가 아니면 요청하지 않는다 (공개/내부를 섞어 돌려주는 DNS 대비)
+    - 막는 대역: IPv4 `0/8`, `10/8`, `100.64/10`(CGNAT), `127/8`, `169.254/16`, `172.16/12`, `192.0.0/24`, `192.168/16`, `198.18/15`, `224/4`(multicast), `240/4`(예약·브로드캐스트) / IPv6 `::/96`(`::`, `::1`, 옛 IPv4-compatible), `fc00::/7`, `fe80::/10`, `fec0::/10`, `ff00::/8`
+    - IPv4를 품은 IPv6(IPv4-mapped `::ffff:0:0/96`, NAT64 `64:ff9b::/96`, 6to4 `2002::/16`)는 품은 IPv4로 다시 판단
+    - 해석은 JDK HttpClient와 같은 `InetAddress.getAllByName`. JDK는 `2130706433`, `127.1`을 127.0.0.1로, `0177.0.0.1`은 (8진수가 아니라) 177.0.0.1로 읽는다 — 검사와 연결이 같은 해석기를 써야 판단이 갈리지 않으므로 문자열 패턴으로 막지 않는다
+  - **리다이렉트는 인터셉터가 직접 따라간다**: HttpClient는 `Redirect.NEVER`. HttpClient가 따라가면 공개 주소가 `Location: http://127.0.0.1/`로 보낼 때 검사를 건너뛰기 때문
+    - 301/302/303/307/308, GET/HEAD만, 최대 5번(RFC 9309 최소), 매번 주소 검사. 상대 `Location`은 현재 주소 기준, fragment는 버림. 요청 헤더(User-Agent, 조건부 요청)는 그대로 옮김
+    - 따라가지 않는 3xx(https→http, 5번 초과, `Location` 없음/잘못됨)는 그대로 돌려줌 → Fetcher는 `HTTP 3xx` 실패, robots.txt는 "따라가지 못한 리다이렉트" = 허용
+    - `collectorRestClient`의 인터셉터라 Fetcher와 robots.txt 요청이 모두 보호된다
+  - 막히면 `BlockedAddressException`(`IOException` 하위 → RestClient가 연결 실패처럼 감쌈) → Fetcher는 `FetchException`(소스 실패, `last_error`에 "내부 주소라 요청하지 않음: 호스트 → 주소"), robots.txt는 "가져올 수 없음" = 전부 금지 (막힌 리다이렉트를 "따라가지 못한 리다이렉트"로 보지 않음)
+  - 등록 시점에는 검사하지 않음: DNS는 바뀔 수 있으므로 요청하는 순간에 검사
+  - 설정 `collector.http.allow-private-addresses`(기본 `false`). 로컬에서 내 컴퓨터의 서버를 수집할 때만 켠다. 테스트는 `TestHttpServer`가 127.0.0.1이라 `build.gradle.kts`에서 `true`, 주소 제한을 확인하는 통합 테스트(`CollectorAddressGuardIntegrationTest`)만 다시 끔
+  - **남는 한계**: DNS rebinding — 검사한 뒤 HttpClient가 연결하며 DNS를 다시 푸는 사이 응답이 바뀌면 못 막는다. JDK HttpClient는 클라이언트별 DNS 해석기를 바꿀 수 없음 (JVM 전체 SPI는 DB 연결에도 영향)
 - RSS Adapter (`RssAdapter`): 값은 정리하지 않고 그대로 꺼냄
   - link(없으면 links 첫 번째), summary는 description(없으면 content), publishedAt은 published(없으면 updated)
   - ROME은 DOCTYPE 선언을 거부(XXE 방지). DOCTYPE이 있는 옛 RSS 0.91 피드는 읽지 못함
@@ -99,7 +113,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 대상은 `SourceType.respectsRobotsTxt()`가 true인 유형(HTML, API). **RSS는 확인하지 않음**: 피드는 사이트가 가져가라고 내놓은 것이고, 피드 리더도 보지 않는다. 기준을 enum에 둬서 유형을 추가할 때 함께 정하게 함
   - 확인은 Fetcher **전에**(`SourceCollector`). 금지면 페이지를 요청하지 않고 `RobotsDisallowedException` → Dispatcher가 실패로 기록(`last_error`에 robots.txt 주소, 백오프). 소스를 자동으로 끄지 않고 등록 시점에도 확인하지 않음 (사이트가 허용을 바꾸면 다음 수집에서 다시 됨)
   - 해석은 crawler-commons(`SimpleRobotRulesParser`)에 맡김: 그룹 고르기, 가장 긴 규칙 우선, `*`/`$`. 우리 이름(`agent-name`, 기본 `NewsAggregator`)과 **정확히 같은** 그룹만 적용(대소문자 무시. `NewsAggregatorPro` 그룹은 우리 것이 아님), 없으면 `*`. 라이브러리는 이름을 소문자로만 받음
-  - 상태 코드 (RFC 9309): 2xx → 내용대로 / 4xx(403 포함) → robots.txt 없음 = 전부 허용 / 429·5xx·연결 실패·타임아웃 → 전부 금지(서버가 아픈데 긁지 않음) / 따라가지 못한 리다이렉트 → 허용
+  - 상태 코드 (RFC 9309): 2xx → 내용대로 / 4xx(403 포함) → robots.txt 없음 = 전부 허용 / 429·5xx·연결 실패·타임아웃·내부 주소라 막힘 → 전부 금지(서버가 아픈데 긁지 않음) / 따라가지 못한 리다이렉트 → 허용
   - 요청은 `collectorRestClient`(같은 User-Agent·타임아웃·리다이렉트 규칙). 앞 500KiB만 해석(`max-size`, 명세의 최소 요구)
   - 캐시: 메모리, 출처(scheme://host:port)별, 24시간(`cache-ttl`). 허용/내용 결과만 캐시하고 "가져올 수 없음"은 캐시하지 않음(백오프 뒤 다시 확인). 재시작하면 비지만 다시 받으면 되는 값이라 DB에 두지 않음
   - 테스트: 시각은 `support/MutableClock`으로 넘김. 통합 테스트는 `@AfterEach`에서 `HttpRobotsPolicy.clearCache()` (테스트 서버 포트가 재사용되면 이전 테스트의 robots.txt가 남을 수 있음)
@@ -180,6 +194,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - 앱 실행: `./gradlew bootRun` (Windows: `gradlew.bat bootRun`)
 - 빌드+테스트: `./gradlew build` (테스트는 Testcontainers가 PostgreSQL을 직접 띄우므로 Docker 필요)
 - DB 접속 정보는 환경변수 `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`로 덮어쓸 수 있음
+- 내 컴퓨터(localhost 등 내부 주소)의 서버를 소스로 수집하려면 환경변수 `COLLECTOR_HTTP_ALLOWPRIVATEADDRESSES=true` (기본은 내부 주소 금지)
 - API 수동 테스트: 앱 실행 후 `http/sources.http`(소스 등록 → 1분 안에 자동 수집), `http/items.http`(기사 목록)의 요청 실행
 
 ## 구조
@@ -192,7 +207,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
       - `model`: 단계 사이를 오가는 공통 모델 (`RawArticle`, `NormalizedArticle`)
       - `normalizer`: Normalizer 단계 (`ArticleNormalizer`, `UrlNormalizer`, `DedupKeyGenerator` 등)
       - `store`: Item 저장 단계 (`ArticleStore`, `SaveResult`)
-      - `fetcher`: Fetcher 단계 (`Fetcher`, `HttpFetcher`, `FetchOutcome`, `FetchResult`, `CacheValidators`, robots.txt 확인 `RobotsPolicy`/`HttpRobotsPolicy`/`RobotsDisallowedException`)
+      - `fetcher`: Fetcher 단계 (`Fetcher`, `HttpFetcher`, `FetchOutcome`, `FetchResult`, `CacheValidators`, robots.txt 확인 `RobotsPolicy`/`HttpRobotsPolicy`/`RobotsDisallowedException`, 주소 제한 `OutboundAddressPolicy`/`PublicAddressPolicy`/`GuardedRedirectInterceptor`/`BlockedAddressException`)
       - `adapter`: Adapter 단계 (`SourceAdapter`, `RssAdapter`, `HtmlAdapter`, `HtmlDateTimeParser`)
       - 루트: 단계를 잇는 `SourceCollector`, `CollectResult`
       - `dispatcher`: Dispatcher 단계 (`Dispatcher`, `SourceScheduleService`, `DispatchResult`)

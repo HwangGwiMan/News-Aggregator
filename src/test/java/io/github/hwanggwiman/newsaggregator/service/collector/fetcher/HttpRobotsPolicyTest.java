@@ -28,13 +28,14 @@ import org.springframework.web.client.RestClient;
 class HttpRobotsPolicyTest {
 
     private static final CollectorHttpProperties HTTP = new CollectorHttpProperties(
-            Duration.ofSeconds(2), Duration.ofSeconds(2), DataSize.ofMegabytes(5), "NewsAggregator/0.1 (test)");
+            Duration.ofSeconds(2), Duration.ofSeconds(2), DataSize.ofMegabytes(5), "NewsAggregator/0.1 (test)", true);
     private static final CollectorRobotsProperties ROBOTS = new CollectorRobotsProperties(
             true, "NewsAggregator", Duration.ofHours(24), DataSize.ofKilobytes(500));
 
     private final TestHttpServer server = new TestHttpServer();
     private final MutableClock clock = new MutableClock(Instant.parse("2026-12-04T00:00:00Z"));
-    private final RestClient restClient = new CollectorHttpConfig().collectorRestClient(RestClient.builder(), HTTP);
+    private final RestClient restClient = new CollectorHttpConfig()
+            .collectorRestClient(RestClient.builder(), HTTP, new PublicAddressPolicy(true));
     private final HttpRobotsPolicy policy = new HttpRobotsPolicy(restClient, ROBOTS, clock);
 
     /** robots.txt 요청 수와 마지막 User-Agent. 응답은 status/body를 바꿔 가며 쓴다. */
@@ -182,6 +183,60 @@ class HttpRobotsPolicyTest {
         assertThatThrownBy(() -> policy.check(url))
                 .isInstanceOf(RobotsDisallowedException.class)
                 .hasMessageContaining("가져올 수 없어");
+    }
+
+    @Test
+    void unfollowableRedirectMeansNoRobotsTxtAndAllowsAll() {
+        // Location 없는 302: 따라갈 수 없는 리다이렉트 → robots.txt 없음과 같게 본다 (RFC 9309가 허용하는 처리)
+        status.set(302);
+        body.set("");
+
+        assertThat(allowed("/news")).isTrue();
+    }
+
+    @Test
+    void blockedAddressDisallowsAll() {
+        robots("User-agent: *\nAllow: /\n");
+        RestClient guarded = new CollectorHttpConfig()
+                .collectorRestClient(RestClient.builder(), HTTP, new PublicAddressPolicy(false));
+        HttpRobotsPolicy guardedPolicy = new HttpRobotsPolicy(guarded, ROBOTS, clock);
+
+        // 테스트 서버는 127.0.0.1이다. robots.txt를 요청하지 않고 "가져올 수 없음" = 전부 금지.
+        assertThatThrownBy(() -> guardedPolicy.check(server.url("/news")))
+                .isInstanceOf(RobotsDisallowedException.class)
+                .hasMessageContaining("가져올 수 없어")
+                .hasMessageContaining("내부 주소라 요청하지 않음");
+        assertThat(robotsRequests).hasValue(0);
+    }
+
+    @Test
+    void redirectToBlockedAddressDisallowsAll() {
+        // 따라가지 못한 리다이렉트는 "robots.txt 없음"(허용)이지만, 막힌 주소로 가는 리다이렉트는 "가져올 수 없음"(금지)이다.
+        // 허용으로 보면 내부 주소로 보내는 것만으로 robots.txt 확인을 건너뛸 수 있다.
+        TestHttpServer redirecting = new TestHttpServer();
+        try {
+            redirecting.handle("/robots.txt", exchange -> {
+                exchange.getResponseHeaders().set("Location", "/internal/robots.txt");
+                TestHttpServer.send(exchange, 302, null, new byte[0]);
+            });
+            redirecting.respond("/internal/robots.txt", 200, "text/plain", new byte[0]);
+            OutboundAddressPolicy blockInternalPath = uri -> {
+                if (uri.getPath().startsWith("/internal")) {
+                    throw new BlockedAddressException("막힘: " + uri);
+                }
+            };
+            RestClient guarded = new CollectorHttpConfig()
+                    .collectorRestClient(RestClient.builder(), HTTP, blockInternalPath);
+            HttpRobotsPolicy guardedPolicy = new HttpRobotsPolicy(guarded, ROBOTS, clock);
+
+            assertThatThrownBy(() -> guardedPolicy.check(redirecting.url("/news")))
+                    .isInstanceOf(RobotsDisallowedException.class)
+                    .hasMessageContaining("가져올 수 없어");
+            // /robots.txt 한 번만. /internal/robots.txt로는 요청이 가지 않았다.
+            assertThat(redirecting.requestCount()).isEqualTo(1);
+        } finally {
+            redirecting.close();
+        }
     }
 
     @Test

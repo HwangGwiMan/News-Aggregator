@@ -30,7 +30,7 @@ import org.springframework.web.client.RestClientException;
  * <ul>
  *   <li>2xx: 내용대로</li>
  *   <li>4xx(404 등): "robots.txt가 없음" = 제한 없음 → 전부 허용</li>
- *   <li>429, 5xx, 연결 실패, 타임아웃: "가져올 수 없음" = 전부 금지. 서버가 아픈 상태에서 페이지를 긁지 않는다</li>
+ *   <li>429, 5xx, 연결 실패, 타임아웃, 내부 주소라 막힘: "가져올 수 없음" = 전부 금지. 서버가 아픈 상태에서 페이지를 긁지 않는다</li>
  *   <li>따라가지 못한 리다이렉트(https→http, 5번 초과): "없음"으로 보고 허용 (명세가 허용하는 처리)</li>
  * </ul>
  *
@@ -54,7 +54,7 @@ public class HttpRobotsPolicy implements RobotsPolicy {
     private record CachedRules(BaseRobotRules rules, Instant expiresAt) {
     }
 
-    /** collectorRestClient: 피드/페이지 수집과 같은 User-Agent, 타임아웃, 리다이렉트 설정 */
+    /** collectorRestClient: 피드/페이지 수집과 같은 User-Agent, 타임아웃, 리다이렉트, 주소 제한 설정 */
     public HttpRobotsPolicy(RestClient collectorRestClient, CollectorRobotsProperties properties, Clock clock) {
         this.restClient = collectorRestClient;
         this.properties = properties;
@@ -113,7 +113,8 @@ public class HttpRobotsPolicy implements RobotsPolicy {
         } catch (RobotsDisallowedException e) {
             throw e;
         } catch (RestClientException e) {
-            // 연결 실패, 타임아웃, 본문 읽기 실패. 명세상 "가져올 수 없음" = 전부 금지.
+            // 연결 실패, 타임아웃, 본문 읽기 실패, 내부 주소라 막힘(robots.txt로 가는 리다이렉트 포함).
+            // 명세상 "가져올 수 없음" = 전부 금지. 막힌 리다이렉트를 "따라가지 못한 리다이렉트"(= 허용)로 보지 않는다.
             throw new RobotsDisallowedException("robots.txt를 가져올 수 없어 수집하지 않음 (" + robotsUri + "): "
                     + e.getMessage(), e);
         }
