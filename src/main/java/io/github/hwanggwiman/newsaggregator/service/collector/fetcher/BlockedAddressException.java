@@ -13,4 +13,17 @@ public class BlockedAddressException extends IOException {
     public BlockedAddressException(String message) {
         super(message);
     }
+
+    /**
+     * 예외의 원인 중에 이 예외가 있는지. RestClient가 ResourceAccessException으로 감싸고, 그것을 다시
+     * FetchException·RobotsDisallowedException이 감싸므로 원인을 끝까지 따라가 본다.
+     */
+    public static boolean isCauseOf(Throwable e) {
+        for (Throwable cause = e.getCause(); cause != null; cause = cause.getCause()) {
+            if (cause instanceof BlockedAddressException) {
+                return true;
+            }
+        }
+        return false;
+    }
 }

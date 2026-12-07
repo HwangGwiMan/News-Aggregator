@@ -79,10 +79,14 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
     - 301/302/303/307/308, GET/HEAD만, 최대 5번(RFC 9309 최소), 매번 주소 검사. 상대 `Location`은 현재 주소 기준, fragment는 버림. 요청 헤더(User-Agent, 조건부 요청)는 그대로 옮김
     - 따라가지 않는 3xx(https→http, 5번 초과, `Location` 없음/잘못됨)는 그대로 돌려줌 → Fetcher는 `HTTP 3xx` 실패, robots.txt는 "따라가지 못한 리다이렉트" = 허용
     - `collectorRestClient`의 인터셉터라 Fetcher와 robots.txt 요청이 모두 보호된다
-  - 막히면 `BlockedAddressException`(`IOException` 하위 → RestClient가 연결 실패처럼 감쌈) → Fetcher는 `FetchException`(소스 실패, `last_error`에 "내부 주소라 요청하지 않음: 호스트 → 주소"), robots.txt는 "가져올 수 없음" = 전부 금지 (막힌 리다이렉트를 "따라가지 못한 리다이렉트"로 보지 않음)
+  - 막히면 `BlockedAddressException`(`IOException` 하위 → RestClient가 연결 실패처럼 감쌈) → Fetcher는 `FetchException`(소스 실패, `last_error`에 "내부 주소라 요청하지 않음: 호스트"), robots.txt는 "가져올 수 없음" = 전부 금지 (막힌 리다이렉트를 "따라가지 못한 리다이렉트"로 보지 않음)
+    - 원인 확인은 `BlockedAddressException.isCauseOf(e)` (`FetchException`·`RobotsDisallowedException`의 `isBlockedAddress()`가 씀)
+  - **예외 메시지에 풀린 주소를 넣지 않는다** (호스트만). 메시지는 미리보기 `detail`과 `last_error`(`GET /api/sources`)로 누구에게나 보이므로, 넣으면 인증 없이 내부 DNS를 조회하는 통로가 된다. 풀린 주소는 `PublicAddressPolicy`가 서버 로그(WARN)에만 남긴다
   - 등록 시점에는 검사하지 않음: DNS는 바뀔 수 있으므로 요청하는 순간에 검사
   - 설정 `collector.http.allow-private-addresses`(기본 `false`). 로컬에서 내 컴퓨터의 서버를 수집할 때만 켠다. 테스트는 `TestHttpServer`가 127.0.0.1이라 `build.gradle.kts`에서 `true`, 주소 제한을 확인하는 통합 테스트(`CollectorAddressGuardIntegrationTest`)만 다시 끔
-  - **남는 한계**: DNS rebinding — 검사한 뒤 HttpClient가 연결하며 DNS를 다시 푸는 사이 응답이 바뀌면 못 막는다. JDK HttpClient는 클라이언트별 DNS 해석기를 바꿀 수 없음 (JVM 전체 SPI는 DB 연결에도 영향)
+  - **남는 한계**:
+    - DNS rebinding — 검사한 뒤 HttpClient가 연결하며 DNS를 다시 푸는 사이 응답이 바뀌면 못 막는다. JDK HttpClient는 클라이언트별 DNS 해석기를 바꿀 수 없음 (JVM 전체 SPI는 DB 연결에도 영향)
+    - 내부 호스트가 **있는지**는 알 수 있다: "DNS로 풀리지 않음 / 내부 주소라 막힘 / 연결 실패"의 메시지가 다르다. 하나로 합치면 정상 사용자도 "주소를 잘못 씀"과 "내부 주소라 막힘"을 구분하지 못하므로 받아들이고, 남는 위험은 API 인증(#28)으로 줄인다
 - RSS Adapter (`RssAdapter`): 값은 정리하지 않고 그대로 꺼냄
   - link(없으면 links 첫 번째), summary는 description(없으면 content), publishedAt은 published(없으면 updated)
   - ROME은 DOCTYPE 선언을 거부(XXE 방지). DOCTYPE이 있는 옛 RSS 0.91 피드는 읽지 못함
@@ -103,6 +107,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 확인은 Fetcher **전에**(`SourceCollector`). 금지면 페이지를 요청하지 않고 `RobotsDisallowedException` → Dispatcher가 실패로 기록(`last_error`에 robots.txt 주소, 백오프). 소스를 자동으로 끄지 않고 등록 시점에도 확인하지 않음 (사이트가 허용을 바꾸면 다음 수집에서 다시 됨)
   - 해석은 crawler-commons(`SimpleRobotRulesParser`)에 맡김: 그룹 고르기, 가장 긴 규칙 우선, `*`/`$`. 우리 이름(`agent-name`, 기본 `NewsAggregator`)과 **정확히 같은** 그룹만 적용(대소문자 무시. `NewsAggregatorPro` 그룹은 우리 것이 아님), 없으면 `*`. 라이브러리는 이름을 소문자로만 받음
   - 상태 코드 (RFC 9309): 2xx → 내용대로 / 4xx(403 포함) → robots.txt 없음 = 전부 허용 / 429·5xx·연결 실패·타임아웃·내부 주소라 막힘 → 전부 금지(서버가 아픈데 긁지 않음) / 따라가지 못한 리다이렉트 → 허용
+    - 수집기에게는 "규칙이 금지"와 "가져올 수 없어 금지"가 같은 `RobotsDisallowedException`(소스 실패, 백오프)이다. 이유는 `isUnavailable()`(가져올 수 없음, `RobotsDisallowedException.unavailable(...)`로 만듦)과 `isBlockedAddress()`로 알 수 있고, 사용자에게 이유를 알려 줘야 하는 미리보기만 이것으로 나눈다
   - 요청은 `collectorRestClient`(같은 User-Agent·타임아웃·리다이렉트 규칙). 앞 500KiB만 해석(`max-size`, 명세의 최소 요구)
   - 캐시: 메모리, 출처(scheme://host:port)별, 24시간(`cache-ttl`). 허용/내용 결과만 캐시하고 "가져올 수 없음"은 캐시하지 않음(백오프 뒤 다시 확인). 재시작하면 비지만 다시 받으면 되는 값이라 DB에 두지 않음
   - 테스트: 시각은 `support/MutableClock`으로 넘김. 통합 테스트는 `@AfterEach`에서 `HttpRobotsPolicy.clearCache()` (테스트 서버 포트가 재사용되면 이전 테스트의 robots.txt가 남을 수 있음)
@@ -145,9 +150,11 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 응답 `HtmlPreviewResponse`: `matchedCount`, `maxItems`(200), `articleCount` + `articles`(정리된 기사, 앞 20개), `skippedCount` + `skipped`(`{position, url, reason}`, 앞 20개). `position`은 맞은 요소 중 몇 번째(1부터) — 제목이 없어 건너뛰는 기사도 페이지에서 찾을 수 있게
     - 건너뛰는 이유는 `InvalidArticleException.getReason()`(URL을 뺀 이유, 예: "제목 없음", "URL 오류 (비어 있음)")
     - 받은 HTML 원문과 정리 전 값은 돌려주지 않음 (남의 페이지를 대신 읽어 주는 프록시가 되지 않게)
-  - 오류: 맞는 요소 0개(`AdapterException`)·robots.txt 금지(`RobotsDisallowedException`)·내부 주소라 막힘(`FetchException.isBlockedAddress()`) → `422`, 그 밖의 `FetchException`(404, 타임아웃, 크기 초과 등) → `502`
+  - 오류: **입력을 고쳐야 하면 `422`, 상대 사이트 문제면 `502`**
+    - `422`: 맞는 요소 0개(`AdapterException`), robots.txt 규칙이 금지, 내부 주소라 막힘(페이지 요청이든 robots.txt 요청이든: `isBlockedAddress()`)
+    - `502`: robots.txt를 가져올 수 없음(429·5xx·연결 실패·타임아웃: `RobotsDisallowedException.isUnavailable()`), 그 밖의 `FetchException`(404, 타임아웃, 크기 초과 등)
     - 내부 주소를 502로 두지 않는 이유: 상대 사이트가 실패한 게 아니라 우리가 거부한 것이고 사용자가 URL을 고쳐야 함. 502는 "나중에 다시"로 읽힘
-    - robots.txt를 가져올 수 없는 경우(5xx 등)도 명세상 "금지"라 422 (상세 메시지로 구분)
+    - robots.txt를 가져올 수 없는 경우는 명세상 "금지"라 수집기는 실패로 기록하지만, 미리보기에서 422로 두면 상대 서버가 잠깐 아픈 것인데 사용자가 설정을 의심하게 되므로 502
     - 수집 단계 예외는 Dispatcher가 안에서 잡으므로 컨트롤러까지 올라오는 것은 미리보기뿐
     - 본문(ProblemDetail)이 있는 502라 화면은 Vite 프록시의 "서버 연결 불가" 502와 Content-Type으로 구분할 수 있음
   - 요청 안에서 외부 HTTP를 기다림(robots.txt + 페이지, 각각 최대 연결 5초 + 읽기 10초). DB를 쓰지 않으므로 트랜잭션 없음. 저장하지 않으므로 "한 소스는 한 곳에서만 수집"과 충돌하지 않음

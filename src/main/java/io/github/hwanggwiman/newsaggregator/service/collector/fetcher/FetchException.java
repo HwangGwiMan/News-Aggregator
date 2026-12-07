@@ -25,11 +25,6 @@ public class FetchException extends RuntimeException {
      * 리다이렉트를 따라가다 막힌 경우도 포함한다.
      */
     public boolean isBlockedAddress() {
-        for (Throwable cause = getCause(); cause != null; cause = cause.getCause()) {
-            if (cause instanceof BlockedAddressException) {
-                return true;
-            }
-        }
-        return false;
+        return BlockedAddressException.isCauseOf(this);
     }
 }

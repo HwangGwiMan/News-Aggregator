@@ -143,6 +143,24 @@ class HtmlPreviewIntegrationTest {
     }
 
     @Test
+    void robotsTxtServerErrorIsBadGatewayWithoutRequestingPage() {
+        try (TestHttpServer failing = new TestHttpServer()
+                .respond("/robots.txt", 503, "text/plain", new byte[0])
+                .handle("/list/today", exchange -> {
+                    pageRequests.incrementAndGet();
+                    TestHttpServer.send(exchange, 200, "text/html", new byte[0]);
+                })) {
+
+            MvcTestResult result = preview(failing.url("/list/today"), FULL_SELECTORS);
+
+            // 수집기에게는 "전부 금지"(RFC 9309)지만, 사용자에게는 입력 문제가 아니라 상대 사이트 문제다
+            assertProblem(result, HttpStatus.BAD_GATEWAY);
+            assertThat(result).bodyJson().extractingPath("$.detail").asString().contains("HTTP 503");
+            assertThat(pageRequests).hasValue(0);
+        }
+    }
+
+    @Test
     void robotsDisallowedIsUnprocessableWithoutRequestingPage() {
         try (TestHttpServer strict = new TestHttpServer()
                 .respond("/robots.txt", 200, "text/plain",

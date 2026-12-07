@@ -8,6 +8,8 @@ import java.net.URI;
 import java.net.UnknownHostException;
 import java.util.Arrays;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * 공개 인터넷 주소로만 요청을 허용한다.
@@ -19,10 +21,16 @@ import java.util.List;
  * {@code 127.1}도 127.0.0.1로 읽고, {@code 0177.0.0.1}은 (8진수가 아니라) 177.0.0.1로 읽는다.
  * 검사와 실제 연결이 같은 해석기를 써야 이런 표기에서 둘의 판단이 갈리지 않는다. 문자열 패턴으로 막지 않는 이유다.
  *
+ * <p>막을 때 예외 메시지에는 호스트만 넣고 풀린 주소는 넣지 않는다. 메시지는 미리보기 응답(detail)과
+ * 소스의 last_error로 누구에게나 보이므로, 주소를 넣으면 내부 호스트 이름이 어떤 주소로 풀리는지 알아내는
+ * 통로가 된다. 풀린 주소는 진단용으로 서버 로그에만 남긴다.
+ *
  * <p>한계: 검사한 뒤 HttpClient가 연결하면서 DNS를 <b>다시</b> 푼다. 그 사이 DNS 응답이 바뀌면(DNS rebinding)
  * 막지 못한다. JDK HttpClient는 클라이언트별로 해석기를 바꿀 수 없다.
  */
 public class PublicAddressPolicy implements OutboundAddressPolicy {
+
+    private static final Logger log = LoggerFactory.getLogger(PublicAddressPolicy.class);
 
     /** 호스트 이름 → 주소들. 테스트에서 실제 DNS 없이 "공개/내부가 섞인 응답"을 만들려고 바꿔 넣는다. */
     @FunctionalInterface
@@ -85,8 +93,8 @@ public class PublicAddressPolicy implements OutboundAddressPolicy {
         // URI.getHost()는 IPv6를 [::1]처럼 대괄호째 돌려주는데, getAllByName은 그 형식도 받는다.
         for (InetAddress address : resolver.resolve(host)) {
             if (!isPublic(address)) {
-                throw new BlockedAddressException(
-                        "내부 주소라 요청하지 않음: " + host + " → " + address.getHostAddress());
+                log.warn("내부 주소라 요청하지 않음: {} → {} ({})", host, address.getHostAddress(), uri);
+                throw new BlockedAddressException("내부 주소라 요청하지 않음: " + host);
             }
         }
     }
