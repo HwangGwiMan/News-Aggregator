@@ -106,6 +106,8 @@ class SourceTest {
             "HTTPS://Example.com/rss?lang=ko",
             "http://127.0.0.1:8080/feed.xml",
             "https://example.com/한글/피드",
+            "https://한글.kr/rss",
+            "http://뉴스.한국:8080/feed",
     })
     void acceptsHttpUrls(String url) {
         assertThat(Source.isHttpUrl(url)).isTrue();
@@ -126,6 +128,44 @@ class SourceTest {
     void rejectsNonHttpUrls(String url) {
         assertThat(Source.isHttpUrl(url)).isFalse();
         assertThatThrownBy(() -> new Source("소스", SourceType.RSS, url)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "https://한글.kr/rss,                https://xn--bj0bj06e.kr/rss",
+            "http://뉴스.한국:8080/피드?q=한글#a, http://xn--vg1b002a.xn--3e0b707e:8080/피드?q=한글#a",
+            "https://user@한글.kr:/rss,          https://user@xn--bj0bj06e.kr:/rss",
+            // 이미 ASCII면 그대로 (여러 번 적용해도 같음)
+            "https://xn--bj0bj06e.kr/rss,        https://xn--bj0bj06e.kr/rss",
+            "https://Example.com/한글,           https://Example.com/한글",
+            // URL 모양이 아니면 그대로 두고 판단은 isHttpUrl에 맡긴다
+            "한글.kr/rss,                        한글.kr/rss",
+    })
+    void toAsciiHostConvertsOnlyNonAsciiHost(String url, String expected) {
+        assertThat(Source.toAsciiHost(url)).isEqualTo(expected);
+    }
+
+    @Test
+    void rejectsHostThatCannotBeConvertedToPunycode() {
+        String url = "https://" + "가".repeat(64) + ".kr/rss";   // 라벨이 63자(DNS 한도)를 넘음
+
+        assertThat(Source.toAsciiHost(url)).isEqualTo(url);
+        assertThat(Source.isHttpUrl(url)).isFalse();
+        assertThatThrownBy(() -> new Source("소스", SourceType.RSS, url)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void koreanDomainIsStoredAsPunycode() {
+        Source korean = new Source("한글 소스", SourceType.RSS, "https://한글.kr/rss");
+        assertThat(korean.getUrl()).isEqualTo("https://xn--bj0bj06e.kr/rss");
+
+        // 같은 주소를 한글로 다시 넣으면 바뀐 것이 아니므로 수집 상태를 지우지 않는다
+        korean.recordFailure(NOW, "HTTP 500");
+        korean.changeUrl("https://한글.kr/rss", NOW);
+        assertThat(korean.getConsecutiveFailures()).isEqualTo(1);
+
+        korean.changeUrl("https://뉴스.kr/rss", NOW);
+        assertThat(korean.getUrl()).isEqualTo(Source.toAsciiHost("https://뉴스.kr/rss")).startsWith("https://xn--");
     }
 
     @Test

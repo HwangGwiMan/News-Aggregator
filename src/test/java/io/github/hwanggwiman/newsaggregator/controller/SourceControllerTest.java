@@ -81,6 +81,20 @@ class SourceControllerTest {
     }
 
     @Test
+    void createAcceptsKoreanDomainUrl() {
+        given(sourceService.create(any())).willReturn(RESPONSE);
+
+        MvcTestResult result = post("/api/sources",
+                """
+                {"name": "내 피드", "type": "RSS", "url": "https://한글.kr/rss"}
+                """);
+
+        // 검증을 통과해 서비스로 넘어간다. punycode 변환과 저장은 서비스/엔티티가 한다 (SourceServiceIntegrationTest)
+        assertThat(result).hasStatus(HttpStatus.CREATED);
+        verify(sourceService).create(new SourceCreateRequest("내 피드", SourceType.RSS, "https://한글.kr/rss", null, null));
+    }
+
+    @Test
     void createReportsAllInvalidFieldsAtOnce() {
         MvcTestResult result = post("/api/sources",
                 """

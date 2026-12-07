@@ -183,6 +183,37 @@ class SourceServiceIntegrationTest {
         assertThat(sourceRepository.count()).isEqualTo(1);
     }
 
+    // ---- 한글 도메인 (#27) ----
+
+    private static final String KOREAN_URL = "https://한글.kr/rss";
+    private static final String PUNYCODE_URL = "https://xn--bj0bj06e.kr/rss";
+
+    @Test
+    void koreanDomainIsStoredAsPunycode() {
+        SourceResponse created = create("한글 도메인", KOREAN_URL);
+
+        assertThat(created.url()).isEqualTo(PUNYCODE_URL);
+        assertThat(sourceRepository.findById(created.id()).orElseThrow().getUrl()).isEqualTo(PUNYCODE_URL);
+    }
+
+    @Test
+    void koreanDomainAndItsPunycodeAreSameUrl() {
+        create("한글로", KOREAN_URL);
+
+        assertThatThrownBy(() -> create("punycode로", PUNYCODE_URL)).isInstanceOf(DuplicateSourceUrlException.class);
+        assertThat(sourceRepository.count()).isEqualTo(1);
+    }
+
+    @Test
+    void cannotTakeKoreanDomainUrlOfAnotherSource() {
+        create("먼저", PUNYCODE_URL);
+        Long id = create("나중", URL).id();
+
+        assertThatThrownBy(() -> sourceService.update(id, changeUrl(KOREAN_URL)))
+                .isInstanceOf(DuplicateSourceUrlException.class);
+        assertThat(sourceService.find(id).url()).isEqualTo(URL);
+    }
+
     /**
      * 사전 확인을 통과한 뒤에 다른 요청이 같은 URL을 먼저 저장한 경우: DB unique 제약조건이 막고, 그 예외를 409용 예외로 바꾼다.
      * 다른 트랜잭션이 같은 URL을 넣고 아직 커밋하지 않은 상태를 만들면, 이쪽은 사전 확인(미커밋 행은 안 보임)을 통과하고
