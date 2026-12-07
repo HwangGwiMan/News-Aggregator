@@ -40,9 +40,12 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 기사 검색: 같은 API에 `q` (제목/요약 부분 일치, `pg_trgm` GIN 인덱스. Flyway V5)
   - HTML Adapter: RSS가 없는 사이트를 소스별 CSS 선택자로 수집 (`HtmlAdapter`, Flyway V6 `source.html_selectors`)
   - robots.txt 확인: HTML 소스는 수집 전에 사이트의 robots.txt로 허용 여부 확인 (`RobotsPolicy`/`HttpRobotsPolicy`)
-- 다음 작업 후보 (미정, 다음에 논의):
-  - HTML 선택자 미리보기 API ("이 선택자로 무엇이 뽑히는지". 요청 안에서 외부 페이지를 가져오는 새 경로라 따로 설계)
-  - 운영 준비 (Dockerfile, 프로필별 설정, 배포 방식·SPA fallback·API 인증은 프론트엔드 세션과 함께 결정)
+- 지금까지 한 작업의 요약과 배운 점: **`docs/worklog.md`**
+- 다음 작업은 **GitHub Issues**로 관리 (라벨 `backend`/`frontend`, 계획은 이슈 본문). 백엔드 쪽 현재 순서:
+  1. #24 수집기 외부 요청 주소 제한 (SSRF 방어) — #25의 선행 작업
+  2. #25 HTML 선택자 미리보기 API (화면은 #26, 프론트엔드)
+  - #27 한글 도메인 소스 URL 등록 거부 (작은 버그, 아무 때나)
+  - #28 운영 준비 (배포 방식·SPA fallback·API 인증은 프론트엔드 세션과 함께 결정)
 - 프론트엔드(Vue 3)는 별도 세션에서 진행 (아래 "프론트엔드 작업" 참고)
 
 ## 도메인 결정 사항
@@ -198,6 +201,8 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - `dto`: 요청/응답 등 계층 간 전달 객체 (값 객체 `ItemCursor`, `SearchTerms` 포함). `dto/validation`: 직접 만든 검증 어노테이션(`@HttpUrl`, `@ItemCursorFormat`, `@SearchQueryFormat`, `@CssSelector`, `@TimeZoneId`, 클래스 수준 `@HtmlSelectorsMatchType`)
   - `config`: 설정 클래스. 설정값은 `@ConfigurationProperties` record로 두고 `@ConfigurationPropertiesScan`이 등록
 - 마이그레이션: `src/main/resources/db/migration/V{번호}__{설명}.sql`
+- 문서: `docs/worklog.md`(작업 기록과 배운 점. 백엔드/프론트엔드 절을 각 세션이 따로 고침)
+- PR 템플릿: `.github/pull_request_template.md` (확인 체크리스트: rebase+빌드, worklog, `Closes #`, CLAUDE.md 반영)
 - 테스트 지원: `support/TestHttpServer`(JDK 내장 HTTP 서버), `support/LockWaits`(동시성 테스트에서 잠금 대기를 `pg_stat_activity`로 확인), `support/MutableClock`(테스트에서 시각을 앞으로 넘기는 `Clock`), 테스트용 가짜 피드는 `src/test/resources/feeds/`, 가짜 HTML 페이지는 `src/test/resources/pages/` (실제 기사를 복사하지 않음. EUC-KR 파일은 실제 EUC-KR 바이트로 저장)
 - 동시성 테스트는 `sleep`으로 순서를 맞추지 않는다. 한쪽 트랜잭션을 열어 둔 채 다른 쪽이 잠금을 기다리는 것을 확인(`LockWaits.awaitBlockedOnLock`)한 뒤 진행
 
@@ -239,6 +244,11 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - 작업 단위는 작게, 기능 하나마다 테스트 포함
 - 커밋/푸시: 작업이 끝나고 `./gradlew build`(테스트 포함)가 통과하면 작업 브랜치에 커밋하고 푸시까지 진행한다. 테스트가 실패하면 커밋하지 않고 결과를 보고한다.
 - PR 생성: 별도 요청이 있을 때만
+- 작업 기록: PR을 만들 때 `docs/worklog.md`의 해당 영역 표에 한 줄, 새로 배운 점이 있으면 "배운 점"에 추가한다 (같은 PR에 포함)
+- 다음 작업 관리: 새 작업 후보는 이 문서에 길게 적지 않고 GitHub Issue로 만든다 (계획·배경은 이슈 본문, 라벨 `backend`/`frontend`). 이슈를 해결하는 PR 본문에는 `Closes #번호`를 넣어 합칠 때 자동으로 닫히게 한다. 이슈를 새로 만드는 것은 사용자에게 확인받은 뒤에
+  - 이슈 읽기: `gh api repos/HwangGwiMan/News-Aggregator/issues/{번호} --jq '.title, .body'` (목록은 `.../issues?state=open&labels=backend`). `gh issue view`/`gh issue list`는 GraphQL을 써서 클라우드 세션에서 막힐 수 있으므로 REST(`gh api`)를 쓴다
+  - `gh`가 없거나 로그인되어 있지 않으면 추측해서 진행하지 말고 사용자에게 이슈 본문을 붙여 달라고 한다
+- PR 본문은 `.github/pull_request_template.md`의 제목(요약 / 변경 내용 / 테스트 / 확인)을 따르고, "확인" 체크리스트는 실제로 한 것만 체크한다
 
 ## 환경
 - Windows 개발 환경 (Git, SourceTree 사용)
