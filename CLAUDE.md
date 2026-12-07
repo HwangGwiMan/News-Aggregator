@@ -26,11 +26,13 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 각 단계는 인터페이스로 분리해서 독립적으로 테스트할 수 있게 유지한다.
 
 ## 현재 상태
-- 동작하는 것: 수집 파이프라인 전 단계(RSS/Atom·HTML 수집, 자동 수집, 조건부 요청, robots.txt 확인, 외부 요청 주소 제한), 기사 목록·검색 API, 소스 관리 API. 기능별 규칙과 결정은 아래 "도메인 결정 사항", 코드 위치는 "구조"
+- 동작하는 것: 수집 파이프라인 전 단계(RSS/Atom·HTML 수집, 자동 수집, 조건부 요청, robots.txt 확인, 외부 요청 주소 제한), 기사 목록·검색 API, 소스 관리 API(HTML 선택자 미리보기 포함). 기능별 규칙과 결정은 아래 "도메인 결정 사항", 코드 위치는 "구조"
 - 이력(언제 무엇을 왜 바꿨나)은 git 커밋과 PR이 원본이다 (`git log --oneline`, squash merge라 기능 하나 = 커밋 하나)
 - 작업 요약과 배운 점: **`docs/worklog.md`**
 - 다음 작업은 **GitHub Issues**로 관리 (라벨 `backend`/`frontend`, 계획은 이슈 본문). 백엔드 쪽 현재 순서:
-  1. #25 HTML 선택자 미리보기 API (화면은 #26, 프론트엔드)
+  1. #38 HTML 소스: 리다이렉트 뒤 최종 URL을 상대 링크 기준으로 (미리보기 응답에 최종 URL을 넣을지도 함께)
+  - #30 CI 도입 (프론트엔드 세션의 검사용 스크립트가 먼저)
+  - #34 오래된 기사 보관 방침
   - #28 운영 준비 (배포 방식·SPA fallback·API 인증은 프론트엔드 세션과 함께 결정)
 - 프론트엔드(Vue 3)는 별도 세션에서 진행 (아래 "프론트엔드 작업" 참고)
 
@@ -136,6 +138,20 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 지금 수집(`fetch-now`)은 `next_fetch_at = now`로 당기기만 함 (202). 요청 안에서 직접 수집하지 않아 "한 소스는 한 곳에서만 수집"이 유지됨
   - **동시 수정**: `Source`를 고치는 트랜잭션(API 수정, Dispatcher 결과 기록)은 모두 `SourceRepository.findByIdForUpdate`(FOR UPDATE)로 읽는다. Hibernate는 모든 컬럼을 UPDATE하므로 잠그지 않으면 나중 커밋이 먼저 커밋한 변경을 덮어씀(lost update)
   - Dispatcher 결과 기록 시 수집할 때의 설정(`domain/CollectSettings` = URL + HTML 선택자)과 현재 설정이 다르면(수집 중 API로 변경) 성공/실패 모두 기록하지 않음. 새 설정은 이미 바로 수집 대상
+- HTML 선택자 미리보기 (`POST /api/sources/html-preview`, `service/collector/HtmlPreviewService`):
+  - 본문 `{url, html}`. 검증은 등록과 같음(`@HttpUrl`, `HtmlSelectorsDto`), URL도 등록처럼 공백 제거 + 한글 도메인 punycode로 바꿔 요청. 성공은 `200`
+  - 실제 수집과 같은 단계를 거치고 **저장만 하지 않음**: robots.txt 확인 → Fetcher(조건부 요청 없이) → `HtmlAdapter.extract` → Normalizer. 정리 규칙을 흉내 내지 않고 실제 Normalizer를 써야 "보이는 것 = 저장될 것"
+    - `HtmlAdapter.extract(baseUrl, selectors, fetched)`: 저장된 `Source` 없이 꺼내는 메서드(`adapt`도 이것을 씀). 엔티티를 임시로 만들지 않으려고 값만 받음. 결과 `HtmlExtraction`은 자르기 전 맞은 수(`matchedCount`)도 담음
+  - 응답 `HtmlPreviewResponse`: `matchedCount`, `maxItems`(200), `articleCount` + `articles`(정리된 기사, 앞 20개), `skippedCount` + `skipped`(`{position, url, reason}`, 앞 20개). `position`은 맞은 요소 중 몇 번째(1부터) — 제목이 없어 건너뛰는 기사도 페이지에서 찾을 수 있게
+    - 건너뛰는 이유는 `InvalidArticleException.getReason()`(URL을 뺀 이유, 예: "제목 없음", "URL 오류 (비어 있음)")
+    - 받은 HTML 원문과 정리 전 값은 돌려주지 않음 (남의 페이지를 대신 읽어 주는 프록시가 되지 않게)
+  - 오류: 맞는 요소 0개(`AdapterException`)·robots.txt 금지(`RobotsDisallowedException`)·내부 주소라 막힘(`FetchException.isBlockedAddress()`) → `422`, 그 밖의 `FetchException`(404, 타임아웃, 크기 초과 등) → `502`
+    - 내부 주소를 502로 두지 않는 이유: 상대 사이트가 실패한 게 아니라 우리가 거부한 것이고 사용자가 URL을 고쳐야 함. 502는 "나중에 다시"로 읽힘
+    - robots.txt를 가져올 수 없는 경우(5xx 등)도 명세상 "금지"라 422 (상세 메시지로 구분)
+    - 수집 단계 예외는 Dispatcher가 안에서 잡으므로 컨트롤러까지 올라오는 것은 미리보기뿐
+    - 본문(ProblemDetail)이 있는 502라 화면은 Vite 프록시의 "서버 연결 불가" 502와 Content-Type으로 구분할 수 있음
+  - 요청 안에서 외부 HTTP를 기다림(robots.txt + 페이지, 각각 최대 연결 5초 + 읽기 10초). DB를 쓰지 않으므로 트랜잭션 없음. 저장하지 않으므로 "한 소스는 한 곳에서만 수집"과 충돌하지 않음
+  - 인증이 없어 누구나 부를 수 있음: 주소 제한·크기 제한·원문 미반환으로 줄이고, 속도 제한은 API 인증과 함께 정함 (#28)
 - 기사 목록 조회 (`GET /api/items?sourceId=&q=&cursor=&size=`, `ItemController` → `ItemQueryService` → `ItemRepository.findPage`):
   - 정렬: **표시 시각(`item.display_at`) 내림차순, 같으면 `id` 내림차순**. 한 수집분은 `created_at`이 같아 동률이 흔하므로 `id`가 필수
   - 표시 시각 = `coalesce(published_at, created_at)`. DB 생성 컬럼(Flyway V4, `STORED`)으로 규칙을 한 곳에 둔다. 엔티티에서는 `@Generated` 읽기 전용
@@ -165,7 +181,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 
 ## API 규칙
 - 경로는 `/api/{복수형 자원}` (예: `/api/sources`). 요청/응답 본문은 `dto`의 record, 엔티티는 내보내지 않음 (응답 변환은 서비스의 트랜잭션 안에서)
-- 상태 코드: 생성 `201` + `Location`, 나중에 처리되는 요청 `202`, 검증 실패/읽을 수 없는 본문 `400`, 없음 `404`, 중복 `409`
+- 상태 코드: 생성 `201` + `Location`, 나중에 처리되는 요청 `202`, 검증 실패/읽을 수 없는 본문 `400`, 없음 `404`, 중복 `409`, 형식은 맞지만 이 설정으로 처리할 수 없음 `422`(사용자가 입력을 고쳐야 함), 상대 사이트에서 받지 못함 `502`
 - 오류 응답은 모두 `ProblemDetail`(RFC 9457, `application/problem+json`): `controller/ApiExceptionHandler`(`ResponseEntityExceptionHandler` 상속)
   - 서비스 예외는 HTTP를 모르는 일반 예외로 두고, 상태 코드는 `ApiExceptionHandler`에서만 정함
   - 검증 실패는 `errors: [{field, message}]`로 틀린 필드를 한 번에 알려 줌. 본문을 읽지 못하면(잘못된 JSON, 없는 enum 값) 파서 메시지를 숨기고 안내 문구로
@@ -183,7 +199,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - 빌드+테스트: `./gradlew build` (테스트는 Testcontainers가 PostgreSQL을 직접 띄우므로 Docker 필요)
 - DB 접속 정보는 환경변수 `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`로 덮어쓸 수 있음
 - 내 컴퓨터(localhost 등 내부 주소)의 서버를 소스로 수집하려면 환경변수 `COLLECTOR_HTTP_ALLOWPRIVATEADDRESSES=true` (기본은 내부 주소 금지)
-- API 수동 테스트: 앱 실행 후 `http/sources.http`(소스 등록 → 1분 안에 자동 수집), `http/items.http`(기사 목록)의 요청 실행
+- API 수동 테스트: 앱 실행 후 `http/sources.http`(소스 등록 → 1분 안에 자동 수집, HTML 선택자 미리보기), `http/items.http`(기사 목록)의 요청 실행
 
 ## 구조
 - 기본 패키지: `io.github.hwanggwiman.newsaggregator`
@@ -196,8 +212,8 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
       - `normalizer`: Normalizer 단계 (`ArticleNormalizer`, `UrlNormalizer`, `DedupKeyGenerator` 등)
       - `store`: Item 저장 단계 (`ArticleStore`, `SaveResult`)
       - `fetcher`: Fetcher 단계 (`Fetcher`, `HttpFetcher`, `FetchOutcome`, `FetchResult`, `CacheValidators`, robots.txt 확인 `RobotsPolicy`/`HttpRobotsPolicy`/`RobotsDisallowedException`, 주소 제한 `OutboundAddressPolicy`/`PublicAddressPolicy`/`GuardedRedirectInterceptor`/`BlockedAddressException`)
-      - `adapter`: Adapter 단계 (`SourceAdapter`, `RssAdapter`, `HtmlAdapter`, `HtmlDateTimeParser`)
-      - 루트: 단계를 잇는 `SourceCollector`, `CollectResult`
+      - `adapter`: Adapter 단계 (`SourceAdapter`, `RssAdapter`, `HtmlAdapter`, `HtmlExtraction`, `HtmlDateTimeParser`)
+      - 루트: 단계를 잇는 `SourceCollector`, `CollectResult`, 저장 없이 단계를 거치는 선택자 미리보기 `HtmlPreviewService`
       - `dispatcher`: Dispatcher 단계 (`Dispatcher`, `SourceScheduleService`, `DispatchResult`)
   - `repository`: Spring Data JPA 리포지토리. 쿼리를 직접 조립해야 하면 조각 인터페이스 + `~Impl` 구현 (`ItemListQuery`/`ItemListQueryImpl`)
   - `domain`: JPA 엔티티와 엔티티가 쓰는 값 record (`HtmlSelectors`, `CollectSettings`)

@@ -9,10 +9,17 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import io.github.hwanggwiman.newsaggregator.domain.SourceType;
+import io.github.hwanggwiman.newsaggregator.dto.HtmlPreviewRequest;
+import io.github.hwanggwiman.newsaggregator.dto.HtmlPreviewResponse;
 import io.github.hwanggwiman.newsaggregator.dto.HtmlSelectorsDto;
 import io.github.hwanggwiman.newsaggregator.dto.SourceCreateRequest;
 import io.github.hwanggwiman.newsaggregator.dto.SourceResponse;
 import io.github.hwanggwiman.newsaggregator.dto.SourceUpdateRequest;
+import io.github.hwanggwiman.newsaggregator.service.collector.HtmlPreviewService;
+import io.github.hwanggwiman.newsaggregator.service.collector.adapter.AdapterException;
+import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.BlockedAddressException;
+import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchException;
+import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.RobotsDisallowedException;
 import io.github.hwanggwiman.newsaggregator.service.source.DuplicateSourceUrlException;
 import io.github.hwanggwiman.newsaggregator.service.source.HtmlSelectorsNotAllowedException;
 import io.github.hwanggwiman.newsaggregator.service.source.SourceNotFoundException;
@@ -20,6 +27,7 @@ import io.github.hwanggwiman.newsaggregator.service.source.SourceService;
 import io.github.hwanggwiman.newsaggregator.service.source.UnsupportedSourceTypeException;
 import java.time.Instant;
 import java.util.List;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -28,6 +36,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
+import org.springframework.web.client.ResourceAccessException;
 
 /**
  * HTTP 계약(상태 코드, 헤더, JSON 형식, 검증, 오류 형식)만 확인한다.
@@ -46,6 +55,9 @@ class SourceControllerTest {
 
     @MockitoBean
     SourceService sourceService;
+
+    @MockitoBean
+    HtmlPreviewService htmlPreviewService;
 
     private MvcTestResult post(String uri, String json) {
         return mvc.post().uri(uri).contentType(MediaType.APPLICATION_JSON).content(json).exchange();
@@ -314,5 +326,90 @@ class SourceControllerTest {
         given(sourceService.fetchNow(1L)).willReturn(RESPONSE);
 
         assertThat(mvc.post().uri("/api/sources/1/fetch-now").exchange()).hasStatus(HttpStatus.ACCEPTED);
+    }
+
+    @Nested
+    class HtmlPreview {
+
+        private static final String URI = "/api/sources/html-preview";
+        private static final String VALID = """
+                {"url": "https://example.com/news", "html": {"itemSelector": "ul.news > li", "timeZone": "Asia/Seoul"}}
+                """;
+
+        @Test
+        void returns200WithPreview() {
+            given(htmlPreviewService.preview(any())).willReturn(new HtmlPreviewResponse(
+                    4, 200, 3,
+                    List.of(new HtmlPreviewResponse.Article(1, "첫 기사", "https://example.com/news/1", null,
+                            Instant.parse("2026-12-04T01:00:00Z"))),
+                    1,
+                    List.of(new HtmlPreviewResponse.Skipped(3, null, "URL 오류 (비어 있음)"))));
+
+            MvcTestResult result = post(URI, VALID);
+
+            assertThat(result).hasStatus(HttpStatus.OK);
+            assertThat(result).bodyJson().isLenientlyEqualTo("""
+                    {"matchedCount": 4, "maxItems": 200, "articleCount": 3, "skippedCount": 1,
+                     "articles": [{"position": 1, "title": "첫 기사", "url": "https://example.com/news/1",
+                                   "summary": null, "publishedAt": "2026-12-04T01:00:00Z"}],
+                     "skipped": [{"position": 3, "url": null, "reason": "URL 오류 (비어 있음)"}]}
+                    """);
+            verify(htmlPreviewService).preview(new HtmlPreviewRequest("https://example.com/news",
+                    new HtmlSelectorsDto("ul.news > li", null, null, null, null, "Asia/Seoul")));
+        }
+
+        @Test
+        void urlAndSelectorsAreRequired() {
+            assertInvalidFields(post(URI, "{}"), "url", "html");
+            verifyNoInteractions(htmlPreviewService);
+        }
+
+        @Test
+        void validatesLikeRegistration() {
+            MvcTestResult result = post(URI, """
+                    {"url": "ftp://example.com/news", "html": {"itemSelector": "ul >", "timeZone": "Mars/Base"}}
+                    """);
+
+            assertInvalidFields(result, "url", "html.itemSelector", "html.timeZone");
+            verifyNoInteractions(htmlPreviewService);
+        }
+
+        @Test
+        void noMatchingItemsIsUnprocessable() {
+            given(htmlPreviewService.preview(any())).willThrow(new AdapterException("기사 선택자에 맞는 요소가 없음 (li)"));
+
+            MvcTestResult result = post(URI, VALID);
+
+            assertProblem(result, HttpStatus.UNPROCESSABLE_CONTENT);
+            assertThat(result).bodyJson().extractingPath("$.detail").isEqualTo("기사 선택자에 맞는 요소가 없음 (li)");
+        }
+
+        @Test
+        void robotsDisallowedIsUnprocessable() {
+            given(htmlPreviewService.preview(any())).willThrow(new RobotsDisallowedException("robots.txt가 허용하지 않음"));
+
+            assertProblem(post(URI, VALID), HttpStatus.UNPROCESSABLE_CONTENT);
+        }
+
+        @Test
+        void fetchFailureIsBadGatewayWithBody() {
+            given(htmlPreviewService.preview(any())).willThrow(new FetchException("https://example.com/news", "HTTP 404"));
+
+            MvcTestResult result = post(URI, VALID);
+
+            // 본문(ProblemDetail)이 있어서, 화면은 Vite 프록시가 내는 "서버 연결 불가" 502와 구분할 수 있다.
+            assertProblem(result, HttpStatus.BAD_GATEWAY);
+            assertThat(result).bodyJson().extractingPath("$.detail").asString().contains("HTTP 404");
+        }
+
+        @Test
+        void blockedAddressIsUnprocessableNotBadGateway() {
+            // HttpFetcher가 던지는 모양 그대로: FetchException ← ResourceAccessException ← BlockedAddressException
+            BlockedAddressException blocked = new BlockedAddressException("내부 주소라 요청하지 않음: example.com → 127.0.0.1");
+            given(htmlPreviewService.preview(any())).willThrow(new FetchException("https://example.com/news",
+                    blocked.getMessage(), new ResourceAccessException("I/O error", blocked)));
+
+            assertProblem(post(URI, VALID), HttpStatus.UNPROCESSABLE_CONTENT);
+        }
     }
 }

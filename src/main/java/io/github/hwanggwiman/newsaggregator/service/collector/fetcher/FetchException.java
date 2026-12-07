@@ -18,4 +18,18 @@ public class FetchException extends RuntimeException {
     public String getUrl() {
         return url;
     }
+
+    /**
+     * 내부 주소라서 요청하지 않은 경우인지 (원인 중에 BlockedAddressException이 있는지).
+     * 상대 사이트가 실패한 것이 아니라 우리가 거부한 것이므로, 미리보기 API는 502가 아니라 422로 알린다.
+     * 리다이렉트를 따라가다 막힌 경우도 포함한다.
+     */
+    public boolean isBlockedAddress() {
+        for (Throwable cause = getCause(); cause != null; cause = cause.getCause()) {
+            if (cause instanceof BlockedAddressException) {
+                return true;
+            }
+        }
+        return false;
+    }
 }

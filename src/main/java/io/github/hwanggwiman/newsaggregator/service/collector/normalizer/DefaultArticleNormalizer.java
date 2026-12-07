@@ -46,7 +46,7 @@ public class DefaultArticleNormalizer implements ArticleNormalizer {
         try {
             canonicalUrl = urlNormalizer.normalize(url);
         } catch (InvalidUrlException e) {
-            throw new InvalidArticleException(url, "URL 오류", e);
+            throw new InvalidArticleException(url, "URL 오류 (" + e.getReason() + ")", e);
         }
 
         String title = cleanText(article.title());
