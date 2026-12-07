@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.github.hwanggwiman.newsaggregator.domain.HtmlSelectors;
 import io.github.hwanggwiman.newsaggregator.domain.Source;
 import io.github.hwanggwiman.newsaggregator.domain.SourceType;
+import io.github.hwanggwiman.newsaggregator.service.collector.adapter.AdapterException;
 import io.github.hwanggwiman.newsaggregator.service.collector.adapter.SourceAdapter;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.CacheValidators;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchException;
@@ -96,9 +97,10 @@ class SourceCollectorTest {
         SourceCollector collector = new SourceCollector(okFetcher, allowAll, List.of(fixedAdapter(SourceType.RSS, List.of())), normalizer, recordingStore);
         Source apiSource = new Source("API 소스", SourceType.API, "https://example.com/");
 
+        // Adapter 단계의 실패: Dispatcher가 last_error에 이유를 그대로 남기는 예상한 실패다
         assertThatThrownBy(() -> collector.collect(apiSource))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("API");
+                .isInstanceOf(AdapterException.class)
+                .hasMessage("이 소스 유형을 수집할 Adapter가 없음: API");
     }
 
     // ---- robots.txt ----

@@ -68,7 +68,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 전체에 트랜잭션을 걸지 않음. HTTP를 기다리는 동안 DB 연결을 붙잡지 않도록 트랜잭션은 저장 단계에서만
   - 기사 하나가 잘못되면(`InvalidArticleException`) 그 기사만 건너뛰고 WARN 로그
   - 소스 전체 실패(`FetchException`, `AdapterException`, `RobotsDisallowedException`)는 아무것도 저장하지 않고 그대로 던짐 (처리는 Dispatcher가)
-  - Adapter는 `SourceType`당 하나. 같은 유형이 둘이면 앱 시작 시 실패. 새 소스 유형 = `SourceAdapter` 빈 추가
+  - Adapter는 `SourceType`당 하나. 같은 유형이 둘이면 앱 시작 시 실패. 새 소스 유형 = `SourceAdapter` 빈 추가. Adapter가 없는 유형의 소스(등록 때 거부하므로 DB를 직접 고친 경우뿐)는 `AdapterException`(소스 실패)
 - Fetcher (`HttpFetcher`): RSS/HTML/API 모두 HTTP GET이라 구현은 하나
   - 결과는 sealed interface `FetchOutcome`: `Modified(FetchResult)`(200) 또는 `NotModified`(304). 받는 쪽은 패턴 매칭 `switch`로 나눔
   - 본문은 바이트 그대로(`FetchResult`) 넘김. 인코딩(EUC-KR 등)은 XML 선언을 보고 Adapter가 해석
@@ -77,7 +77,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
     - 응답을 받지 못한 실패(연결·타임아웃·DNS·TLS·내부 주소)의 이유는 `fetcher/RequestFailureReason`이 **원인 예외의 종류**로 정한다: `호스트를 찾을 수 없음`, `연결 시간 초과`, `응답 시간 초과`, `HTTPS 연결 실패 (인증서 등)`, `연결할 수 없음`, 내부 주소는 `BlockedAddressException`의 메시지, 그 밖은 `요청 실패 (클래스 이름)`. robots.txt 요청도 같은 것을 쓴다
     - 원인 예외의 **메시지는 넣지 않는다**: RestClient 메시지는 영어에 URL이 겹치고, JDK `ConnectException`은 메시지가 null이라 "null"이 붙고, 원인 메시지에 내부 정보가 섞일 수 있다. 예외의 원인 체인은 그대로 둔다(`isBlockedAddress()`가 봄)
     - 본문을 읽다가 실패하면 `응답을 받는 중 끊김 (시간 초과 등)` (본문을 읽는 곳이 직접 감쌈). 본문 도중의 읽기 타임아웃은 Spring이 스트림을 닫아 `IOException("closed")`만 남으므로 종류로 나눌 수 없다
-    - 앞의 `FetchException: ` 같은 클래스 이름은 Dispatcher가 `last_error`에 붙이는 것 (미리보기 `detail`에는 없음)
+    - `last_error`에도 같은 메시지가 그대로 들어간다 (클래스 이름 없이. 아래 Dispatcher)
 - 외부 요청 주소 제한 (SSRF 방어, `fetcher/OutboundAddressPolicy` → `PublicAddressPolicy`, `fetcher/GuardedRedirectInterceptor`):
   - 수집기는 사용자가 등록한 URL로 서버가 직접 요청하므로, 막지 않으면 `localhost`·사설망·클라우드 메타데이터(`169.254.169.254`)를 읽는 통로가 된다 (API에 인증도 없음)
   - 호스트를 DNS로 풀어 나온 주소 중 **하나라도** 공개 주소가 아니면 요청하지 않는다 (공개/내부를 섞어 돌려주는 DNS 대비)
@@ -139,11 +139,15 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - "다음 수집 시각(`next_fetch_at`)"을 저장하고 `next_fetch_at <= now`로 고른다. 주기·백오프 계산은 엔티티 메서드에만 두고 쿼리는 단순하게 유지 (`where enabled` 부분 인덱스)
   - 새 소스는 DB 기본값 `now()`로 바로 수집 대상 (`@Generated`로 INSERT 후 다시 읽음)
   - 성공: 실패 횟수/오류 초기화, 다음 = 지금 + 주기
-  - 실패: 실패 횟수 +1, `last_error`에 `예외클래스: 메시지`, 다음 = 지금 + 주기 × 2^실패횟수 (최대 24시간, 오버플로 없음)
+  - 실패: 실패 횟수 +1, `last_error`에 실패 문구(아래 Dispatcher), 다음 = 지금 + 주기 × 2^실패횟수 (최대 24시간, 오버플로 없음)
 - Dispatcher (`Dispatcher.dispatchDue()`):
   - 선점(`SourceScheduleService.claimDue`): `FOR UPDATE SKIP LOCKED`로 수집할 소스를 잠그고 `next_fetch_at`을 한 주기 뒤로 미룬 뒤 바로 커밋. 여러 인스턴스가 동시에 돌아도 같은 소스를 두 번 수집하지 않고, 수집 중 앱이 죽어도 한 주기 뒤 다시 대상이 됨
   - 트랜잭션은 선점 / 소스별 결과 기록으로 짧게 나눔. HTTP 수집 동안 DB 연결과 행 잠금을 붙잡지 않음 (트랜잭션 메서드는 별도 빈에 둬야 프록시를 거침)
   - 소스는 한 번에 하나씩 순서대로 수집. 한 소스의 어떤 `RuntimeException`도 실패로 기록하고 다음 소스로 계속
+  - 실패 문구(`Dispatcher.failureMessage`): `last_error`는 인증 없는 `GET /api/sources`의 `lastError`로 누구에게나 보인다
+    - **허용 목록**: 예상한 실패(`FetchException`, `AdapterException`, `RobotsDisallowedException`)는 만드는 곳에서 사용자용으로 다듬은 메시지라 그대로 저장(클래스 이름 없이). 로그는 WARN, 스택 없음(상대 사이트·피드 문제라)
+    - 그 밖의 예외는 `내부 오류로 수집 실패 (클래스 이름)`만 저장하고, 예외 전체(스택 포함)는 서버 로그 ERROR에만. DB 예외 메시지에는 실행한 SQL과 넣으려던 행 전체가 들어가기 때문
+    - 막을 예외를 고르는 방식(차단 목록)을 쓰지 않는 이유: 새 예외가 생길 때 빠뜨리기 쉽다. 새 예상 실패를 만들면 허용 목록에 넣고 메시지를 사용자용으로 쓴다
   - 스케줄: `collector.scheduler.*` (enabled, fixed-delay 1분, batch-size 20). fixedDelay라 이전 실행이 끝나야 다음 실행이 시작됨
     - `@Scheduled` 대신 `SchedulingConfigurer`(`CollectorSchedulerConfig`)로 등록: 간격을 설정 record의 `Duration`에서 그대로 받기 위해
   - 테스트에서는 스케줄러를 끔 (`build.gradle.kts`의 테스트 시스템 속성 `collector.scheduler.enabled=false`). 필요하면 `dispatchDue()`를 직접 호출
