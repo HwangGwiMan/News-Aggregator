@@ -1,10 +1,12 @@
 package io.github.hwanggwiman.newsaggregator.repository;
 
 import io.github.hwanggwiman.newsaggregator.domain.Source;
+import io.github.hwanggwiman.newsaggregator.dto.LabelResponse;
 import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -39,7 +41,21 @@ public interface SourceRepository extends JpaRepository<Source, Long> {
     @Query("select s from Source s where s.id = :id")
     Optional<Source> findByIdForUpdate(@Param("id") Long id);
 
+    /**
+     * 소스 목록. 라벨(@ElementCollection, 지연 로딩)을 함께 읽는다: 따로 두면 응답을 만들며 소스마다 라벨 쿼리가
+     * 한 번씩 더 나간다(N+1). 라벨은 소스당 최대 10개라 join으로 늘어나는 행이 많지 않다.
+     */
+    @EntityGraph(attributePaths = "labels")
     List<Source> findAllByOrderByIdAsc();
+
+    /** 라벨별 소스 수 (꺼진 소스 포함). 순서는 부르는 쪽이 정한다 (DB 정렬 규칙에 맡기지 않음). */
+    @Query("select new io.github.hwanggwiman.newsaggregator.dto.LabelResponse(l, count(s)) "
+            + "from Source s join s.labels l group by l")
+    List<LabelResponse> countSourcesByLabel();
+
+    /** 이 라벨이 붙은 소스의 id (꺼진 소스 포함: 이미 모은 기사는 소스를 꺼도 목록에 남으므로). */
+    @Query("select s.id from Source s join s.labels l where l = :label")
+    List<Long> findIdsByLabel(@Param("label") String label);
 
     boolean existsByUrl(String url);
 

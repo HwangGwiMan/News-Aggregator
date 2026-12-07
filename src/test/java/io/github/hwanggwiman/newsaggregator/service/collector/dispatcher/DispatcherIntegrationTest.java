@@ -194,7 +194,7 @@ class DispatcherIntegrationTest {
      */
     private void changeUrlThenRespond(String path, AtomicLong sourceId, int status, byte[] body) {
         server.handle(path, exchange -> {
-            sourceService.update(sourceId.get(), new SourceUpdateRequest(null, server.url("/feed.xml"), null, null, null));
+            sourceService.update(sourceId.get(), new SourceUpdateRequest(null, server.url("/feed.xml"), null, null, null, null));
             exchange.getResponseHeaders().set("ETag", "\"old-url\"");
             TestHttpServer.send(exchange, status, "application/rss+xml", body);
         });
@@ -296,7 +296,7 @@ class DispatcherIntegrationTest {
         AtomicLong id = new AtomicLong();
         HtmlSelectorsDto changed = new HtmlSelectorsDto("ul.news li", "a.headline", null, null, null, null);
         server.handle("/changing.html", exchange -> {
-            sourceService.update(id.get(), new SourceUpdateRequest(null, null, null, null, changed));
+            sourceService.update(id.get(), new SourceUpdateRequest(null, null, null, null, changed, null));
             exchange.getResponseHeaders().set("ETag", "\"old-selectors\"");
             TestHttpServer.send(exchange, 200, "text/html", TestHttpServer.readResource("/pages/news-list.html"));
         });

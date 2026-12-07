@@ -29,6 +29,8 @@ import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.http.HttpStatus;
@@ -47,7 +49,7 @@ class SourceControllerTest {
 
     private static final Instant T0 = Instant.parse("2026-12-04T00:00:00Z");
     private static final SourceResponse RESPONSE = new SourceResponse(
-            1L, "내 피드", SourceType.RSS, "https://example.com/rss", null, true, 30,
+            1L, "내 피드", SourceType.RSS, "https://example.com/rss", null, List.of("경제", "공공"), true, 30,
             T0, null, 0, null, T0, T0);
 
     @Autowired
@@ -89,7 +91,7 @@ class SourceControllerTest {
         assertThat(result).bodyJson().extractingPath("$.nextFetchAt").isEqualTo("2026-12-04T00:00:00Z");
         // 내부용 값은 내보내지 않는다
         assertThat(result).bodyJson().doesNotHavePath("$.etag");
-        verify(sourceService).create(new SourceCreateRequest("내 피드", SourceType.RSS, "https://example.com/rss", null, null));
+        verify(sourceService).create(new SourceCreateRequest("내 피드", SourceType.RSS, "https://example.com/rss", null, null, null));
     }
 
     @Test
@@ -103,7 +105,7 @@ class SourceControllerTest {
 
         // 검증을 통과해 서비스로 넘어간다. punycode 변환과 저장은 서비스/엔티티가 한다 (SourceServiceIntegrationTest)
         assertThat(result).hasStatus(HttpStatus.CREATED);
-        verify(sourceService).create(new SourceCreateRequest("내 피드", SourceType.RSS, "https://한글.kr/rss", null, null));
+        verify(sourceService).create(new SourceCreateRequest("내 피드", SourceType.RSS, "https://한글.kr/rss", null, null, null));
     }
 
     @Test
@@ -164,7 +166,7 @@ class SourceControllerTest {
     void createHtmlSourcePassesSelectorsAndReturnsThem() {
         HtmlSelectorsDto selectors = new HtmlSelectorsDto("ul.news > li", "a.headline", null, null, "time", "Asia/Seoul");
         given(sourceService.create(any())).willReturn(new SourceResponse(
-                2L, "예제 뉴스", SourceType.HTML, "https://example.com/news", selectors, true, 30,
+                2L, "예제 뉴스", SourceType.HTML, "https://example.com/news", selectors, List.of(), true, 30,
                 T0, null, 0, null, T0, T0));
 
         MvcTestResult result = post("/api/sources",
@@ -178,7 +180,7 @@ class SourceControllerTest {
         assertThat(result).bodyJson().extractingPath("$.html.itemSelector").isEqualTo("ul.news > li");
         assertThat(result).bodyJson().extractingPath("$.html.titleSelector").isNull();
         verify(sourceService).create(
-                new SourceCreateRequest("예제 뉴스", SourceType.HTML, "https://example.com/news", null, selectors));
+                new SourceCreateRequest("예제 뉴스", SourceType.HTML, "https://example.com/news", null, selectors, null));
     }
 
     @Test
@@ -305,7 +307,7 @@ class SourceControllerTest {
                 """);
 
         assertThat(result).hasStatusOk();
-        verify(sourceService).update(1L, new SourceUpdateRequest(null, null, null, false, null));
+        verify(sourceService).update(1L, new SourceUpdateRequest(null, null, null, false, null, null));
     }
 
     @Test
@@ -319,6 +321,103 @@ class SourceControllerTest {
         assertThat(result).bodyJson().extractingPath("$.errors[*].field").asArray()
                 .containsExactlyInAnyOrder("name", "url", "fetchIntervalMinutes");
         verifyNoInteractions(sourceService);
+    }
+
+    // ---- 라벨 ----
+
+    @Test
+    void createPassesLabelsAndReturnsThem() {
+        given(sourceService.create(any())).willReturn(RESPONSE);
+
+        MvcTestResult result = post("/api/sources",
+                """
+                {"name": "내 피드", "type": "RSS", "url": "https://example.com/rss", "labels": [" 경제 ", "공공"]}
+                """);
+
+        assertThat(result).hasStatus(HttpStatus.CREATED);
+        assertThat(result).bodyJson().extractingPath("$.labels").asArray().containsExactly("경제", "공공");
+        // 정리(공백 제거·중복 제거)는 엔티티가 한다. 컨트롤러는 받은 그대로 넘긴다
+        verify(sourceService).create(new SourceCreateRequest(
+                "내 피드", SourceType.RSS, "https://example.com/rss", null, null, List.of(" 경제 ", "공공")));
+    }
+
+    @Test
+    void responseWithoutLabelsHasEmptyArray() {
+        given(sourceService.find(2L)).willReturn(new SourceResponse(
+                2L, "라벨 없음", SourceType.RSS, "https://example.com/rss2", null, List.of(), true, 30,
+                T0, null, 0, null, T0, T0));
+
+        // null이 아니라 빈 배열: 화면이 null 검사 없이 그릴 수 있게
+        assertThat(mvc.get().uri("/api/sources/2").exchange()).bodyJson().extractingPath("$.labels").asArray().isEmpty();
+    }
+
+    @Test
+    void patchPassesLabelsIncludingEmptyList() {
+        given(sourceService.update(eq(1L), any())).willReturn(RESPONSE);
+
+        assertThat(patch("/api/sources/1", """
+                {"labels": []}
+                """)).hasStatusOk();
+        // 빈 목록 = 모두 지움, 필드 없음(null) = 그대로. 둘을 구분해서 넘겨야 한다
+        verify(sourceService).update(1L, new SourceUpdateRequest(null, null, null, null, null, List.of()));
+    }
+
+    static List<String> invalidLabels() {
+        return List.of(
+                "[\"" + "가".repeat(31) + "\"]",          // 31자
+                "[\"   \"]",                                // 공백뿐
+                "[null]",                                     // 목록 안의 null
+                "[\"경제\\u0000\"]",                        // 제어 문자(NUL: 그대로 두면 DB에서 500)
+                "[\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\",\"8\",\"9\",\"10\",\"11\"]");  // 11개
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidLabels")
+    void invalidLabelsAreBadRequestOnCreateAndPatch(String labels) {
+        assertInvalidFields(post("/api/sources", """
+                {"name": "내 피드", "type": "RSS", "url": "https://example.com/rss", "labels": %s}
+                """.formatted(labels)), "labels");
+        assertInvalidFields(patch("/api/sources/1", """
+                {"labels": %s}
+                """.formatted(labels)), "labels");
+        verifyNoInteractions(sourceService);
+    }
+
+    @Test
+    void elevenLabelsCountAfterDeduplication() {
+        given(sourceService.update(eq(1L), any())).willReturn(RESPONSE);
+
+        // 정리하면 같은 이름("1"과 " 1 ")은 하나로 쳐서 10개 → 통과
+        assertThat(patch("/api/sources/1", """
+                {"labels": ["1","2","3","4","5","6","7","8","9","10"," 1 "]}
+                """)).hasStatusOk();
+    }
+
+    @Test
+    void eachLabelProblemIsReportedOnce() {
+        MvcTestResult result = patch("/api/sources/1", """
+                {"labels": ["", " "]}
+                """);
+
+        assertInvalidFields(result, "labels");
+        assertThat(result).bodyJson().extractingPath("$.errors[0].message").isEqualTo("빈 라벨은 쓸 수 없습니다");
+    }
+
+    /**
+     * 오류 메시지에 입력한 라벨이 들어간다. 검증 메시지는 템플릿이라 이스케이프하지 않으면 {키}가 메시지 번들 값으로
+     * 바뀐다(이 입력은 "must not be null"이 됨). ${식}은 기본 설정에선 그대로지만 설정에 따라 EL로 해석되므로 함께 확인한다.
+     */
+    @Test
+    void labelInErrorMessageIsLiteralNotTemplate() {
+        String label = "{jakarta.validation.constraints.NotNull.message} ${1+1} \\\\ 끝" + "가".repeat(10);
+        MvcTestResult result = patch("/api/sources/1", """
+                {"labels": ["%s"]}
+                """.formatted(label));
+
+        assertInvalidFields(result, "labels");
+        assertThat(result).bodyJson().extractingPath("$.errors[0].message")
+                .isEqualTo("라벨은 30자까지 쓸 수 있습니다: {jakarta.validation.constraints.NotNull.message} ${1+1} \\ 끝"
+                        + "가".repeat(10));
     }
 
     @Test

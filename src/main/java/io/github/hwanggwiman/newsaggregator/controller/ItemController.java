@@ -27,6 +27,6 @@ public class ItemController {
      */
     @GetMapping
     public ItemPageResponse list(@Valid @ModelAttribute ItemListRequest request) {
-        return itemQueryService.list(request.sourceId(), request.search(), request.after(), request.pageSize());
+        return itemQueryService.list(request.sourceId(), request.labelFilter(), request.search(), request.after(), request.pageSize());
     }
 }

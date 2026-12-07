@@ -52,15 +52,15 @@ class SourceServiceIntegrationTest {
     }
 
     private SourceResponse create(String name, String url) {
-        return sourceService.create(new SourceCreateRequest(name, SourceType.RSS, url, null, null));
+        return sourceService.create(new SourceCreateRequest(name, SourceType.RSS, url, null, null, null));
     }
 
     private static SourceUpdateRequest rename(String name) {
-        return new SourceUpdateRequest(name, null, null, null, null);
+        return new SourceUpdateRequest(name, null, null, null, null, null);
     }
 
     private static SourceUpdateRequest changeUrl(String url) {
-        return new SourceUpdateRequest(null, url, null, null, null);
+        return new SourceUpdateRequest(null, url, null, null, null, null);
     }
 
     /** 수집을 몇 번 한 것처럼 상태를 만들어 둔다: 실패 1회, 조건부 요청 값 있음, 다음 수집은 한 시간 뒤. */
@@ -78,11 +78,11 @@ class SourceServiceIntegrationTest {
             new HtmlSelectorsDto("ul.news > li", " ", null, "p.lead", "time", "Asia/Seoul");
 
     private SourceResponse createHtml(HtmlSelectorsDto selectors) {
-        return sourceService.create(new SourceCreateRequest("HTML 소스", SourceType.HTML, URL, null, selectors));
+        return sourceService.create(new SourceCreateRequest("HTML 소스", SourceType.HTML, URL, null, selectors, null));
     }
 
     private static SourceUpdateRequest changeSelectors(HtmlSelectorsDto selectors) {
-        return new SourceUpdateRequest(null, null, null, null, selectors);
+        return new SourceUpdateRequest(null, null, null, null, selectors, null);
     }
 
     @Test
@@ -161,7 +161,7 @@ class SourceServiceIntegrationTest {
 
     @Test
     void createWithInterval() {
-        SourceResponse created = sourceService.create(new SourceCreateRequest("내 피드", SourceType.RSS, URL, 60, null));
+        SourceResponse created = sourceService.create(new SourceCreateRequest("내 피드", SourceType.RSS, URL, 60, null, null));
 
         assertThat(created.fetchIntervalMinutes()).isEqualTo(60);
     }
@@ -169,7 +169,7 @@ class SourceServiceIntegrationTest {
     @Test
     void createRejectsTypeWithoutAdapter() {
         assertThatThrownBy(() -> sourceService.create(
-                new SourceCreateRequest("API", SourceType.API, "https://example.com/", null, null)))
+                new SourceCreateRequest("API", SourceType.API, "https://example.com/", null, null, null)))
                 .isInstanceOf(UnsupportedSourceTypeException.class);
         assertThat(sourceRepository.count()).isZero();
     }
@@ -278,11 +278,11 @@ class SourceServiceIntegrationTest {
     void updateIntervalAndEnabled() {
         Long id = create("내 피드", URL).id();
 
-        SourceResponse updated = sourceService.update(id, new SourceUpdateRequest(null, null, 120, false, null));
+        SourceResponse updated = sourceService.update(id, new SourceUpdateRequest(null, null, 120, false, null, null));
 
         assertThat(updated.fetchIntervalMinutes()).isEqualTo(120);
         assertThat(updated.enabled()).isFalse();
-        assertThat(sourceService.update(id, new SourceUpdateRequest(null, null, null, true, null)).enabled()).isTrue();
+        assertThat(sourceService.update(id, new SourceUpdateRequest(null, null, null, true, null, null)).enabled()).isTrue();
     }
 
     @Test

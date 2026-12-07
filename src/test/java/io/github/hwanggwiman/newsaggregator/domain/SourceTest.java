@@ -279,4 +279,35 @@ class SourceTest {
 
         assertThat(source.getNextFetchAt()).isEqualTo(later);
     }
+
+    // ---- 라벨 ----
+
+    @Test
+    void labelsAreNormalizedAndReturnedSorted() {
+        Source source = new Source("이름", SourceType.RSS, "https://example.com/rss");
+
+        assertThat(source.changeLabels(java.util.List.of(" 경제 ", "IT", "경제", "공공"), Instant.now())).isTrue();
+
+        assertThat(source.getLabels()).containsExactly("IT", "경제", "공공");
+    }
+
+    @Test
+    void sameLabelsReportNoChange() {
+        Source source = new Source("이름", SourceType.RSS, "https://example.com/rss");
+        source.changeLabels(java.util.List.of("경제", "IT"), Instant.now());
+
+        assertThat(source.changeLabels(java.util.List.of("IT", " 경제"), Instant.now())).isFalse();
+        assertThat(source.changeLabels(java.util.List.of("IT"), Instant.now())).isTrue();
+        assertThat(source.getLabels()).containsExactly("IT");
+    }
+
+    @Test
+    void invalidLabelsAreRejectedAndKeepOldOnes() {
+        Source source = new Source("이름", SourceType.RSS, "https://example.com/rss");
+        source.changeLabels(java.util.List.of("경제"), Instant.now());
+
+        assertThatThrownBy(() -> source.changeLabels(java.util.List.of("가".repeat(31)), Instant.now()))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(source.getLabels()).containsExactly("경제");
+    }
 }

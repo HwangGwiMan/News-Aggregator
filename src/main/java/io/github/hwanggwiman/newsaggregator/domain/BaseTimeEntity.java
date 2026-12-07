@@ -24,6 +24,16 @@ public abstract class BaseTimeEntity {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    /**
+     * 행의 컬럼이 아닌 값(소스 라벨 같은 @ElementCollection)만 바뀌었을 때 수정 시각을 갱신하게 한다.
+     *
+     * <p>컬렉션만 바뀌면 Hibernate는 이 행을 UPDATE하지 않으므로 Auditing의 @PreUpdate도 불리지 않는다.
+     * 값을 하나 바꿔 행을 "바뀜"으로 만들면 UPDATE가 나가고, 저장 직전에 Auditing이 같은 Clock으로 값을 다시 채운다.
+     */
+    protected void touch(Instant now) {
+        this.updatedAt = now;
+    }
+
     public Instant getCreatedAt() {
         return createdAt;
     }

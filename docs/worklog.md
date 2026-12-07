@@ -14,7 +14,7 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 | 2026-12-02 | 프로젝트 생성, PostgreSQL/Flyway 연결 |
 | 2026-12-03 | 수집 파이프라인 전 단계: 엔티티 → URL 정규화 → Normalizer → 저장 → Fetcher/RSS Adapter → Dispatcher → 조건부 요청 |
 | 2026-12-04 | 조회 API(목록·검색), 소스 관리 API, HTML Adapter, robots.txt / 프론트엔드 시작 (목록, 소스 관리, 등록·수정 폼, 선택자 설정, 검색) |
-| 2026-12-07 | 수집기 외부 요청 주소 제한 (SSRF 방어), HTML 선택자 미리보기 API, HTML 상대 링크를 리다이렉트 뒤 주소 기준으로, 리다이렉트된 주소의 robots.txt 확인, 수집 실패 메시지 정리, 이중 이스케이프 피드 정리, CI 도입 |
+| 2026-12-07 | 수집기 외부 요청 주소 제한 (SSRF 방어), HTML 선택자 미리보기 API, HTML 상대 링크를 리다이렉트 뒤 주소 기준으로, 리다이렉트된 주소의 robots.txt 확인, 수집 실패 메시지 정리, 이중 이스케이프 피드 정리, CI 도입, 소스 라벨 API |
 
 ## 백엔드
 
@@ -43,6 +43,7 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 | #47 | 수집 실패 메시지 정리 (#43) | 원인 예외의 메시지 대신 **종류**로 짧은 한국어 이유를 정함(Fetcher·robots.txt 공용 `RequestFailureReason`). 리다이렉트된 곳에서 막히면 그 사실과 옮겨 간 주소를 넣음(`checkRedirect`) |
 | #50 | HTML을 한 번 더 이스케이프한 피드 정리 (#49) | 원문에 진짜 태그가 없고 한 번 푼 글이 HTML 모양(닫는 태그·속성 있는 태그)일 때만 한 번 더 풂. 소스별 설정 없이 자동으로 |
 | #51 | `last_error`에 예상 못 한 오류의 내부 메시지를 넣지 않기 (#48) | 예상한 실패 3종만 메시지를 그대로 쓰는 허용 목록, 나머지는 고정 문구 + 서버 로그 ERROR(스택). 클래스 이름은 빼고, Adapter가 없는 유형도 `AdapterException`으로 |
+| #56 | 소스 라벨 API, 기사 목록 라벨 필터 (#53) | 라벨은 소스에만 저장하고 기사는 소스로 따라감(`@ElementCollection`). PATCH는 전체 교체. 필터는 라벨 → 소스 id → `source_id in`의 두 단계(`exists`는 드문 라벨에서 기사 전체를 읽음) |
 
 ## 프론트엔드
 
@@ -81,6 +82,10 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 - offset 페이지 나누기는 새 글이 맨 위에 들어오면 중복·누락이 생긴다 → keyset. 같은 시각이 흔하므로 `id`를 함께 정렬 키로 (#10)
 - `(:p is null or col = :p)`처럼 조건을 합치면 범용 실행 계획에서 인덱스 조건을 못 쓴다 → 조건이 있을 때만 where 절을 붙임 (#10)
 - `Instant.now()`는 환경에 따라 나노초까지 나오는데 `timestamptz`는 마이크로초까지라, 저장 직후 응답과 다시 읽은 값이 달라진다 → `Clock` 빈을 마이크로초 단위로
+- **JPA Auditing은 컬렉션(`@ElementCollection`)만 바뀌면 `updated_at`을 바꾸지 않는다.** Hibernate가 컬렉션 표만 고치고 엔티티 행은 UPDATE하지 않아 `@PreUpdate`가 불리지 않기 때문. 변경 메서드에서 시각을 직접 바꿔 행을 더럽힘(`touch`) (#53)
+- **`@ElementCollection`을 `clear()` 후 다시 채우면 행을 모두 지우고 다시 넣는다**(Hibernate의 "컬렉션 재생성"). `retainAll` + `addAll`이면 바뀐 행만. Hibernate Statistics(`getCollectionRecreateCount()`)로 테스트에서 확인할 수 있다 (#53)
+- **`exists (하위 쿼리)`로 거르는 조건은 플래너가 선택도를 평균으로 어림한다.** 라벨 필터에서 "라벨 하나 = 기사의 1/소스 수"로 보고 최신순 인덱스를 따라 읽다가, 그 라벨의 기사가 적거나 오래됐으면 20만 건 전체를 읽었다(약 80ms). 라벨을 소스 id로 먼저 바꿔 `in (...)`으로 넘기니 소스별 통계를 써서 0.1ms. 흔한 값만 재 보면 드러나지 않는다 → 최악(드물고 오래된 값, 없는 값)을 `explain analyze`로 잰다 (#53)
+- **PostgreSQL 문자열은 NUL(`\u0000`)을 받지 않는다.** JSON 요청의 `"\u0000"`이 검증을 지나 DB까지 가면 `invalid byte sequence for encoding "UTF8": 0x00`으로 500이 된다. 저장하는 문자열 입력은 제어 문자를 검증에서 막는다 (#53, 라벨)
 - 같은 클래스 안에서 `@Transactional` 메서드를 부르면 프록시를 거치지 않아 트랜잭션이 안 걸린다 → 트랜잭션 메서드는 별도 빈에 (#8)
 
 ### 수집 / HTTP
@@ -110,6 +115,7 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 - 같은 예외라도 원인에 따라 상태 코드가 달라야 할 수 있다: 내부 주소라 막힌 `FetchException`은 상대 사이트 실패(502)가 아니라 입력을 고쳐야 하는 경우(422). 예외 클래스를 늘리지 않고 원인 체인을 보는 메서드(`isBlockedAddress()`)로 나눔 (#40)
 - `@RequestParam`에 제약을 직접 달면 범위 오류·타입 오류가 서로 다른 예외로 갈라진다 → record + `@Valid @ModelAttribute`로 하나의 `errors` 형식. record는 생성자로 받으므로 타입 변환 실패가 있으면 나머지 검증은 실행되지 않는다 (#15)
 - 두 필드를 함께 봐야 하는 검증은 클래스 수준 제약으로 하고 `addPropertyNode("html")`로 오류를 필드에 붙이면 `errors` 형식을 유지할 수 있다 (#19)
+- **`buildConstraintViolationWithTemplate`의 인자는 문장이 아니라 템플릿이다.** 사용자 입력을 그대로 넣으면 `{키}`가 메시지 번들 값으로 바뀐다 (라벨 `{jakarta.validation.constraints.NotNull.message}`가 오류 메시지에서 `must not be null`이 됨, 변형 검사로 확인). `${식}`은 기본 설정에서는 그대로 남지만 설정을 바꾸면 EL로 해석되므로, 입력이 섞인 메시지는 `{`·`}`·`$`·`\`를 모두 이스케이프 (#53)
 - Hibernate 7.4는 `@JdbcTypeCode(SqlTypes.JSON)` 필드를 Jackson 3로 변환한다 → record를 `jsonb`에 그대로 저장 (#19)
 
 ### 테스트

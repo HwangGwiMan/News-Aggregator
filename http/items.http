@@ -19,6 +19,12 @@ GET {{host}}/api/items?size=5&cursor=여기에_nextCursor_붙여넣기
 ### 소스 하나의 기사만
 GET {{host}}/api/items?sourceId=1
 
+### 라벨이 붙은 소스의 기사만 (라벨 목록은 sources.http의 GET /api/labels). 없는 라벨은 빈 목록
+GET {{host}}/api/items?label=경제
+
+### 라벨 + 검색 (조건끼리는 AND)
+GET {{host}}/api/items?label=경제&q=금리
+
 ### 검색: 공백으로 나눈 단어가 모두 제목이나 요약에 들어 있는 기사 (부분 일치, 대소문자 무시)
 GET {{host}}/api/items?q=경제 성장
 
