@@ -14,7 +14,10 @@ public record CollectorHttpProperties(
         Duration connectTimeout,
         Duration readTimeout,
         DataSize maxBodySize,
-        String userAgent) {
+        String userAgent,
+        // 내부망(사설, loopback, 클라우드 메타데이터 등) 주소로도 요청할지. 기본 false (SSRF 방어).
+        // 로컬 개발에서 내 컴퓨터의 서버를 수집할 때만 켠다. boolean이라 설정이 없으면 false.
+        boolean allowPrivateAddresses) {
 
     public CollectorHttpProperties {
         Objects.requireNonNull(connectTimeout, "collector.http.connect-timeout");

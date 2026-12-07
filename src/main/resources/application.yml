@@ -28,6 +28,9 @@ collector:
     max-body-size: 5MB
     # 상대 사이트가 요청 주체를 알 수 있게 밝힌다. (기본 User-Agent는 차단하는 사이트도 있다)
     user-agent: "NewsAggregator/0.1 (+https://github.com/HwangGwiMan/News-Aggregator)"
+    # 내부망 주소(localhost, 사설망, 169.254.169.254 클라우드 메타데이터 등)로는 요청하지 않는다 (SSRF 방어).
+    # 로컬 개발에서 내 컴퓨터의 서버를 수집할 때만 환경변수 COLLECTOR_HTTP_ALLOWPRIVATEADDRESSES=true로 켠다.
+    allow-private-addresses: false
 
   # robots.txt 확인 설정 (config.CollectorRobotsProperties). HTML 소스를 수집하기 전에 사이트가 허용하는지 본다.
   robots:

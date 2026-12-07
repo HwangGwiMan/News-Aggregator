@@ -46,4 +46,7 @@ tasks.withType<Test> {
     // 테스트 중에 자동 수집이 백그라운드에서 돌면 테스트 데이터를 건드리므로 끈다.
     // 시스템 속성은 application.yml보다 우선한다.
     systemProperty("collector.scheduler.enabled", "false")
+    // 테스트용 HTTP 서버(support/TestHttpServer)가 127.0.0.1에서 돌기 때문에 내부 주소 요청을 허용한다.
+    // 주소 제한을 확인하는 테스트는 @SpringBootTest(properties)로 다시 끈다.
+    systemProperty("collector.http.allow-private-addresses", "true")
 }
