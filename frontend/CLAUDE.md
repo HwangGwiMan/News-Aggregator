@@ -219,6 +219,11 @@ frontend/
   2. `npm run lint`: oxlint → ESLint (고칠 수 있는 것은 고친다)
   3. `npm run test:unit -- --run`: 테스트 한 번 실행 (`--run` 없이는 감시 모드로 계속 돈다)
   4. `npm run build`: 타입 검사(`vue-tsc`)와 빌드를 함께 한다
+- CI 검사 (#30, 루트 `.github/workflows/ci.yml`의 frontend job): `npm run check:format` → `npm run check:lint` → 테스트 → 빌드
+  - `check:*`는 위 1·2와 같은 대상·설정에서 `--write`/`--fix`만 뺀 것이다. 파일을 고치지 않고 틀리면 실패한다. 고치는 스크립트(`format`/`lint`)를 CI에서 돌리면 고친 뒤 통과해 버려 잡지 못한다
+    - `check:format`: `prettier --check` / `check:lint`: `oxlint .` → `eslint .` (`run-s`로 차례로. 앞이 실패하면 멈춤)
+  - 하위 스크립트 이름은 `check-lint:oxlint`, `check-lint:eslint` (`check:lint:*`가 아님): `lint`가 `run-s "lint:*"`이듯 나중에 `check:*`를 한 번에 돌리는 스크립트를 만들면 `check:lint:*`도 그 패턴에 걸려 두 번 돈다
+  - 위 1·2로 고친 뒤 커밋하면 CI 검사도 통과한다. 커밋 전에 고치지 않고 확인만 하려면 `check:*`를 직접 돌린다
 - 브라우저로 확인할 때 화면 아래의 둥근 버튼은 개발 서버에서만 보이는 Vue DevTools다 (`vite-plugin-vue-devtools`, 빌드 결과에는 없음)
 
 ## 커밋/PR 규칙 (루트 규칙에 더해)
@@ -237,5 +242,5 @@ frontend/
   - 기사 검색 (#17 API): 검색어를 주소(`?q=`)에 유지, 소스 필터와 함께, 보내기 전 한도 확인, 검색어 강조
   - 로그인 (#62): 로그인 화면, 401이면 로그인으로(돌아올 주소 유지), CSRF 헤더, 로그아웃
 - 배포: 화면은 백엔드 이미지 하나에 함께 들어간다(Dockerfile 다단계 빌드에서 `npm ci` + `npm run build`, Node `lts`). 화면 빌드에 필요한 Node 버전이 바뀌면 `Dockerfile`도 확인 (루트 `CLAUDE.md` "배포")
-- 다음 작업은 GitHub Issues (라벨 `frontend`): #26 선택자 미리보기 화면, #54 소스 라벨 화면, #30 서식·린트 검사 스크립트, #31 탭 제목·포커스, #36 한글 도메인 표시, #32 새 기사 알림, #33 Playwright
+- 다음 작업은 GitHub Issues (라벨 `frontend`): #26 선택자 미리보기 화면, #54 소스 라벨 화면, #31 탭 제목·포커스, #36 한글 도메인 표시, #32 새 기사 알림, #33 Playwright
   - 검색 결과 개수는 API에 없다. keyset 방식이라 개수를 세려면 쿼리가 하나 더 든다. 필요해지면 백엔드 세션에 요청

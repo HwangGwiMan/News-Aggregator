@@ -58,9 +58,10 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
-      # TODO(#30, 프론트엔드 세션): 고치지 않고 틀리면 실패하는 검사 스크립트를 만들면 같은 PR에서 여기에 추가
-      #   - run: npm run check:format
-      #   - run: npm run check:lint
+      # 서식·린트는 파일을 고치지 않고 틀리면 실패하는 check:* 스크립트로 (format/lint 스크립트는 파일을 고친다).
+      # 몇 초면 끝나므로 테스트·빌드보다 먼저 돌려 빨리 알린다
+      - run: npm run check:format
+      - run: npm run check:lint
       - run: npm run test:unit -- --run
       # 타입 검사(vue-tsc)와 빌드를 함께 한다
       - run: npm run build

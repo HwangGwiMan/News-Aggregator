@@ -33,7 +33,6 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - 다음 작업은 **GitHub Issues**로 관리 (라벨 `backend`/`frontend`, 계획은 이슈 본문). 백엔드 쪽 현재 순서:
   - #28 운영 준비 (결정은 #28 댓글): #60 패키징 → #61 API 인증 → #62 로그인 화면 → **첫 배포**(사용자, 서버 2GB 이상). 백엔드 쪽 배포 준비(로그, 메모리 한도, 백업, CI 이미지 검사, 갱신 스크립트·의존성 업데이트)는 끝남
   - 소스 라벨 화면은 #54 (프론트엔드 세션)
-  - #30 CI의 남은 부분(프론트엔드 서식·린트 검사)은 프론트엔드 세션 몫 (아래 "CI")
 - 프론트엔드(Vue 3)는 별도 세션에서 진행 (아래 "프론트엔드 작업" 참고)
 
 ## 도메인 결정 사항
@@ -342,8 +341,8 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - `main`으로 가는 PR과 `main` push(합친 결과)마다 실행. 결과는 PR 화면에 남는다. PR 전 로컬 확인(`./gradlew build`, 프론트엔드 검사)은 그대로 한다 — CI는 빠뜨림을 잡는 그물
 - **backend** job: JDK 21(Temurin) → `gradle/actions/setup-gradle`(Gradle·의존성 캐시, `gradle-wrapper.jar` 체크섬 검사) → `./gradlew build`. 실패하면 `build/reports/tests/`를 artifact `backend-test-reports`로 올림(7일)
   - Testcontainers가 러너의 Docker로 PostgreSQL을 직접 띄운다. 로컬과 같은 경로로 테스트하려고 `services:`를 쓰지 않음
-- **frontend** job (`frontend/`): Node `lts/*`(`frontend/CLAUDE.md`의 LTS 권장과 맞춤) → `npm ci` → `npm run test:unit -- --run` → `npm run build`(타입 검사 포함)
-  - 서식·린트 **검사**는 아직 없다: 지금 `format`/`lint` 스크립트는 파일을 고친다. 프론트엔드 세션이 고치지 않는 검사 스크립트(`check:format`, `check:lint`)를 만들 때 **같은 PR에서** 워크플로에 추가한다 (자리에 TODO 주석)
+- **frontend** job (`frontend/`): Node `lts/*`(`frontend/CLAUDE.md`의 LTS 권장과 맞춤) → `npm ci` → `npm run check:format` → `npm run check:lint` → `npm run test:unit -- --run` → `npm run build`(타입 검사 포함)
+  - 서식·린트는 파일을 고치지 않고 틀리면 실패하는 `check:*` 스크립트를 쓴다(`format`/`lint`는 파일을 고치므로 CI에서는 통과해 버린다). 몇 초면 끝나 테스트보다 먼저 돌린다. 스크립트 정의는 `frontend/CLAUDE.md` "실행 방법"
 - **image** job: 배포 이미지를 빌드하고 운영 compose(`deploy/compose.yaml`)를 **그대로** 띄워 요청해 본다. 레지스트리에는 올리지 않는다(배포는 서버에서 빌드)
   - 이유: 테스트가 모두 통과해도 이미지가 뜨지 않는 경우(`Dockerfile`·`.dockerignore`·compose 실수, 환경변수 이름 오타, 화면 파일 누락)는 지금까지 첫 배포 날 서버에서야 드러났다. 두 세션이 모두 이미지에 들어가는 파일을 고친다
   - 순서: 테스트용 `deploy/.env`를 만듦(계정 `ci`, 해시는 테스트 계정과 같은 `test-password`) → `docker compose config --quiet` → `build` → `up -d --wait`(app·backup이 healthy가 될 때까지, 시작하지 못하면 실패) → `.github/scripts/image-smoke-test.sh`. 실패하면 compose 상태와 로그를 출력
