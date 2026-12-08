@@ -31,7 +31,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - 이력(언제 무엇을 왜 바꿨나)은 git 커밋과 PR이 원본이다 (`git log --oneline`, squash merge라 기능 하나 = 커밋 하나)
 - 작업 요약과 배운 점: **`docs/worklog.md`**
 - 다음 작업은 **GitHub Issues**로 관리 (라벨 `backend`/`frontend`, 계획은 이슈 본문). 백엔드 쪽 현재 순서:
-  - #28 운영 준비 (결정은 #28 댓글): #60 패키징 → #61 API 인증 → **#62 로그인 화면**(프론트엔드 세션) → 첫 배포(사용자, 서버 2GB 이상). 백엔드 쪽 배포 준비(로그, 메모리 한도, 백업, CI 이미지 검사)는 끝남
+  - #28 운영 준비 (결정은 #28 댓글): #60 패키징 → #61 API 인증 → **#62 로그인 화면**(프론트엔드 세션) → 첫 배포(사용자, 서버 2GB 이상). 백엔드 쪽 배포 준비(로그, 메모리 한도, 백업, CI 이미지 검사, 갱신 스크립트·의존성 업데이트)는 끝남
   - 소스 라벨 화면은 #54 (프론트엔드 세션)
   - #30 CI의 남은 부분(프론트엔드 서식·린트 검사)은 프론트엔드 세션 몫 (아래 "CI")
 - 프론트엔드(Vue 3)는 별도 세션에서 진행 (아래 "프론트엔드 작업" 참고)
@@ -328,7 +328,13 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 지금 한 번 뜨기: `docker compose -f deploy/compose.yaml exec backup sh /backup.sh once`
   - **복원** (볼륨이 남아 있든 비었든 같다. 둘 다 Docker로 확인): `stop app` → `docker compose -f deploy/compose.yaml exec backup pg_restore --clean --if-exists --dbname=news_aggregator /backups/<파일>` → `start app`(볼륨이 비었으면 `up -d db backup`으로 DB를 먼저 띄우고 복원한 뒤 `up -d`). 앱을 멈추는 이유는 복원 중에 수집이 쓰지 않게. Flyway 기록도 함께 돌아가 앱은 마이그레이션을 다시 하지 않는다
     - 빈 DB로 시작하면 backup 서비스가 빈 백업을 하나 먼저 뜬다. 복원할 파일은 이름의 시각(UTC)으로 고른다
-- 배포 순서 (서버에 Docker, 도메인의 DNS가 서버를 가리키고 80/443이 열려 있어야 함): 저장소 받기 → `cp deploy/.env.example deploy/.env` 후 값 채우기(비밀번호 해시는 `docker run --rm -it caddy:2-alpine caddy hash-password`) → `docker compose -f deploy/compose.yaml up -d --build` → `docker compose -f deploy/compose.yaml ps`로 app·backup이 `healthy`인지 확인. 갱신은 `git pull` → 백업 한 번(`exec backup sh /backup.sh once`, 새 마이그레이션이 잘못돼도 되돌릴 수 있게) → 같은 `up -d --build`
+- 배포 순서 (서버에 Docker, 도메인의 DNS가 서버를 가리키고 80/443이 열려 있어야 함): 저장소 받기 → `cp deploy/.env.example deploy/.env` 후 값 채우기(비밀번호 해시는 `docker run --rm -it caddy:2-alpine caddy hash-password`) → `docker compose -f deploy/compose.yaml up -d --build` → `docker compose -f deploy/compose.yaml ps`로 app·backup이 `healthy`인지 확인. 갱신은 `git pull && sh deploy/update.sh` (아래)
+- **갱신** (`deploy/update.sh`, 서버의 저장소 루트에서): 새 코드와 기반 이미지의 보안 패치를 함께 반영한다
+  - 순서: 백업 한 번(새 마이그레이션이 잘못돼도 되돌릴 수 있게. 실패하면 갱신하지 않음) → `build --pull` → `pull` → `up -d --wait`(app·backup이 healthy가 되지 않으면 실패) → `docker image prune -f`(갈아 끼운 이름 없는 이미지만 지움. 쓰는 이미지와 빌드 캐시는 남음). 멈추는 시간은 빌드·받기가 끝난 뒤 `up` 동안만
+  - 기반 이미지 태그(`21-jre`, `2-alpine`, `18-alpine`)는 패치가 나오면 새 이미지를 가리키지만, **compose는 받아 둔 이미지를 그대로 쓴다**(`up -d --build`만으로는 Caddy·PostgreSQL이 처음 받은 이미지에 머묾) → `pull`. 앱 빌드는 Dockerfile 첫 줄의 syntax 지시 덕에 지금도 레지스트리를 다시 보지만, BuildKit 구현에 기댄 동작이라 `--pull`을 명시한다 (syntax 줄이 없으면 받아 둔 옛 이미지로 빌드하고, `up --build --pull always`도 빌드의 기반 이미지에는 적용되지 않음. 모두 Docker로 확인)
+  - 태그 안(마이너·패치)만 받는다. PostgreSQL 메이저(18 → 19)는 데이터 디렉터리를 옮겨야 해서(덤프·복원 또는 `pg_upgrade`) 따로 계획한다
+  - 언제: 한 달에 한 번(Dependabot PR을 합친 뒤, 아래 "의존성 업데이트") 또는 보안 공지가 있을 때
+  - `git pull`을 스크립트 밖에 두는 이유: 실행 중인 스크립트 파일이 바뀌면 sh가 바뀐 내용을 이어서 읽을 수 있다. 처음 배포에는 쓰지 않는다(backup 서비스가 없어 첫 단계에서 멈춤)
 - 아직 정하지 않은 것: 백업을 서버 밖으로 옮기기(배포 위치가 정해진 뒤)
 - 이미지가 실제로 뜨는지는 CI image job이 PR마다 확인한다 (아래 "CI")
 
@@ -347,6 +353,16 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - 권한은 `contents: read`만. 같은 PR에 새로 푸시하면 이전 실행은 취소(main은 끝까지). job마다 `timeout-minutes`(멈춘 컨테이너가 러너를 6시간 잡지 않게)
 - 액션은 주 버전 태그로 고정 (`checkout@v7`, `setup-java@v6`, `setup-gradle@v6`, `setup-node@v7`, `upload-artifact@v7`)
 - `main` 보호 규칙의 필수 검사로 걸지는 사용자가 정한다 (지금은 보호 규칙 없음)
+
+## 의존성 업데이트 (`.github/dependabot.yml`)
+- Dependabot 버전 업데이트: gradle(`/`: Spring Boot 플러그인, 직접 적은 라이브러리, Gradle Wrapper), npm(`/frontend`), github-actions
+  - **한 달에 한 번**, 생태계마다 마이너·패치를 PR 하나로 묶고 메이저는 따로. 혼자 하는 프로젝트라 PR이 자주 오면 쌓이기만 한다. 급한 것은 아래 보안 업데이트가 바로 PR을 만든다
+  - PR 제목은 `chore:`로 시작(`commit-message.prefix`). 설명이 영어지만 자동 PR이라 그대로 둔다. 브랜치 이름도 Dependabot 규칙(`dependabot/...`)
+  - 처리: CI가 통과하면 합친다(squash). 메이저는 변경 내역을 읽고, 코드를 고쳐야 하면 그 PR에 고침을 더하거나 닫고 따로 작업한다. npm PR은 프론트엔드 쪽 몫
+  - 합친 뒤 서버에 반영하려면 위 "배포"의 갱신
+  - docker 생태계는 넣지 않는다: 태그가 `21-jre`, `2-alpine`처럼 움직이는 태그라 Dependabot이 할 일은 메이저 변경 제안뿐이고, 태그 안의 패치는 갱신 스크립트의 `pull`·`build --pull`이 받는다
+- 보안 업데이트(취약점이 알려진 버전을 쓰면 바로 PR)와 알림은 파일이 아니라 저장소 Settings의 보안 항목(Dependabot alerts, Dependabot security updates)에서 켠다. 사용자가 정한다
+- Dependabot은 기본 브랜치의 설정 파일을 읽는다. 동작은 Insights → Dependency graph → Dependabot에서 확인
 
 ## 구조
 - 기본 패키지: `io.github.hwanggwiman.newsaggregator`
@@ -368,9 +384,10 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - `dto`: 요청/응답 등 계층 간 전달 객체 (값 객체 `ItemCursor`, `SearchTerms` 포함). `dto/validation`: 직접 만든 검증 어노테이션(`@HttpUrl`, `@ItemCursorFormat`, `@SearchQueryFormat`, `@CssSelector`, `@TimeZoneId`, `@SourceLabelsFormat`, `@LabelFormat`, `@NoControlCharacters`, 클래스 수준 `@HtmlSelectorsMatchType`. 입력이 섞인 메시지는 `MessageTemplates.literal`)
   - `config`: 설정 클래스. 설정값은 `@ConfigurationProperties` record로 두고 `@ConfigurationPropertiesScan`이 등록. 화면 파일·SPA fallback은 `SpaResourceConfig`, 인증은 `SecurityConfig`(계정 `AuthProperties`)
 - 마이그레이션: `src/main/resources/db/migration/V{번호}__{설명}.sql`
-- 배포: `Dockerfile`, `.dockerignore`, `deploy/`(운영 compose, Caddyfile, `.env.example`, 백업 스크립트 `backup.sh`). 로컬 개발 DB는 루트 `compose.yaml` (위 "배포")
+- 배포: `Dockerfile`, `.dockerignore`, `deploy/`(운영 compose, Caddyfile, `.env.example`, 백업 스크립트 `backup.sh`, 갱신 스크립트 `update.sh`). 로컬 개발 DB는 루트 `compose.yaml` (위 "배포")
 - 문서: `docs/worklog.md`(작업 기록과 배운 점. 백엔드/프론트엔드 절을 각 세션이 따로 고침)
 - CI 워크플로: `.github/workflows/ci.yml`, 이미지 smoke test `.github/scripts/image-smoke-test.sh` (위 "CI")
+- 의존성 업데이트: `.github/dependabot.yml` (위 "의존성 업데이트")
 - PR 템플릿: `.github/pull_request_template.md` (확인 체크리스트: rebase+빌드, worklog, `Closes #`, CLAUDE.md 반영)
 - 테스트 지원: `support/TestHttpServer`(JDK 내장 HTTP 서버), `support/LockWaits`(동시성 테스트에서 잠금 대기를 `pg_stat_activity`로 확인), `support/MutableClock`(테스트에서 시각을 앞으로 넘기는 `Clock`), `support/LoggedInMockMvc`(MockMvc 요청을 로그인 + CSRF 토큰으로), 테스트용 가짜 피드는 `src/test/resources/feeds/`, 가짜 HTML 페이지는 `src/test/resources/pages/` (실제 기사를 복사하지 않음. EUC-KR 파일은 실제 EUC-KR 바이트로 저장)
 - 동시성 테스트는 `sleep`으로 순서를 맞추지 않는다. 한쪽 트랜잭션을 열어 둔 채 다른 쪽이 잠금을 기다리는 것을 확인(`LockWaits.awaitBlockedOnLock`)한 뒤 진행
