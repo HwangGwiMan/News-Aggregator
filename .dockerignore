@@ -1,0 +1,15 @@
+# 이미지 빌드에 보내지 않을 것 (빌드가 느려지고, 로컬 결과물이 섞이지 않게)
+.git
+.github
+.gradle
+.idea
+.vscode
+build
+**/node_modules
+frontend/dist
+docs
+http
+*.iml
+# 비밀값
+.env
+**/.env

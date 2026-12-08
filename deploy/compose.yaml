@@ -1,0 +1,69 @@
+# 운영 배포: Caddy(HTTPS) → 앱 → PostgreSQL. 순서와 이유는 CLAUDE.md "배포".
+# 실행 (저장소 루트에서): docker compose -f deploy/compose.yaml up -d --build
+# 값은 deploy/.env에서 읽는다 (deploy/.env.example을 복사해 채움. .env는 저장소에 넣지 않는다)
+name: news-aggregator
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    # 밖으로 여는 것은 Caddy뿐이다. 80은 인증서 발급과 https로 보내기용, 443/udp는 HTTP/3
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?deploy/.env에 SITE_ADDRESS(도메인)를 넣어야 함}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # 발급받은 인증서. 지우면 다시 발급받는다 (발급 횟수 제한이 있으니 남겨 둔다)
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - app
+
+  app:
+    build:
+      context: ..
+    restart: unless-stopped
+    # 포트를 밖으로 열지 않는다: 앱은 Caddy가 붙인 X-Forwarded-* 헤더를 믿으므로(server.forward-headers-strategy)
+    # Caddy를 거치지 않고 앱에 바로 닿는 길이 있으면 안 된다
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/news_aggregator
+      DB_USERNAME: news
+      DB_PASSWORD: ${DB_PASSWORD:?deploy/.env에 DB_PASSWORD를 넣어야 함}
+    depends_on:
+      db:
+        condition: service_healthy
+    # 상태 확인 (docker compose ps에 healthy로 보임). 이미지(eclipse-temurin)에 있는 curl을 쓴다.
+    # 처음 시작할 때 마이그레이션이 있으면 늦게 뜨므로 start_period를 넉넉히
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/actuator/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    # 포트를 밖으로 열지 않는다 (앱만 compose 내부망으로 접속)
+    environment:
+      POSTGRES_DB: news_aggregator
+      POSTGRES_USER: news
+      # 처음 만들 때만 쓰인다. 바꾸려면 DB 안에서 ALTER USER로 바꾸고 .env도 함께 고친다
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?deploy/.env에 DB_PASSWORD를 넣어야 함}
+    volumes:
+      # PostgreSQL 18 이미지부터 데이터 경로가 /var/lib/postgresql 아래로 바뀌었다 (로컬 compose.yaml과 같음)
+      - postgres-data:/var/lib/postgresql
+    # 앱이 Flyway 마이그레이션을 시작하기 전에 DB가 연결을 받을 수 있어야 한다
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U news -d news_aggregator"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  caddy-data:
+  caddy-config:
+  postgres-data:

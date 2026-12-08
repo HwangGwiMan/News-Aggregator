@@ -12,6 +12,7 @@
 - robots.txt 해석: crawler-commons 1.6 (RFC 9309. Apache Nutch, StormCrawler가 쓰는 라이브러리)
 - DB 마이그레이션: **Flyway** (Liquibase 검토 후 Flyway로 결정 — SQL 기반이라 단순하고 PostgreSQL 단일 DB에 충분)
 - 프론트엔드: Vue 3 + Vite (규칙은 `frontend/CLAUDE.md`). 같은 저장소의 `frontend/`에 둔다 (API와 화면을 한 PR로 바꾸고 함께 리뷰하기 위해. 클라이언트가 늘거나 배포 주기가 갈라지면 그때 분리)
+- 배포: Docker 이미지 하나(화면 + API), Caddy(HTTPS 자동), compose (아래 "배포")
 
 ## 아키텍처: 수집 파이프라인
 ```
@@ -26,14 +27,13 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 각 단계는 인터페이스로 분리해서 독립적으로 테스트할 수 있게 유지한다.
 
 ## 현재 상태
-- 동작하는 것: 수집 파이프라인 전 단계(RSS/Atom·HTML 수집, 자동 수집, 조건부 요청, robots.txt 확인, 외부 요청 주소 제한), 기사 목록·검색 API(라벨 필터 포함), 소스 관리 API(HTML 선택자 미리보기, 라벨 포함). 기능별 규칙과 결정은 아래 "도메인 결정 사항", 코드 위치는 "구조"
+- 동작하는 것: 수집 파이프라인 전 단계(RSS/Atom·HTML 수집, 자동 수집, 조건부 요청, robots.txt 확인, 외부 요청 주소 제한), 기사 목록·검색 API(라벨 필터 포함), 소스 관리 API(HTML 선택자 미리보기, 라벨 포함), 배포 이미지·운영 compose(**인증 전이라 아직 공개 배포하면 안 됨**, 아래 "배포"). 기능별 규칙과 결정은 아래 "도메인 결정 사항", 코드 위치는 "구조"
 - 이력(언제 무엇을 왜 바꿨나)은 git 커밋과 PR이 원본이다 (`git log --oneline`, squash merge라 기능 하나 = 커밋 하나)
 - 작업 요약과 배운 점: **`docs/worklog.md`**
 - 다음 작업은 **GitHub Issues**로 관리 (라벨 `backend`/`frontend`, 계획은 이슈 본문). 백엔드 쪽 현재 순서:
-  - 백엔드만의 열린 이슈는 없음 (다음 작업은 사용자와 정해 이슈로)
+  - #28 운영 준비 (결정은 #28 댓글): #60 패키징 → **#61 API 인증**(다음 백엔드 작업) → #62 로그인 화면(프론트엔드 세션, #61의 계약이 정해지면 병렬) → 첫 배포(사용자)
   - 소스 라벨 화면은 #54 (프론트엔드 세션)
   - #30 CI의 남은 부분(프론트엔드 서식·린트 검사)은 프론트엔드 세션 몫 (아래 "CI")
-  - #28 운영 준비 (배포 방식·SPA fallback·API 인증은 프론트엔드 세션과 함께 결정)
 - 프론트엔드(Vue 3)는 별도 세션에서 진행 (아래 "프론트엔드 작업" 참고)
 
 ## 도메인 결정 사항
@@ -261,6 +261,29 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - DB 접속 정보는 환경변수 `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`로 덮어쓸 수 있음
 - 내 컴퓨터(localhost 등 내부 주소)의 서버를 소스로 수집하려면 환경변수 `COLLECTOR_HTTP_ALLOWPRIVATEADDRESSES=true` (기본은 내부 주소 금지)
 - API 수동 테스트: 앱 실행 후 `http/sources.http`(소스 등록 → 1분 안에 자동 수집, HTML 선택자 미리보기), `http/items.http`(기사 목록)의 요청 실행
+- 운영 배포: 아래 "배포"
+
+## 배포 (`Dockerfile`, `deploy/`)
+- **API 인증(#61)이 들어가기 전에는 인터넷에 공개 배포하지 않는다.** 지금은 누구나 소스를 등록·수정하고 미리보기로 서버가 요청하게 할 수 있다 (남는 위험은 위 "외부 요청 주소 제한"의 "남는 한계")
+- 결정 (#28 댓글): 인터넷에 공개하는 서버 하나, 쓰는 사람은 한 명. **이미지 하나**에 화면과 API를 넣는다 — 같은 출처라 CORS가 필요 없고 쿠키 로그인이 단순하며 배포 단위가 하나. 따로 배포하는 이점(CDN, 배포 주기 분리)은 쓸 일이 거의 없음
+- `Dockerfile` (다단계): Node(`lts`, CI frontend job과 같음)로 `npm ci` + `npm run build`(타입 검사 포함) → JDK 21로 `dist`를 `src/main/resources/static`에 넣고 `bootJar` → JRE 21 이미지에 jar만, root가 아닌 사용자로 실행, 힙은 컨테이너 메모리의 75%(`-XX:MaxRAMPercentage`)
+  - 프론트 빌드를 `./gradlew build`에 묶지 않는다: 묶으면 로컬·CI의 백엔드 빌드에도 Node가 필요하다. 합치는 곳은 Dockerfile 하나
+  - 이미지 빌드에서 테스트는 돌리지 않는다: 테스트는 Testcontainers라 Docker가 필요하고, CI와 로컬 `./gradlew build`가 돌린다
+  - `.dockerignore`: `node_modules`, `build`, `frontend/dist`, `.git`, `.env` 등 (로컬 결과물·비밀값이 이미지에 섞이지 않게)
+- 화면 파일 (`config/SpaResourceConfig`): Spring이 `classpath:/static/`을 내보낸다. 로컬 개발(`bootRun`)에는 `static`이 없어 화면 주소가 404지만, 개발은 Vite 개발 서버로 하므로 상관없다
+  - `/assets/**`: Vite가 이름에 내용 해시를 붙이므로 1년 캐시(`public, immutable`). 없는 파일은 404 (HTML을 스크립트로 받지 않게 fallback 없음)
+  - 그 밖의 파일(`index.html`, `favicon.ico`): `no-cache` (배포 직후 옛 `index.html`이 옛 해시 파일을 가리키지 않게)
+  - **SPA fallback**: 파일이 없고 화면 주소로 보이면 `index.html`. 화면 주소 = 첫 부분이 `api`·`actuator`가 아니고(대소문자 무시) 마지막 부분에 점이 없음. 그래서 없는 `/api/...`는 지금처럼 404 ProblemDetail, `/robots.txt`·`/x.js` 같은 없는 파일도 404. `/`는 Spring Boot의 환영 페이지 처리가 `index.html`로 forward
+  - 컨트롤러가 먼저 고르고, 어느 컨트롤러에도 맞지 않는 요청만 여기로 온다. `/**`를 직접 등록하면 Boot의 기본 정적 리소스 처리는 물러난다
+  - 찾은 결과를 캐시하지 않는다(`resourceChain(false)`): Spring의 캐시는 요청 경로마다 쌓이고 크기 제한이 없어, 아무 화면 주소나 계속 보내면 메모리가 늘어난다
+- 운영 설정 (`application.yml`): `server.forward-headers-strategy: native` — Caddy가 HTTPS를 끝내고 http로 넘기므로 `X-Forwarded-Proto/For`로 원래 요청을 안다(`Secure` 쿠키, 리다이렉트 주소). Tomcat은 사설망·loopback에서 온 헤더만 믿으므로 **앱 포트를 밖으로 열지 않는다**
+  - health: `/actuator/health`만 노출, 세부 내용 없음(`show-details: never`, 그룹 이름만 보임), `/actuator` 목록 페이지는 끔
+- `deploy/compose.yaml`: Caddy(80/443만 밖으로) → 앱(포트 안 엶, health로 healthcheck) → PostgreSQL(포트 안 엶, `pg_isready`가 통과한 뒤 앱 시작). 앱 이미지는 서버에서 저장소를 받아 빌드 (레지스트리 없음)
+  - `deploy/Caddyfile`: `SITE_ADDRESS`(도메인)로 Let's Encrypt 인증서를 자동으로 받고 갱신, http→https, gzip/zstd
+  - 값은 `deploy/.env`(저장소에 넣지 않음, `deploy/.env.example`을 복사): `SITE_ADDRESS`, `DB_PASSWORD`. 없으면 compose가 시작하지 않고 알려 줌
+  - `POSTGRES_PASSWORD`는 DB를 처음 만들 때만 쓰인다. 바꾸려면 DB 안에서 `ALTER USER`로 바꾸고 `.env`도 함께
+- 배포 순서 (서버에 Docker, 도메인의 DNS가 서버를 가리키고 80/443이 열려 있어야 함): 저장소 받기 → `cp deploy/.env.example deploy/.env` 후 값 채우기 → `docker compose -f deploy/compose.yaml up -d --build` → `docker compose -f deploy/compose.yaml ps`로 app이 `healthy`인지 확인. 갱신은 `git pull` 후 같은 `up -d --build`
+- 아직 정하지 않은 것: DB 백업(배포 위치가 정해진 뒤), CI에서 이미지 빌드(첫 배포 뒤)
 
 ## CI (GitHub Actions, `.github/workflows/ci.yml`)
 - `main`으로 가는 PR과 `main` push(합친 결과)마다 실행. 결과는 PR 화면에 남는다. PR 전 로컬 확인(`./gradlew build`, 프론트엔드 검사)은 그대로 한다 — CI는 빠뜨림을 잡는 그물
@@ -290,8 +313,9 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - `repository`: Spring Data JPA 리포지토리. 쿼리를 직접 조립해야 하면 조각 인터페이스 + `~Impl` 구현 (`ItemListQuery`/`ItemListQueryImpl`)
   - `domain`: JPA 엔티티와 엔티티가 쓰는 값 record (`HtmlSelectors`, `CollectSettings`), 요청 검증과 엔티티가 함께 쓰는 규칙(`SourceLabels`, 제어 문자 `ControlCharacters`)
   - `dto`: 요청/응답 등 계층 간 전달 객체 (값 객체 `ItemCursor`, `SearchTerms` 포함). `dto/validation`: 직접 만든 검증 어노테이션(`@HttpUrl`, `@ItemCursorFormat`, `@SearchQueryFormat`, `@CssSelector`, `@TimeZoneId`, `@SourceLabelsFormat`, `@LabelFormat`, `@NoControlCharacters`, 클래스 수준 `@HtmlSelectorsMatchType`. 입력이 섞인 메시지는 `MessageTemplates.literal`)
-  - `config`: 설정 클래스. 설정값은 `@ConfigurationProperties` record로 두고 `@ConfigurationPropertiesScan`이 등록
+  - `config`: 설정 클래스. 설정값은 `@ConfigurationProperties` record로 두고 `@ConfigurationPropertiesScan`이 등록. 화면 파일·SPA fallback은 `SpaResourceConfig`
 - 마이그레이션: `src/main/resources/db/migration/V{번호}__{설명}.sql`
+- 배포: `Dockerfile`, `.dockerignore`, `deploy/`(운영 compose, Caddyfile, `.env.example`). 로컬 개발 DB는 루트 `compose.yaml` (위 "배포")
 - 문서: `docs/worklog.md`(작업 기록과 배운 점. 백엔드/프론트엔드 절을 각 세션이 따로 고침)
 - CI 워크플로: `.github/workflows/ci.yml` (위 "CI")
 - PR 템플릿: `.github/pull_request_template.md` (확인 체크리스트: rebase+빌드, worklog, `Closes #`, CLAUDE.md 반영)
