@@ -15,7 +15,7 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 | 2026-12-03 | 수집 파이프라인 전 단계: 엔티티 → URL 정규화 → Normalizer → 저장 → Fetcher/RSS Adapter → Dispatcher → 조건부 요청 |
 | 2026-12-04 | 조회 API(목록·검색), 소스 관리 API, HTML Adapter, robots.txt / 프론트엔드 시작 (목록, 소스 관리, 등록·수정 폼, 선택자 설정, 검색) |
 | 2026-12-07 | 수집기 외부 요청 주소 제한 (SSRF 방어), HTML 선택자 미리보기 API, HTML 상대 링크를 리다이렉트 뒤 주소 기준으로, 리다이렉트된 주소의 robots.txt 확인, 수집 실패 메시지 정리, 이중 이스케이프 피드 정리, CI 도입, 소스 라벨 API, 입력의 제어 문자 거부 |
-| 2026-12-08 | DNS rebinding 실제 확인 (문서), 배포 방식·인증 결정(#28), 배포 패키징, API 인증, 운영 로그 |
+| 2026-12-08 | DNS rebinding 실제 확인 (문서), 배포 방식·인증 결정(#28), 배포 패키징, API 인증, 운영 로그, 메모리 한도·DB 백업 |
 
 ## 백엔드
 
@@ -49,6 +49,7 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 | #63 | 배포 패키징: 이미지 하나로 (#60) | 프론트 빌드는 `./gradlew build`가 아니라 Dockerfile 다단계에서 합침. SPA fallback은 `api`·`actuator`와 점 있는 경로를 빼고, 찾은 결과를 캐시하지 않음(경로마다 쌓임). Caddy + 앱 + DB compose, 앱·DB 포트는 밖으로 열지 않음. 인증(#61) 전에는 공개 배포하지 않음 |
 | #65 | API 인증: 혼자 쓰는 세션 로그인 (#61) | 계정은 설정(bcrypt 해시, 기본값 없음), JSON 로그인 컨트롤러 + 메모리 세션 7일, 쿠키 CSRF(`spa()`), IP당 15분 5번 실패 제한(시도 전에 셈, 가득 차면 fail-open). `Secure`는 https 요청에서만 붙여 로컬 http 개발도 로그인 |
 | #67 | 운영 로그: 로그인 기록과 로그 크기 제한 (#66) | 로그인 성공·실패는 주소만(입력값은 남기지 않음), 차단은 곳마다 창에 한 번. compose 모든 서비스에 json-file 10MB × 3 |
+| #69 | 첫 배포 준비: 메모리 한도와 DB 백업 (#68) | 앱에만 `mem_limit` 768MB, 힙은 한도의 50%(힙 밖이 약 240MB로 고정이라 75%는 작은 한도에서 OOM kill). 백업은 같은 postgres 이미지의 `pg_dump`를 하루 한 번 서버 디렉터리에 7개, 복원은 `pg_restore --clean --if-exists`(빈 볼륨에서도 확인) |
 
 ## 프론트엔드
 
@@ -133,6 +134,10 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 - `DaoAuthenticationProvider`는 없는 아이디에도 bcrypt 비교를 하지만 가짜 해시는 **암호화기의 비용**으로 만든다. 기본(10)과 설정한 해시(caddy 14)의 비용이 다르면 응답 시간(비용 4 차이 = 약 16배. 비용 14는 4코어에서 1.2초)으로 아이디가 맞는지 드러난다 → 암호화기 비용을 해시에서 읽음 (#61)
 - `InMemoryUserDetailsManager`는 아이디를 소문자로 바꿔 찾는다 (아이디 대소문자 무시). Spring Security의 경로 규칙과 MVC 연결은 대소문자를 구분해서 `/API/sources`는 로그인 규칙(`/api/**`)을 피하지만 컨트롤러에도 닿지 않는다 (#61)
 - **공격자가 횟수를 정하는 로그는 상태가 바뀔 때 한 번만 남긴다**: 막힌 요청마다 WARN을 남기면 공격이 곧 디스크를 채우는 수단이 된다. 막기 시작할 때 곳마다 한 번, "가득 참"은 창 길이에 한 번 (#66)
+- **컨테이너의 JVM은 메모리 한도를 기준으로 힙을 잡는다. 한도가 없으면 서버 전체 메모리가 기준이다** (16GB 서버에서 `MaxRAMPercentage=75` → 힙 상한 12GB). 한도가 없을 때 `docker stats`에 보이는 사용량(500MB)도 필요한 양이 아니라 힙을 키우기만 한 결과다 (#68)
+- **힙 밖 메모리는 약 240MB로 거의 고정**이라 작은 한도에서 비율이 크면 넘친다: 512MB × 75%에서 커널이 앱을 끔(종료 코드 137, `docker events`에 `oom`, Java `OutOfMemoryError` 아님). JRE 이미지에는 `jcmd`가 없으므로 JDK 컨테이너를 `--pid container:<앱>`과 같은 uid로 띄워 `jcmd 1 VM.native_memory summary`로 쟀다(앱은 `-XX:NativeMemoryTracking=summary`) (#68)
+- JVM은 CPU 2개 미만이거나 메모리 1792MB 미만이면 G1 대신 Serial GC를 고른다 (#68)
+- **셸 스크립트가 컨테이너의 PID 1이면 신호 처리기 없이는 SIGTERM을 무시한다** (`docker stop`이 10초 기다린 뒤 강제 종료). `trap 'exit 0' TERM` + `sleep … & wait $!` (`sleep`을 앞에서 돌리면 끝날 때까지 처리기가 돌지 않음) (#68)
 - **Docker의 기본 로그(json-file)는 크기 제한이 없다**: compose에 `logging`을 두지 않으면 컨테이너 로그가 끝없이 쌓인다. `x-` 확장 필드 + YAML 앵커로 모든 서비스에 같은 설정 (#66)
 - `/`는 정적 리소스 처리가 아니라 Spring Boot의 환영 페이지 처리가 `index.html`로 **forward**한다. MockMvc는 forward를 따라가지 않아 본문이 비어 있으므로 `hasForwardedUrl`로 확인 (#60)
 
@@ -144,6 +149,8 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 - **실패할 때만 도는 CI 단계(테스트 리포트 업로드)는 성공하는 실행에서 늘 건너뛰어져 동작하는지 알 수 없다.** 일부러 실패하는 테스트를 한 번 올려 artifact가 올라가는 것까지 확인한 뒤 revert (#52)
 - 로그인 시도 제한처럼 주소별로 쌓이는 상태는 같은 컨텍스트를 쓰는 테스트끼리 섞인다 → 실패하는 테스트마다 다른 `remoteAddr`로 보냄 (#61)
 - 세션 쿠키(JSESSIONID)는 서블릿 컨테이너가 만들어 MockMvc 응답에는 없다 → 쿠키 속성(`Max-Age`, `HttpOnly`, `Secure`)은 `RANDOM_PORT`로 띄운 실제 서버에 HTTP로 확인 (#61)
+- **부하 측정은 응답 코드도 센다**: 검색어 한글을 인코딩하지 않고 curl에 넣어 모든 검색이 400이었는데 `-o /dev/null`이라 몰랐다 → 앞선 측정에 검색 부하가 빠져 있었음. `--data-urlencode` + 상태 코드 집계 (#68)
+- 백업은 **복원해 봐야** 백업이다: 데이터를 망가뜨린 뒤 복원, 볼륨을 지운 뒤 복원, 복원 뒤 새 행 추가(시퀀스)까지 확인 (#68)
 - 로그는 `OutputCaptureExtension`(`CapturedOutput`)으로 확인한다. 남겨야 할 줄과 함께 **남기면 안 되는 값**(입력한 아이디·비밀번호)이 없는지도 확인 (#66)
 - 메모리 캐시가 있는 빈은 통합 테스트 사이에 상태가 남는다. 테스트 서버 포트가 재사용될 수 있어 `@AfterEach`에서 비움 (#21)
 - **Dockerfile은 실제로 빌드하고 띄워 봐야 안다.** 클라우드 세션처럼 프록시를 거치는 곳에서는 각 `FROM` 뒤에 프록시 인증서·설정만 끼운 검증용 사본을 스크래치에 만들어 `--network host`로 빌드하고(저장소의 Dockerfile에는 환경 전용 설정을 넣지 않음), 운영 compose에 테스트용 덮어쓰기(이미지, `SITE_ADDRESS=:80`, 포트)만 얹어 Caddy를 거쳐 요청·브라우저로 확인 (#60). https 뒤의 동작(`Secure` 쿠키, HSTS)은 `SITE_ADDRESS=localhost`로 Caddy 내부 인증서를 쓰면 확인할 수 있다 (#61)

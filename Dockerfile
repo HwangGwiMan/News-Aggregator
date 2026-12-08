@@ -30,5 +30,6 @@ WORKDIR /app
 COPY --from=backend /app/app.jar app.jar
 USER app
 EXPOSE 8080
-# 컨테이너 메모리 한도의 75%까지 힙으로 (JVM 기본값 25%는 작은 서버에서 너무 적다)
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "app.jar"]
+# 컨테이너 메모리 한도(deploy/compose.yaml의 mem_limit)의 50%까지 힙으로. JVM 기본값 25%는 작은 컨테이너에서 너무 적고,
+# 75%는 힙 밖 메모리(클래스 정보·JIT 코드 등, 측정하니 약 240MB로 거의 일정)가 들어갈 자리가 모자라 한도를 넘으면 커널이 앱을 끈다
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=50", "-jar", "app.jar"]

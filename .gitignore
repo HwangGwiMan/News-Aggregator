@@ -35,3 +35,6 @@ Thumbs.db
 
 ### 로컬 환경 ###
 .env
+
+# 운영 DB 백업 (deploy/backup.sh)
+deploy/backups/

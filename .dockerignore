@@ -13,3 +13,5 @@ http
 # 비밀값
 .env
 **/.env
+# 운영 DB 백업 (이미지에 넣지 않음)
+deploy/backups

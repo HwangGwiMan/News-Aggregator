@@ -298,7 +298,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 ## 배포 (`Dockerfile`, `deploy/`)
 - API는 로그인한 주인만 부른다(위 "API 인증"). **로그인 화면(#62)이 들어가기 전에 배포하면 화면은 열리지만 모든 API가 401이라 쓸 수 없다**
 - 결정 (#28 댓글): 인터넷에 공개하는 서버 하나, 쓰는 사람은 한 명. **이미지 하나**에 화면과 API를 넣는다 — 같은 출처라 CORS가 필요 없고 쿠키 로그인이 단순하며 배포 단위가 하나. 따로 배포하는 이점(CDN, 배포 주기 분리)은 쓸 일이 거의 없음
-- `Dockerfile` (다단계): Node(`lts`, CI frontend job과 같음)로 `npm ci` + `npm run build`(타입 검사 포함) → JDK 21로 `dist`를 `src/main/resources/static`에 넣고 `bootJar` → JRE 21 이미지에 jar만, root가 아닌 사용자로 실행, 힙은 컨테이너 메모리의 75%(`-XX:MaxRAMPercentage`)
+- `Dockerfile` (다단계): Node(`lts`, CI frontend job과 같음)로 `npm ci` + `npm run build`(타입 검사 포함) → JDK 21로 `dist`를 `src/main/resources/static`에 넣고 `bootJar` → JRE 21 이미지에 jar만, root가 아닌 사용자로 실행, 힙은 컨테이너 메모리 한도의 50%(`-XX:MaxRAMPercentage=50`, 아래 "메모리")
   - 프론트 빌드를 `./gradlew build`에 묶지 않는다: 묶으면 로컬·CI의 백엔드 빌드에도 Node가 필요하다. 합치는 곳은 Dockerfile 하나
   - 이미지 빌드에서 테스트는 돌리지 않는다: 테스트는 Testcontainers라 Docker가 필요하고, CI와 로컬 `./gradlew build`가 돌린다
   - `.dockerignore`: `node_modules`, `build`, `frontend/dist`, `.git`, `.env` 등 (로컬 결과물·비밀값이 이미지에 섞이지 않게)
@@ -310,14 +310,26 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 찾은 결과를 캐시하지 않는다(`resourceChain(false)`): Spring의 캐시는 요청 경로마다 쌓이고 크기 제한이 없어, 아무 화면 주소나 계속 보내면 메모리가 늘어난다
 - 운영 설정 (`application.yml`): `server.forward-headers-strategy: native` — Caddy가 HTTPS를 끝내고 http로 넘기므로 `X-Forwarded-Proto/For`로 원래 요청을 안다(`Secure` 쿠키, 리다이렉트 주소). Tomcat은 사설망·loopback에서 온 헤더만 믿으므로 **앱 포트를 밖으로 열지 않는다**
   - health: `/actuator/health`만 노출, 세부 내용 없음(`show-details: never`, 그룹 이름만 보임), `/actuator` 목록 페이지는 끔
-- `deploy/compose.yaml`: Caddy(80/443만 밖으로) → 앱(포트 안 엶, health로 healthcheck) → PostgreSQL(포트 안 엶, `pg_isready`가 통과한 뒤 앱 시작). 앱 이미지는 서버에서 저장소를 받아 빌드 (레지스트리 없음)
+- `deploy/compose.yaml`: Caddy(80/443만 밖으로) → 앱(포트 안 엶, health로 healthcheck, 메모리 한도 768MB) → PostgreSQL(포트 안 엶, `pg_isready`가 통과한 뒤 앱 시작), 백업(아래). 앱 이미지는 서버에서 저장소를 받아 빌드 (레지스트리 없음)
   - `deploy/Caddyfile`: `SITE_ADDRESS`(도메인)로 Let's Encrypt 인증서를 자동으로 받고 갱신, http→https, gzip/zstd
   - 값은 `deploy/.env`(저장소에 넣지 않음, `deploy/.env.example`을 복사): `SITE_ADDRESS`, `DB_PASSWORD`, `AUTH_USERNAME`, `AUTH_PASSWORDHASH`. 없으면 compose가 시작하지 않고 알려 줌
     - **`AUTH_PASSWORDHASH`는 작은따옴표로 감싼다**(`'$2a$14$...'`): compose는 `.env`의 `$`를 변수로 읽어 따옴표가 없거나 큰따옴표면 해시가 깨진다(`docker compose config`로 확인). 깨지면 앱이 형식 오류로 시작하지 않는다
   - `POSTGRES_PASSWORD`는 DB를 처음 만들 때만 쓰인다. 바꾸려면 DB 안에서 `ALTER USER`로 바꾸고 `.env`도 함께
   - 로그: 모든 서비스에 크기 제한(`x-logging`: json-file `max-size: 10m`, `max-file: 3` → 서비스마다 최대 약 30MB). Docker 기본(json-file)은 크기 제한이 없어 오래 돌리면 디스크를 계속 차지한다. 보기: `docker compose -f deploy/compose.yaml logs app`, 로그인 기록은 `... logs app | grep 로그인`. 재시작해도 남지만 컨테이너를 새로 만들면(`up -d --build`) 지워진다
-- 배포 순서 (서버에 Docker, 도메인의 DNS가 서버를 가리키고 80/443이 열려 있어야 함): 저장소 받기 → `cp deploy/.env.example deploy/.env` 후 값 채우기(비밀번호 해시는 `docker run --rm -it caddy:2-alpine caddy hash-password`) → `docker compose -f deploy/compose.yaml up -d --build` → `docker compose -f deploy/compose.yaml ps`로 app이 `healthy`인지 확인. 갱신은 `git pull` 후 같은 `up -d --build`
-- 아직 정하지 않은 것: DB 백업(배포 위치가 정해진 뒤), CI에서 이미지 빌드(첫 배포 뒤)
+- **메모리**: 서버는 **2GB 이상**. 앱 한도 768MB(`mem_limit`) + DB 약 100~200MB(`shared_buffers` 128MB 등 PostgreSQL 설정으로 정해짐) + Caddy 약 20MB + OS. 1GB 서버는 모자란다
+  - 앱에만 한도를 건다: JVM은 한도를 보고 힙을 잡는데(한도의 50%), **한도가 없으면 기준이 서버 전체 메모리**가 되어 힙이 DB·Caddy 몫까지 커진다(16GB 서버에서 힙 상한 12GB였음). DB·Caddy는 자기 설정으로 사용량이 정해지므로 한도를 걸면 강제 종료될 위험만 생긴다
+  - 50%인 이유 (Docker로 측정): 힙 밖 메모리(클래스 정보·심볼·JIT 코드 등)가 부하와 상관없이 **약 240MB**로 거의 일정하다. 75%로 두고 한도 512MB에서 부하를 주니 힙(384MB) + 힙 밖이 한도를 넘어 커널이 앱을 강제 종료했다(종료 코드 137, Java `OutOfMemoryError`가 아님). 768MB × 50% = 힙 384MB + 240MB
+  - 측정한 부하(소스 40개 수집, 4.8MB HTML 미리보기 4개 동시, 검색 클라이언트 4개 동시)에서 앱 최대 602MB, 힙 사용 최대 약 290MB. 한도를 512MB 이하로 낮추지 않는다
+  - 메모리가 1.8GB 미만인 컨테이너에서 JVM은 G1 대신 Serial GC를 고른다. 힙이 작고 혼자 쓰는 앱이라 그대로 둔다
+- **DB 백업** (`backup` 서비스, `deploy/backup.sh`): 시작할 때 한 번, 그 뒤 24시간마다 `pg_dump`(custom 형식, 압축)를 서버의 `deploy/backups/`에 떠서 **최근 7개**를 남긴다
+  - 서버 디렉터리라 볼륨을 지워도(`down -v`) 남고 바로 복사해 갈 수 있다. 파일은 root만 읽을 수 있다(DB 내용). 저장소·이미지에는 넣지 않는다(`.gitignore`, `.dockerignore`)
+  - 다른 이름으로 다 쓴 뒤 이름을 바꾼다(반쯤 쓴 파일이 백업처럼 보이지 않게). 옛 백업은 새 백업이 생긴 뒤에만 지운다(덤프가 계속 실패해도 남게). 실패해도 서비스는 계속 돌고, 마지막 백업이 25시간보다 오래되면 `ps`에 `unhealthy`
+  - 막는 것: 볼륨을 실수로 지움, 잘못된 마이그레이션·조작. **막지 못하는 것: 서버 디스크가 통째로 사라짐** (다른 곳으로 옮기기는 서버가 정해진 뒤)
+  - 지금 한 번 뜨기: `docker compose -f deploy/compose.yaml exec backup sh /backup.sh once`
+  - **복원** (볼륨이 남아 있든 비었든 같다. 둘 다 Docker로 확인): `stop app` → `docker compose -f deploy/compose.yaml exec backup pg_restore --clean --if-exists --dbname=news_aggregator /backups/<파일>` → `start app`(볼륨이 비었으면 `up -d db backup`으로 DB를 먼저 띄우고 복원한 뒤 `up -d`). 앱을 멈추는 이유는 복원 중에 수집이 쓰지 않게. Flyway 기록도 함께 돌아가 앱은 마이그레이션을 다시 하지 않는다
+    - 빈 DB로 시작하면 backup 서비스가 빈 백업을 하나 먼저 뜬다. 복원할 파일은 이름의 시각(UTC)으로 고른다
+- 배포 순서 (서버에 Docker, 도메인의 DNS가 서버를 가리키고 80/443이 열려 있어야 함): 저장소 받기 → `cp deploy/.env.example deploy/.env` 후 값 채우기(비밀번호 해시는 `docker run --rm -it caddy:2-alpine caddy hash-password`) → `docker compose -f deploy/compose.yaml up -d --build` → `docker compose -f deploy/compose.yaml ps`로 app·backup이 `healthy`인지 확인. 갱신은 `git pull` → 백업 한 번(`exec backup sh /backup.sh once`, 새 마이그레이션이 잘못돼도 되돌릴 수 있게) → 같은 `up -d --build`
+- 아직 정하지 않은 것: 백업을 서버 밖으로 옮기기(배포 위치가 정해진 뒤), CI에서 이미지 빌드(첫 배포 뒤)
 
 ## CI (GitHub Actions, `.github/workflows/ci.yml`)
 - `main`으로 가는 PR과 `main` push(합친 결과)마다 실행. 결과는 PR 화면에 남는다. PR 전 로컬 확인(`./gradlew build`, 프론트엔드 검사)은 그대로 한다 — CI는 빠뜨림을 잡는 그물
@@ -350,7 +362,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - `dto`: 요청/응답 등 계층 간 전달 객체 (값 객체 `ItemCursor`, `SearchTerms` 포함). `dto/validation`: 직접 만든 검증 어노테이션(`@HttpUrl`, `@ItemCursorFormat`, `@SearchQueryFormat`, `@CssSelector`, `@TimeZoneId`, `@SourceLabelsFormat`, `@LabelFormat`, `@NoControlCharacters`, 클래스 수준 `@HtmlSelectorsMatchType`. 입력이 섞인 메시지는 `MessageTemplates.literal`)
   - `config`: 설정 클래스. 설정값은 `@ConfigurationProperties` record로 두고 `@ConfigurationPropertiesScan`이 등록. 화면 파일·SPA fallback은 `SpaResourceConfig`, 인증은 `SecurityConfig`(계정 `AuthProperties`)
 - 마이그레이션: `src/main/resources/db/migration/V{번호}__{설명}.sql`
-- 배포: `Dockerfile`, `.dockerignore`, `deploy/`(운영 compose, Caddyfile, `.env.example`). 로컬 개발 DB는 루트 `compose.yaml` (위 "배포")
+- 배포: `Dockerfile`, `.dockerignore`, `deploy/`(운영 compose, Caddyfile, `.env.example`, 백업 스크립트 `backup.sh`). 로컬 개발 DB는 루트 `compose.yaml` (위 "배포")
 - 문서: `docs/worklog.md`(작업 기록과 배운 점. 백엔드/프론트엔드 절을 각 세션이 따로 고침)
 - CI 워크플로: `.github/workflows/ci.yml` (위 "CI")
 - PR 템플릿: `.github/pull_request_template.md` (확인 체크리스트: rebase+빌드, worklog, `Closes #`, CLAUDE.md 반영)
