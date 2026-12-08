@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.hwanggwiman.newsaggregator.TestcontainersConfiguration;
 import io.github.hwanggwiman.newsaggregator.repository.SourceRepository;
+import io.github.hwanggwiman.newsaggregator.support.LoggedInMockMvc;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -21,7 +22,7 @@ import org.springframework.test.web.servlet.assertj.MvcTestResult;
  */
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import(TestcontainersConfiguration.class)
+@Import({TestcontainersConfiguration.class, LoggedInMockMvc.class})
 class ControlCharacterInputIntegrationTest {
 
     /** JSON 문자열 안의 NUL 이스케이프. */

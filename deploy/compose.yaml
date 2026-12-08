@@ -32,6 +32,9 @@ services:
       DB_URL: jdbc:postgresql://db:5432/news_aggregator
       DB_USERNAME: news
       DB_PASSWORD: ${DB_PASSWORD:?deploy/.env에 DB_PASSWORD를 넣어야 함}
+      # 로그인 계정 (config.AuthProperties). 기본값이 없어 빠지면 앱이 시작하지 않는다
+      AUTH_USERNAME: ${AUTH_USERNAME:?deploy/.env에 AUTH_USERNAME을 넣어야 함}
+      AUTH_PASSWORDHASH: ${AUTH_PASSWORDHASH:?deploy/.env에 AUTH_PASSWORDHASH(bcrypt 해시)를 넣어야 함}
     depends_on:
       db:
         condition: service_healthy

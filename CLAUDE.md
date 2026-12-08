@@ -27,11 +27,11 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 각 단계는 인터페이스로 분리해서 독립적으로 테스트할 수 있게 유지한다.
 
 ## 현재 상태
-- 동작하는 것: 수집 파이프라인 전 단계(RSS/Atom·HTML 수집, 자동 수집, 조건부 요청, robots.txt 확인, 외부 요청 주소 제한), 기사 목록·검색 API(라벨 필터 포함), 소스 관리 API(HTML 선택자 미리보기, 라벨 포함), 배포 이미지·운영 compose(**인증 전이라 아직 공개 배포하면 안 됨**, 아래 "배포"). 기능별 규칙과 결정은 아래 "도메인 결정 사항", 코드 위치는 "구조"
+- 동작하는 것: 수집 파이프라인 전 단계(RSS/Atom·HTML 수집, 자동 수집, 조건부 요청, robots.txt 확인, 외부 요청 주소 제한), 기사 목록·검색 API(라벨 필터 포함), 소스 관리 API(HTML 선택자 미리보기, 라벨 포함), API 인증(한 명이 쓰는 세션 로그인), 배포 이미지·운영 compose(아래 "배포"). 기능별 규칙과 결정은 아래 "도메인 결정 사항", 코드 위치는 "구조"
 - 이력(언제 무엇을 왜 바꿨나)은 git 커밋과 PR이 원본이다 (`git log --oneline`, squash merge라 기능 하나 = 커밋 하나)
 - 작업 요약과 배운 점: **`docs/worklog.md`**
 - 다음 작업은 **GitHub Issues**로 관리 (라벨 `backend`/`frontend`, 계획은 이슈 본문). 백엔드 쪽 현재 순서:
-  - #28 운영 준비 (결정은 #28 댓글): #60 패키징 → **#61 API 인증**(다음 백엔드 작업) → #62 로그인 화면(프론트엔드 세션, #61의 계약이 정해지면 병렬) → 첫 배포(사용자)
+  - #28 운영 준비 (결정은 #28 댓글): #60 패키징 → #61 API 인증 → **#62 로그인 화면**(프론트엔드 세션) → 첫 배포(사용자). 첫 배포 뒤 #64 CI 이미지 빌드
   - 소스 라벨 화면은 #54 (프론트엔드 세션)
   - #30 CI의 남은 부분(프론트엔드 서식·린트 검사)은 프론트엔드 세션 몫 (아래 "CI")
 - 프론트엔드(Vue 3)는 별도 세션에서 진행 (아래 "프론트엔드 작업" 참고)
@@ -87,7 +87,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
     - 본문을 읽다가 실패하면 `응답을 받는 중 끊김 (시간 초과 등)` (본문을 읽는 곳이 직접 감쌈). 본문 도중의 읽기 타임아웃은 Spring이 스트림을 닫아 `IOException("closed")`만 남으므로 종류로 나눌 수 없다
     - `last_error`에도 같은 메시지가 그대로 들어간다 (클래스 이름 없이. 아래 Dispatcher)
 - 외부 요청 주소 제한 (SSRF 방어, `fetcher/OutboundAddressPolicy` → `PublicAddressPolicy`, `fetcher/GuardedRedirectInterceptor`):
-  - 수집기는 사용자가 등록한 URL로 서버가 직접 요청하므로, 막지 않으면 `localhost`·사설망·클라우드 메타데이터(`169.254.169.254`)를 읽는 통로가 된다 (API에 인증도 없음)
+  - 수집기는 사용자가 등록한 URL로 서버가 직접 요청하므로, 막지 않으면 `localhost`·사설망·클라우드 메타데이터(`169.254.169.254`)를 읽는 통로가 된다. API는 로그인한 주인만 부르지만, 계정이나 세션이 새는 경우를 위해 인증과 따로 막는다
   - 호스트를 DNS로 풀어 나온 주소 중 **하나라도** 공개 주소가 아니면 요청하지 않는다 (공개/내부를 섞어 돌려주는 DNS 대비)
     - 막는 대역: IPv4 `0/8`, `10/8`, `100.64/10`(CGNAT), `127/8`, `169.254/16`, `172.16/12`, `192.0.0/24`, `192.168/16`, `198.18/15`, `224/4`(multicast), `240/4`(예약·브로드캐스트) / IPv6 `::/96`(`::`, `::1`, 옛 IPv4-compatible), `fc00::/7`, `fe80::/10`, `fec0::/10`, `ff00::/8`
     - IPv4를 품은 IPv6(IPv4-mapped `::ffff:0:0/96`, NAT64 `64:ff9b::/96`, 6to4 `2002::/16`)는 품은 IPv4로 다시 판단
@@ -101,14 +101,14 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
     - `collectorRestClient`의 인터셉터라 Fetcher와 robots.txt 요청이 모두 보호된다
   - 막히면 `BlockedAddressException`(`IOException` 하위 → RestClient가 연결 실패처럼 감쌈) → Fetcher는 `FetchException`(소스 실패, `last_error`에 "내부 주소라 요청하지 않음: 호스트"), robots.txt는 "가져올 수 없음" = 전부 금지 (막힌 리다이렉트를 "따라가지 못한 리다이렉트"로 보지 않음)
     - 원인 확인은 `BlockedAddressException.isCauseOf(e)` (`FetchException`·`RobotsDisallowedException`의 `isBlockedAddress()`가 씀)
-  - **예외 메시지에 풀린 주소를 넣지 않는다** (호스트만). 메시지는 미리보기 `detail`과 `last_error`(`GET /api/sources`)로 누구에게나 보이므로, 넣으면 인증 없이 내부 DNS를 조회하는 통로가 된다. 풀린 주소는 `PublicAddressPolicy`가 서버 로그(WARN)에만 남긴다
+  - **예외 메시지에 풀린 주소를 넣지 않는다** (호스트만). 메시지는 미리보기 `detail`과 `last_error`(`GET /api/sources`)로 화면에 그대로 보이므로, 넣으면 내부 DNS를 조회하는 통로가 된다. 풀린 주소는 `PublicAddressPolicy`가 서버 로그(WARN)에만 남긴다
   - 등록 시점에는 검사하지 않음: DNS는 바뀔 수 있으므로 요청하는 순간에 검사
   - 설정 `collector.http.allow-private-addresses`(기본 `false`). 로컬에서 내 컴퓨터의 서버를 수집할 때만 켠다. 테스트는 `TestHttpServer`가 127.0.0.1이라 `build.gradle.kts`에서 `true`, 주소 제한을 확인하는 통합 테스트(`CollectorAddressGuardIntegrationTest`)만 다시 끔
   - **남는 한계**:
-    - DNS rebinding — 검사와 HttpClient의 연결은 DNS를 따로 푼다. JVM DNS 캐시(기본 30초)가 살아 있는 동안은 둘이 같은 결과를 쓰지만, **캐시가 만료되는 순간**에 검사(캐시)와 연결(새로 풂)이 걸치면 DNS가 바꾼 내부 주소로 연결된다 (실험으로 확인, 결과와 코드는 #28 댓글). 틈은 약 0.1ms라 계속 시도해야 맞힐 수 있다 → 시도할 수 있는 곳은 사실상 미리보기 API뿐이고, 인증·속도 제한(#28)으로 막는다
+    - DNS rebinding — 검사와 HttpClient의 연결은 DNS를 따로 푼다. JVM DNS 캐시(기본 30초)가 살아 있는 동안은 둘이 같은 결과를 쓰지만, **캐시가 만료되는 순간**에 검사(캐시)와 연결(새로 풂)이 걸치면 DNS가 바꾼 내부 주소로 연결된다 (실험으로 확인, 결과와 코드는 #28 댓글). 틈은 약 0.1ms라 계속 시도해야 맞힐 수 있다 → 시도할 수 있는 곳은 사실상 미리보기 API뿐이고, 로그인한 주인만 부를 수 있어 받아들인다 (아래 "API 인증")
       - 완전히 막으려면 검사한 주소로 연결해야 하는데, JDK HttpClient는 클라이언트별 DNS 해석기를 바꿀 수 없다 (JVM 전체 SPI는 DB 연결에도 영향). HTTP 클라이언트 교체는 인증 없이 공개할 때만 검토
       - JVM DNS 캐시를 늘려도(`networkaddress.cache.ttl`) 틈이 생기는 횟수만 줄고 없어지지 않으며, 사이트 주소가 바뀌면 그만큼 늦게 따라가므로 기본값을 둔다
-    - 내부 호스트가 **있는지**는 알 수 있다: "DNS로 풀리지 않음 / 내부 주소라 막힘 / 연결 실패"의 메시지가 다르다. 하나로 합치면 정상 사용자도 "주소를 잘못 씀"과 "내부 주소라 막힘"을 구분하지 못하므로 받아들이고, 남는 위험은 API 인증(#28)으로 줄인다
+    - 내부 호스트가 **있는지**는 알 수 있다: "DNS로 풀리지 않음 / 내부 주소라 막힘 / 연결 실패"의 메시지가 다르다. 하나로 합치면 정상 사용자도 "주소를 잘못 씀"과 "내부 주소라 막힘"을 구분하지 못하므로 받아들인다. 로그인한 주인만 볼 수 있다
 - RSS Adapter (`RssAdapter`): 값은 정리하지 않고 그대로 꺼냄
   - link(없으면 links 첫 번째), summary는 description(없으면 content), publishedAt은 published(없으면 updated)
   - ROME은 DOCTYPE 선언을 거부(XXE 방지). DOCTYPE이 있는 옛 RSS 0.91 피드는 읽지 못함
@@ -155,7 +155,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 선점(`SourceScheduleService.claimDue`): `FOR UPDATE SKIP LOCKED`로 수집할 소스를 잠그고 `next_fetch_at`을 한 주기 뒤로 미룬 뒤 바로 커밋. 여러 인스턴스가 동시에 돌아도 같은 소스를 두 번 수집하지 않고, 수집 중 앱이 죽어도 한 주기 뒤 다시 대상이 됨
   - 트랜잭션은 선점 / 소스별 결과 기록으로 짧게 나눔. HTTP 수집 동안 DB 연결과 행 잠금을 붙잡지 않음 (트랜잭션 메서드는 별도 빈에 둬야 프록시를 거침)
   - 소스는 한 번에 하나씩 순서대로 수집. 한 소스의 어떤 `RuntimeException`도 실패로 기록하고 다음 소스로 계속
-  - 실패 문구(`Dispatcher.failureMessage`): `last_error`는 인증 없는 `GET /api/sources`의 `lastError`로 누구에게나 보인다
+  - 실패 문구(`Dispatcher.failureMessage`): `last_error`는 `GET /api/sources`의 `lastError`로 화면에 그대로 보인다
     - **허용 목록**: 예상한 실패(`FetchException`, `AdapterException`, `RobotsDisallowedException`)는 만드는 곳에서 사용자용으로 다듬은 메시지라 그대로 저장(클래스 이름 없이). 로그는 WARN, 스택 없음(상대 사이트·피드 문제라)
     - 그 밖의 예외는 `내부 오류로 수집 실패 (클래스 이름)`만 저장하고, 예외 전체(스택 포함)는 서버 로그 ERROR에만. DB 예외 메시지에는 실행한 SQL과 넣으려던 행 전체가 들어가기 때문
     - 막을 예외를 고르는 방식(차단 목록)을 쓰지 않는 이유: 새 예외가 생길 때 빠뜨리기 쉽다. 새 예상 실패를 만들면 허용 목록에 넣고 메시지를 사용자용으로 쓴다
@@ -201,7 +201,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
     - 수집 단계 예외는 Dispatcher가 안에서 잡으므로 컨트롤러까지 올라오는 것은 미리보기뿐
     - 본문(ProblemDetail)이 있는 502라 화면은 Vite 프록시의 "서버 연결 불가" 502와 Content-Type으로 구분할 수 있음
   - 요청 안에서 외부 HTTP를 기다림(robots.txt + 페이지, 각각 최대 연결 5초 + 읽기 10초). DB를 쓰지 않으므로 트랜잭션 없음. 저장하지 않으므로 "한 소스는 한 곳에서만 수집"과 충돌하지 않음
-  - 인증이 없어 누구나 부를 수 있음: 주소 제한·크기 제한·원문 미반환으로 줄이고, 속도 제한은 API 인증과 함께 정함 (#28)
+  - 로그인한 주인만 부를 수 있다. 주소 제한·크기 제한·원문 미반환은 계정·세션이 새는 경우를 위해 그대로 둔다. 미리보기의 속도 제한은 두지 않음(부르는 사람이 주인뿐)
 - 기사 목록 조회 (`GET /api/items?sourceId=&label=&q=&cursor=&size=`, `ItemController` → `ItemQueryService` → `ItemRepository.findPage`):
   - 정렬: **표시 시각(`item.display_at`) 내림차순, 같으면 `id` 내림차순**. 한 수집분은 `created_at`이 같아 동률이 흔하므로 `id`가 필수
   - 표시 시각 = `coalesce(published_at, created_at)`. DB 생성 컬럼(Flyway V4, `STORED`)으로 규칙을 한 곳에 둔다. 엔티티에서는 `@Generated` 읽기 전용
@@ -233,13 +233,42 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
       - 라벨 + 결과 없는 2글자 검색은 약 70ms (2글자 검색의 기존 한계와 같음)
     - 응답 `ItemResponse`에는 라벨을 싣지 않는다: 화면이 불러오는 소스 목록으로 소스 id → 라벨을 잇는다(기사마다 라벨을 싣지 않음)
   - 화면 규칙: `summary`/`title`은 일반 텍스트이므로 Vue에서 `{{ }}`로만 출력하고 `v-html`은 쓰지 않는다. 원문 링크는 `rel="noopener noreferrer"`
+- API 인증 (`config/SecurityConfig`, `controller/AuthController`, `config/AuthProperties`, `service/auth/LoginAttemptLimiter`): 쓰는 사람은 한 명, 세션 로그인 (결정은 #28 댓글)
+  - 계정은 사용자 표 없이 설정 `auth.username`/`auth.password-hash`(환경변수 `AUTH_USERNAME`/`AUTH_PASSWORDHASH`). **기본값 없음**: 없거나 해시 형식이 틀리면 시작하지 않는다(기본 계정이 운영에 딸려 가지 않게). 로컬 `bootRun`만 `build.gradle.kts`가 `dev`/`dev-password`를 넣고(환경변수가 있으면 그것), 테스트는 시스템 속성 `tester`/`test-password`
+    - 해시는 bcrypt(`$2a$`/`$2b$`/`$2y$`). 만들기: `docker run --rm -it caddy:2-alpine caddy hash-password` (비용 14, 로그인 한 번에 약 1.2초 — 4코어 측정)
+    - 형식 검사를 바인딩 검증(`@Pattern`)으로 하지 않는다: 실패하면 Boot가 시작 실패 로그에 값을 그대로 찍어, 해시 자리에 비밀번호를 넣는 실수를 하면 비밀번호가 로그에 남는다. `AuthProperties.requireBcryptHash()`가 값 없이 알린다
+    - bcrypt 비용은 설정한 해시에서 읽는다(`SecurityConfig.passwordEncoderFor`): 없는 아이디도 같은 비용의 가짜 해시와 비교해 응답 시간으로 아이디가 맞는지 알 수 없게 한다(기본 비용 10이면 14보다 16배 빨라 드러남)
+    - 아이디는 대소문자를 구분하지 않는다(`InMemoryUserDetailsManager`). 72바이트를 넘는 비밀번호는 bcrypt가 false → 401
+  - 계약 (오류는 모두 ProblemDetail):
+    - `GET /api/auth/me` → `200 {username}`, 로그인 안 했으면 `401`
+    - `POST /api/auth/login` `{username, password}` → `204` + 세션 쿠키 + 새 CSRF 토큰. 빈 값·200자 초과 `400`(`errors`), 틀림 `401`("아이디 또는 비밀번호가 맞지 않습니다", 어느 쪽인지 알리지 않음), 시도 초과 `429` + `Retry-After`(초)
+    - `POST /api/auth/logout` → `204`(로그인 안 했어도), 세션 무효화 + 새 CSRF 토큰
+    - 그 밖의 `/api/**`: 로그인 안 했으면 `401` "로그인이 필요합니다". 없는 API도 `401`(로그인 전에는 무엇이 있는지 알리지 않음)
+  - 로그인 없이 열린 것: 로그인·로그아웃, `/api/**` 밖의 GET/HEAD(화면 파일·화면 주소·`/actuator/health`), `/error`. 로그인 화면이 화면 안에 있어 화면 파일은 로그인 없이 받아야 한다. 그 밖(POST 등)은 로그인 필요
+    - 경로 규칙은 대소문자를 구분한다: `/API/sources`는 `/api/**`가 아니라 열려 있지만, 컨트롤러 연결도 대소문자를 구분해 404 (`AuthIntegrationTest`가 확인)
+  - 로그인 안 함·CSRF 실패는 Security 필터에서 나지만 `handlerExceptionResolver`로 `ApiExceptionHandler`에 넘겨 같은 ProblemDetail로 낸다. 로그인 페이지로 리다이렉트하지 않고, Basic 인증(`WWW-Authenticate`, 브라우저가 자체 로그인 창을 띄움)도 끈다
+  - 로그인은 폼 로그인 대신 JSON 컨트롤러: 폼 로그인은 성공·실패 처리가 리다이렉트용이라 바꿔 끼울 것이 많다. 순서: 시도 제한 → `AuthenticationManager` → 시도 기록 지움 → 세션이 이미 있으면 ID 바꿈(세션 고정 공격) → SecurityContext를 세션에 저장 → CSRF 토큰 새로
+  - 세션: 서버 메모리(Tomcat), 7일 동안 안 쓰면 끝, 쿠키 `Max-Age` 7일·`HttpOnly`·`SameSite=Lax` (`application.yml`). **재시작하면 다시 로그인**(혼자 쓰는 앱이라 받아들임. 불편하면 Spring Session JDBC)
+    - `Secure`는 설정하지 않는다: Tomcat이 https 요청에서 붙인다(Caddy 뒤는 `X-Forwarded-Proto: https`). 그래서 로컬 http(Vite 프록시 포함)에서도 로그인된다. HSTS도 https 요청에만
+    - "로그인 뒤 다시 보낼 요청" 저장(request cache)을 끈다: 켜 두면 로그인 안 한 아무 요청마다 7일짜리 세션이 생긴다
+  - CSRF: 쿠키 토큰(`csrf.spa()`). `XSRF-TOKEN` 쿠키(화면 스크립트가 읽어야 해 HttpOnly 아님, `SameSite=Lax`) 값을 바꾸는 요청의 `X-XSRF-TOKEN` 헤더로. 없거나 틀리면 `403`(로그인 안 했어도 CSRF 검사가 먼저라 403)
+    - 쿠키가 없으면 어느 응답에서든(401인 첫 `GET /api/auth/me` 포함) 만들어 준다. 7.2의 `spa()`는 요청마다 토큰을 불러오므로 옛 문서의 "토큰을 불러오는 필터"는 두지 않는다
+    - 로그인·로그아웃하면 새 토큰을 그 응답에 싣는다(지우기만 하면 다음 응답에서야 생겨, 바로 보내는 POST가 403). 화면은 요청마다 쿠키에서 읽는다
+    - 토큰은 세션에 묶이지 않는다(쿠키와 헤더가 같으면 통과). 다른 사이트는 우리 쿠키를 읽지도 쓰지도 못하므로 충분하다
+  - 로그인 시도 제한(`LoginAttemptLimiter`): 같은 곳에서 15분에 5번 실패하면 남은 시간 동안 `429`(맞는 비밀번호도). 성공하면 기록을 지운다
+    - 시도하기 **전에** 센다(확인과 기록이 한 번에): 확인한 뒤 실패를 세면 bcrypt 비교 동안 동시에 보낸 요청이 모두 확인을 통과한다
+    - 곳 = `getRemoteAddr()`. 운영에서는 Caddy가 붙인 `X-Forwarded-For`를 Tomcat이 반영한 실제 클라이언트 주소. Caddy는 클라이언트가 보낸 `X-Forwarded-For`를 믿지 않고 덮어쓴다(위조해도 우회 못 함을 Docker로 확인). IPv6는 /64 단위(한 가입자가 /64를 통째로 받음)
+    - 메모리에 1만 곳까지. 가득 차면 끝난 기록을 치우고, 그래도 가득이면 새 곳은 세지 않는다(fail-open: 반대로 막으면 공격자가 표를 채워 주인을 막는다). 주소를 아주 많이 가진 공격자에게는 약하다는 한계를 받아들인다. 재시작하면 비움
+    - 다른 API(미리보기 등)에는 속도 제한이 없다 (로그인한 주인만 부름)
+  - 테스트: 인증이 관심이 아닌 API 테스트는 `support/LoggedInMockMvc`(모든 요청을 로그인 + CSRF 토큰으로)를 `@Import`. `@WebMvcTest`는 `SecurityConfig`, `ClockConfig`도 가져온다(슬라이스는 일반 `@Configuration`을 읽지 않음). 인증 규칙은 `AuthIntegrationTest`가 이것 없이 확인(쿠키 속성은 실제 서버에 HTTP로)
 - 현재 시각이 필요한 코드는 `Instant.now()` 대신 `Clock` 빈(`config/ClockConfig`)을 주입받는다 (테스트에서 `Clock.fixed`로 고정)
   - `Clock` 빈은 **마이크로초 단위**(`ClockConfig.systemMicros()`): PostgreSQL `timestamptz` 정밀도와 맞춰 저장 직후 응답과 다시 읽은 값이 같게 함
   - JPA Auditing(`createdAt`/`updatedAt`)도 같은 `Clock`을 씀 (`JpaAuditingConfig`의 `DateTimeProvider`)
 
 ## API 규칙
 - 경로는 `/api/{복수형 자원}` (예: `/api/sources`). 요청/응답 본문은 `dto`의 record, 엔티티는 내보내지 않음 (응답 변환은 서비스의 트랜잭션 안에서)
-- 상태 코드: 생성 `201` + `Location`, 나중에 처리되는 요청 `202`, 검증 실패/읽을 수 없는 본문 `400`, 없음 `404`, 중복 `409`, 형식은 맞지만 이 설정으로 처리할 수 없음 `422`(사용자가 입력을 고쳐야 함), 상대 사이트에서 받지 못함 `502`
+- 상태 코드: 생성 `201` + `Location`, 나중에 처리되는 요청 `202`, 검증 실패/읽을 수 없는 본문 `400`, 로그인 필요·로그인 실패 `401`, CSRF 토큰 없음·틀림 `403`, 없음 `404`, 중복 `409`, 형식은 맞지만 이 설정으로 처리할 수 없음 `422`(사용자가 입력을 고쳐야 함), 상대 사이트에서 받지 못함 `502`, 로그인 시도 초과 `429`(+`Retry-After`)
+- 인증: 로그인·로그아웃 말고 모든 `/api/**`는 로그인 필요, 바꾸는 요청은 CSRF 헤더 필요 (위 "API 인증")
 - 오류 응답은 모두 `ProblemDetail`(RFC 9457, `application/problem+json`): `controller/ApiExceptionHandler`(`ResponseEntityExceptionHandler` 상속)
   - 서비스 예외는 HTTP를 모르는 일반 예외로 두고, 상태 코드는 `ApiExceptionHandler`에서만 정함
   - 검증 실패는 `errors: [{field, message}]`로 틀린 필드를 한 번에 알려 줌. 본문을 읽지 못하면(잘못된 JSON, 없는 enum 값) 파서 메시지를 숨기고 안내 문구로
@@ -251,20 +280,20 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
     - 메시지는 "…에 제어 문자(보이지 않는 글자)를 쓸 수 없습니다"로 따로 둔다: 보이지 않는 글자라 "형식이 올바르지 않음" 같은 일반 문구로는 원인을 찾기 어렵다
     - DB 오류(SQLState `22021`/`22P05`)를 400으로 바꾸는 처리기는 두지 않는다: 필드 없는 400은 어느 칸을 고칠지 알려 주지 못하고, 다른 DB 오류의 처리 경로까지 정해야 한다. 필드별 검증 + 실제 DB까지 가는 통합 테스트(`ControlCharacterInputIntegrationTest`)로 막는다
   - 기본 검증 메시지는 요청의 `Accept-Language`/서버 로케일을 따름 (직접 만든 제약은 한국어 메시지)
-- 테스트: HTTP 계약은 `@WebMvcTest` + `@MockitoBean` 서비스 + `MockMvcTester`, 규칙은 `@SpringBootTest` + Testcontainers 통합 테스트
-- 수동 테스트 요청 모음: `http/*.http` (IntelliJ Ultimate HTTP Client / VS Code REST Client)
+- 테스트: HTTP 계약은 `@WebMvcTest` + `@MockitoBean` 서비스 + `MockMvcTester`(+ 로그인 상태 `LoggedInMockMvc`, 위 "API 인증"), 규칙은 `@SpringBootTest` + Testcontainers 통합 테스트
+- 수동 테스트 요청 모음: `http/*.http` (IntelliJ Ultimate HTTP Client / VS Code REST Client). 먼저 `http/auth.http`로 로그인
 
 ## 실행 방법
 - 로컬 DB 실행: `docker compose up -d`
-- 앱 실행: `./gradlew bootRun` (Windows: `gradlew.bat bootRun`)
+- 앱 실행: `./gradlew bootRun` (Windows: `gradlew.bat bootRun`). 로그인 계정은 아이디 `dev`, 비밀번호 `dev-password` (`build.gradle.kts`, 환경변수 `AUTH_USERNAME`/`AUTH_PASSWORDHASH`가 있으면 그것)
 - 빌드+테스트: `./gradlew build` (테스트는 Testcontainers가 PostgreSQL을 직접 띄우므로 Docker 필요)
 - DB 접속 정보는 환경변수 `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`로 덮어쓸 수 있음
 - 내 컴퓨터(localhost 등 내부 주소)의 서버를 소스로 수집하려면 환경변수 `COLLECTOR_HTTP_ALLOWPRIVATEADDRESSES=true` (기본은 내부 주소 금지)
-- API 수동 테스트: 앱 실행 후 `http/sources.http`(소스 등록 → 1분 안에 자동 수집, HTML 선택자 미리보기), `http/items.http`(기사 목록)의 요청 실행
+- API 수동 테스트: 앱 실행 후 `http/auth.http`로 로그인, `http/sources.http`(소스 등록 → 1분 안에 자동 수집, HTML 선택자 미리보기), `http/items.http`(기사 목록)의 요청 실행
 - 운영 배포: 아래 "배포"
 
 ## 배포 (`Dockerfile`, `deploy/`)
-- **API 인증(#61)이 들어가기 전에는 인터넷에 공개 배포하지 않는다.** 지금은 누구나 소스를 등록·수정하고 미리보기로 서버가 요청하게 할 수 있다 (남는 위험은 위 "외부 요청 주소 제한"의 "남는 한계")
+- API는 로그인한 주인만 부른다(위 "API 인증"). **로그인 화면(#62)이 들어가기 전에 배포하면 화면은 열리지만 모든 API가 401이라 쓸 수 없다**
 - 결정 (#28 댓글): 인터넷에 공개하는 서버 하나, 쓰는 사람은 한 명. **이미지 하나**에 화면과 API를 넣는다 — 같은 출처라 CORS가 필요 없고 쿠키 로그인이 단순하며 배포 단위가 하나. 따로 배포하는 이점(CDN, 배포 주기 분리)은 쓸 일이 거의 없음
 - `Dockerfile` (다단계): Node(`lts`, CI frontend job과 같음)로 `npm ci` + `npm run build`(타입 검사 포함) → JDK 21로 `dist`를 `src/main/resources/static`에 넣고 `bootJar` → JRE 21 이미지에 jar만, root가 아닌 사용자로 실행, 힙은 컨테이너 메모리의 75%(`-XX:MaxRAMPercentage`)
   - 프론트 빌드를 `./gradlew build`에 묶지 않는다: 묶으면 로컬·CI의 백엔드 빌드에도 Node가 필요하다. 합치는 곳은 Dockerfile 하나
@@ -280,9 +309,10 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - health: `/actuator/health`만 노출, 세부 내용 없음(`show-details: never`, 그룹 이름만 보임), `/actuator` 목록 페이지는 끔
 - `deploy/compose.yaml`: Caddy(80/443만 밖으로) → 앱(포트 안 엶, health로 healthcheck) → PostgreSQL(포트 안 엶, `pg_isready`가 통과한 뒤 앱 시작). 앱 이미지는 서버에서 저장소를 받아 빌드 (레지스트리 없음)
   - `deploy/Caddyfile`: `SITE_ADDRESS`(도메인)로 Let's Encrypt 인증서를 자동으로 받고 갱신, http→https, gzip/zstd
-  - 값은 `deploy/.env`(저장소에 넣지 않음, `deploy/.env.example`을 복사): `SITE_ADDRESS`, `DB_PASSWORD`. 없으면 compose가 시작하지 않고 알려 줌
+  - 값은 `deploy/.env`(저장소에 넣지 않음, `deploy/.env.example`을 복사): `SITE_ADDRESS`, `DB_PASSWORD`, `AUTH_USERNAME`, `AUTH_PASSWORDHASH`. 없으면 compose가 시작하지 않고 알려 줌
+    - **`AUTH_PASSWORDHASH`는 작은따옴표로 감싼다**(`'$2a$14$...'`): compose는 `.env`의 `$`를 변수로 읽어 따옴표가 없거나 큰따옴표면 해시가 깨진다(`docker compose config`로 확인). 깨지면 앱이 형식 오류로 시작하지 않는다
   - `POSTGRES_PASSWORD`는 DB를 처음 만들 때만 쓰인다. 바꾸려면 DB 안에서 `ALTER USER`로 바꾸고 `.env`도 함께
-- 배포 순서 (서버에 Docker, 도메인의 DNS가 서버를 가리키고 80/443이 열려 있어야 함): 저장소 받기 → `cp deploy/.env.example deploy/.env` 후 값 채우기 → `docker compose -f deploy/compose.yaml up -d --build` → `docker compose -f deploy/compose.yaml ps`로 app이 `healthy`인지 확인. 갱신은 `git pull` 후 같은 `up -d --build`
+- 배포 순서 (서버에 Docker, 도메인의 DNS가 서버를 가리키고 80/443이 열려 있어야 함): 저장소 받기 → `cp deploy/.env.example deploy/.env` 후 값 채우기(비밀번호 해시는 `docker run --rm -it caddy:2-alpine caddy hash-password`) → `docker compose -f deploy/compose.yaml up -d --build` → `docker compose -f deploy/compose.yaml ps`로 app이 `healthy`인지 확인. 갱신은 `git pull` 후 같은 `up -d --build`
 - 아직 정하지 않은 것: DB 백업(배포 위치가 정해진 뒤), CI에서 이미지 빌드(첫 배포 뒤)
 
 ## CI (GitHub Actions, `.github/workflows/ci.yml`)
@@ -299,9 +329,10 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 ## 구조
 - 기본 패키지: `io.github.hwanggwiman.newsaggregator`
 - **계층별 패키지 구조** (기본 패키지 아래):
-  - `controller`: HTTP 요청/응답 처리 (`SourceController`, `ItemController`, `LabelController`, 공통 오류 처리 `ApiExceptionHandler`)
+  - `controller`: HTTP 요청/응답 처리 (`SourceController`, `ItemController`, `LabelController`, 로그인 `AuthController`, 공통 오류 처리 `ApiExceptionHandler`)
   - `service`: 비즈니스 로직, 트랜잭션 경계 (루트: 기사 조회 `ItemQueryService`)
     - `service/source`: 소스 관리 (`SourceService`, 서비스 예외)
+    - `service/auth`: 로그인 시도 제한 (`LoginAttemptLimiter`, `LoginRateLimitedException`)
     - `service/collector`: 수집 파이프라인. 단계별 하위 패키지로 나눈다
       - `model`: 단계 사이를 오가는 공통 모델 (`RawArticle`, `NormalizedArticle`)
       - `normalizer`: Normalizer 단계 (`ArticleNormalizer`, `UrlNormalizer`, `DedupKeyGenerator` 등)
@@ -313,13 +344,13 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - `repository`: Spring Data JPA 리포지토리. 쿼리를 직접 조립해야 하면 조각 인터페이스 + `~Impl` 구현 (`ItemListQuery`/`ItemListQueryImpl`)
   - `domain`: JPA 엔티티와 엔티티가 쓰는 값 record (`HtmlSelectors`, `CollectSettings`), 요청 검증과 엔티티가 함께 쓰는 규칙(`SourceLabels`, 제어 문자 `ControlCharacters`)
   - `dto`: 요청/응답 등 계층 간 전달 객체 (값 객체 `ItemCursor`, `SearchTerms` 포함). `dto/validation`: 직접 만든 검증 어노테이션(`@HttpUrl`, `@ItemCursorFormat`, `@SearchQueryFormat`, `@CssSelector`, `@TimeZoneId`, `@SourceLabelsFormat`, `@LabelFormat`, `@NoControlCharacters`, 클래스 수준 `@HtmlSelectorsMatchType`. 입력이 섞인 메시지는 `MessageTemplates.literal`)
-  - `config`: 설정 클래스. 설정값은 `@ConfigurationProperties` record로 두고 `@ConfigurationPropertiesScan`이 등록. 화면 파일·SPA fallback은 `SpaResourceConfig`
+  - `config`: 설정 클래스. 설정값은 `@ConfigurationProperties` record로 두고 `@ConfigurationPropertiesScan`이 등록. 화면 파일·SPA fallback은 `SpaResourceConfig`, 인증은 `SecurityConfig`(계정 `AuthProperties`)
 - 마이그레이션: `src/main/resources/db/migration/V{번호}__{설명}.sql`
 - 배포: `Dockerfile`, `.dockerignore`, `deploy/`(운영 compose, Caddyfile, `.env.example`). 로컬 개발 DB는 루트 `compose.yaml` (위 "배포")
 - 문서: `docs/worklog.md`(작업 기록과 배운 점. 백엔드/프론트엔드 절을 각 세션이 따로 고침)
 - CI 워크플로: `.github/workflows/ci.yml` (위 "CI")
 - PR 템플릿: `.github/pull_request_template.md` (확인 체크리스트: rebase+빌드, worklog, `Closes #`, CLAUDE.md 반영)
-- 테스트 지원: `support/TestHttpServer`(JDK 내장 HTTP 서버), `support/LockWaits`(동시성 테스트에서 잠금 대기를 `pg_stat_activity`로 확인), `support/MutableClock`(테스트에서 시각을 앞으로 넘기는 `Clock`), 테스트용 가짜 피드는 `src/test/resources/feeds/`, 가짜 HTML 페이지는 `src/test/resources/pages/` (실제 기사를 복사하지 않음. EUC-KR 파일은 실제 EUC-KR 바이트로 저장)
+- 테스트 지원: `support/TestHttpServer`(JDK 내장 HTTP 서버), `support/LockWaits`(동시성 테스트에서 잠금 대기를 `pg_stat_activity`로 확인), `support/MutableClock`(테스트에서 시각을 앞으로 넘기는 `Clock`), `support/LoggedInMockMvc`(MockMvc 요청을 로그인 + CSRF 토큰으로), 테스트용 가짜 피드는 `src/test/resources/feeds/`, 가짜 HTML 페이지는 `src/test/resources/pages/` (실제 기사를 복사하지 않음. EUC-KR 파일은 실제 EUC-KR 바이트로 저장)
 - 동시성 테스트는 `sleep`으로 순서를 맞추지 않는다. 한쪽 트랜잭션을 열어 둔 채 다른 쪽이 잠금을 기다리는 것을 확인(`LockWaits.awaitBlockedOnLock`)한 뒤 진행
 
 ## 프론트엔드 작업 (별도 세션)

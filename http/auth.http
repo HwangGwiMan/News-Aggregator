@@ -1,0 +1,53 @@
+# 로그인 API 수동 테스트. 다른 파일(sources.http, items.http)의 요청보다 먼저 1 → 2를 실행한다.
+#
+# 사용법: 앱을 띄운 뒤(docker compose up -d → gradlew.bat bootRun) 요청 왼쪽의 실행 버튼을 누른다.
+# bootRun의 로컬 계정은 아이디 dev, 비밀번호 dev-password (build.gradle.kts).
+#
+# - 세션 쿠키(JSESSIONID)와 CSRF 쿠키(XSRF-TOKEN)는 클라이언트가 기억해 다음 요청에 붙인다.
+# - 바꾸는 요청(POST/PATCH)에는 XSRF-TOKEN 쿠키 값을 X-XSRF-TOKEN 헤더로도 보내야 한다(없으면 403). 로그인·로그아웃하면 값이 바뀐다.
+#   - IntelliJ IDEA Ultimate: 아래 요청의 응답 스크립트(> {% %})가 값을 변수 xsrf에 넣는다. 다른 파일의 {{xsrf}}도 이 값을 쓴다
+#   - VS Code "REST Client": 응답 스크립트를 실행하지 못한다. 응답의 Set-Cookie: XSRF-TOKEN=값을 복사해
+#     파일 위에 "@xsrf = 값"을 적는다 (로그인 뒤 한 번 더)
+# - curl은 쿠키 파일(-c/-b)로:
+#   curl -s -c jar -b jar http://localhost:8080/api/auth/me
+#   T=$(awk '$6=="XSRF-TOKEN"{print $7}' jar)
+#   curl -i -c jar -b jar -H "X-XSRF-TOKEN: $T" -H "Content-Type: application/json" -d '{"username":"dev","password":"dev-password"}' http://localhost:8080/api/auth/login
+#   T=$(awk '$6=="XSRF-TOKEN"{print $7}' jar)   # 로그인하면 바뀜
+#   curl -s -b jar http://localhost:8080/api/sources
+
+@host = http://localhost:8080
+
+### 1. CSRF 토큰 받기 (로그인 전이면 401, 응답에 Set-Cookie: XSRF-TOKEN)
+GET {{host}}/api/auth/me
+
+> {%
+    const cookie = response.headers.valuesOf("Set-Cookie").find(c => c.startsWith("XSRF-TOKEN="));
+    if (cookie) client.global.set("xsrf", cookie.substring("XSRF-TOKEN=".length, cookie.indexOf(";")));
+%}
+
+### 2. 로그인 → 204, 세션 쿠키와 새 CSRF 토큰. 틀리면 401, 15분에 5번 넘게 틀리면 429(Retry-After: 초)
+POST {{host}}/api/auth/login
+Content-Type: application/json
+X-XSRF-TOKEN: {{xsrf}}
+
+{
+  "username": "dev",
+  "password": "dev-password"
+}
+
+> {%
+    const cookie = response.headers.valuesOf("Set-Cookie").find(c => c.startsWith("XSRF-TOKEN="));
+    if (cookie) client.global.set("xsrf", cookie.substring("XSRF-TOKEN=".length, cookie.indexOf(";")));
+%}
+
+### 3. 로그인 상태 → 200 {"username": "dev"}
+GET {{host}}/api/auth/me
+
+### 4. 로그아웃 → 204 (로그인하지 않았어도 204). 이후 /api/**는 401
+POST {{host}}/api/auth/logout
+X-XSRF-TOKEN: {{xsrf}}
+
+> {%
+    const cookie = response.headers.valuesOf("Set-Cookie").find(c => c.startsWith("XSRF-TOKEN="));
+    if (cookie) client.global.set("xsrf", cookie.substring("XSRF-TOKEN=".length, cookie.indexOf(";")));
+%}

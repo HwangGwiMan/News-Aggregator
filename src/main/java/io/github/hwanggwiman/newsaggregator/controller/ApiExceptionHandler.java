@@ -1,5 +1,6 @@
 package io.github.hwanggwiman.newsaggregator.controller;
 
+import io.github.hwanggwiman.newsaggregator.service.auth.LoginRateLimitedException;
 import io.github.hwanggwiman.newsaggregator.service.collector.adapter.AdapterException;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchException;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.RobotsDisallowedException;
@@ -14,6 +15,10 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.web.csrf.CsrfException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -35,6 +40,46 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     /** 검증 실패 한 건: 어느 필드가 왜 틀렸는지. */
     public record FieldViolation(String field, String message) {
+    }
+
+    /*
+     * 인증 오류. Security 필터에서 난 것(로그인 안 함, CSRF)도 SecurityConfig가 이 클래스로 넘겨 같은 형식으로 나간다.
+     */
+
+    /** 로그인할 때 아이디나 비밀번호가 틀림. 어느 쪽이 틀렸는지는 알려 주지 않는다(아이디가 있는지 알 수 없게). */
+    @ExceptionHandler(BadCredentialsException.class)
+    public ProblemDetail handleBadCredentials(BadCredentialsException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, "아이디 또는 비밀번호가 맞지 않습니다");
+    }
+
+    /** 로그인하지 않았거나 세션이 끝남. */
+    @ExceptionHandler(AuthenticationException.class)
+    public ProblemDetail handleAuthentication(AuthenticationException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다");
+    }
+
+    /** 바꾸는 요청에 CSRF 토큰이 없거나 맞지 않음. 쿠키 값을 헤더로 보내야 하는 것을 알려 준다. */
+    @ExceptionHandler(CsrfException.class)
+    public ProblemDetail handleCsrf(CsrfException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN,
+                "CSRF 토큰이 없거나 맞지 않습니다. XSRF-TOKEN 쿠키 값을 X-XSRF-TOKEN 헤더로 보내세요");
+    }
+
+    @ExceptionHandler(AccessDeniedException.class)
+    public ProblemDetail handleAccessDenied(AccessDeniedException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, "권한이 없습니다");
+    }
+
+    /** Retry-After는 초 단위, 올림 (0초라고 알려 주고 다시 막히지 않게). */
+    @ExceptionHandler(LoginRateLimitedException.class)
+    public ResponseEntity<ProblemDetail> handleLoginRateLimited(LoginRateLimitedException e) {
+        long seconds = Math.max(1, (e.getRetryAfter().toMillis() + 999) / 1000);
+        long minutes = (seconds + 59) / 60;
+        ProblemDetail body = ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS,
+                "로그인 시도가 너무 많습니다. " + minutes + "분 뒤에 다시 시도하세요");
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, Long.toString(seconds))
+                .body(body);
     }
 
     @ExceptionHandler(SourceNotFoundException.class)

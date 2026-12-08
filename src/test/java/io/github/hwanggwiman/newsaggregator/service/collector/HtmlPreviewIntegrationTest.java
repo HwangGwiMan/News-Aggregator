@@ -6,6 +6,7 @@ import io.github.hwanggwiman.newsaggregator.TestcontainersConfiguration;
 import io.github.hwanggwiman.newsaggregator.repository.ItemRepository;
 import io.github.hwanggwiman.newsaggregator.repository.SourceRepository;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.HttpRobotsPolicy;
+import io.github.hwanggwiman.newsaggregator.support.LoggedInMockMvc;
 import io.github.hwanggwiman.newsaggregator.support.TestHttpServer;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
@@ -28,7 +29,7 @@ import org.springframework.test.web.servlet.assertj.MvcTestResult;
  */
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import(TestcontainersConfiguration.class)
+@Import({TestcontainersConfiguration.class, LoggedInMockMvc.class})
 class HtmlPreviewIntegrationTest {
 
     private static final String FULL_SELECTORS = """

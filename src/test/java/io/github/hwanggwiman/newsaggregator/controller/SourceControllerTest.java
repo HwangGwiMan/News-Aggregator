@@ -8,6 +8,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
+import io.github.hwanggwiman.newsaggregator.config.ClockConfig;
+import io.github.hwanggwiman.newsaggregator.config.SecurityConfig;
 import io.github.hwanggwiman.newsaggregator.domain.SourceType;
 import io.github.hwanggwiman.newsaggregator.dto.HtmlPreviewRequest;
 import io.github.hwanggwiman.newsaggregator.dto.HtmlPreviewResponse;
@@ -25,6 +27,7 @@ import io.github.hwanggwiman.newsaggregator.service.source.HtmlSelectorsNotAllow
 import io.github.hwanggwiman.newsaggregator.service.source.SourceNotFoundException;
 import io.github.hwanggwiman.newsaggregator.service.source.SourceService;
 import io.github.hwanggwiman.newsaggregator.service.source.UnsupportedSourceTypeException;
+import io.github.hwanggwiman.newsaggregator.support.LoggedInMockMvc;
 import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Nested;
@@ -33,6 +36,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -45,6 +49,7 @@ import org.springframework.web.client.ResourceAccessException;
  * 웹 계층 빈만 띄우고(DB 없음) 서비스는 가짜로 바꿔 끼워서 빠르다. 규칙 자체는 SourceServiceIntegrationTest에서 확인한다.
  */
 @WebMvcTest(SourceController.class)
+@Import({SecurityConfig.class, ClockConfig.class, LoggedInMockMvc.class})
 class SourceControllerTest {
 
     private static final Instant T0 = Instant.parse("2026-12-04T00:00:00Z");

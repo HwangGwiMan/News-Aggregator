@@ -7,11 +7,14 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
+import io.github.hwanggwiman.newsaggregator.config.ClockConfig;
+import io.github.hwanggwiman.newsaggregator.config.SecurityConfig;
 import io.github.hwanggwiman.newsaggregator.dto.ItemCursor;
 import io.github.hwanggwiman.newsaggregator.dto.ItemPageResponse;
 import io.github.hwanggwiman.newsaggregator.dto.ItemResponse;
 import io.github.hwanggwiman.newsaggregator.dto.SearchTerms;
 import io.github.hwanggwiman.newsaggregator.service.ItemQueryService;
+import io.github.hwanggwiman.newsaggregator.support.LoggedInMockMvc;
 import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -21,6 +24,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -29,6 +33,7 @@ import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 /** HTTP 계층만: 요청 값 해석, 응답 JSON 모양, 잘못된 요청의 400. 조회 로직은 ItemQueryServiceTest가 본다. */
 @WebMvcTest(ItemController.class)
+@Import({SecurityConfig.class, ClockConfig.class, LoggedInMockMvc.class})
 class ItemControllerTest {
 
     @Autowired

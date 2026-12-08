@@ -2,8 +2,9 @@
 #
 # 사용법: 앱을 띄운 뒤(docker compose up -d → gradlew.bat bootRun) 요청 왼쪽의 실행 버튼을 누른다.
 #   - IntelliJ IDEA Ultimate: 기본 HTTP Client / VS Code: "REST Client" 확장
+# 먼저 auth.http의 1, 2로 로그인한다 (로그인하지 않으면 401).
 # 기사가 없으면 먼저 sources.http로 소스를 등록하고 1분쯤 기다린다(자동 수집).
-# curl 예: curl -s "http://localhost:8080/api/items?size=5"
+# curl 예 (로그인한 쿠키 파일 jar는 auth.http의 curl 예): curl -s -b jar "http://localhost:8080/api/items?size=5"
 
 @host = http://localhost:8080
 
