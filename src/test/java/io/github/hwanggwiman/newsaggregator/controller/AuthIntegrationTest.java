@@ -11,10 +11,13 @@ import java.net.http.HttpResponse;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
@@ -39,6 +42,7 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
+@ExtendWith(OutputCaptureExtension.class)
 class AuthIntegrationTest {
 
     private static final String LOGIN = """
@@ -259,6 +263,22 @@ class AuthIntegrationTest {
             assertThat(login(token, loginBody("tester", "wrong"), address)).hasStatus(HttpStatus.UNAUTHORIZED);
         }
         assertThat(login(token, LOGIN, address)).hasStatus(HttpStatus.TOO_MANY_REQUESTS);
+    }
+
+    // --- 로그 ---
+
+    /** 성공·실패는 접속 주소와 함께 남기고, 입력한 아이디·비밀번호는 남기지 않는다 (아이디 칸에 비밀번호를 넣는 실수). */
+    @Test
+    void loginResultsAreLoggedWithAddressButNotInput(CapturedOutput output) {
+        String token = fetchCsrfToken();
+        String address = uniqueAddress();
+
+        login(token, loginBody("typed-password-as-name", "wrong-secret-1234"), address);
+        login(token, LOGIN, address);
+
+        assertThat(output.getAll())
+                .contains("로그인 실패 (주소 " + address + ")", "로그인 성공 (주소 " + address + ")")
+                .doesNotContain("typed-password-as-name", "wrong-secret-1234", "test-password");
     }
 
     // --- 실제 서버: 쿠키 속성, https 뒤 ---

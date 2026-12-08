@@ -14,9 +14,13 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
+@ExtendWith(OutputCaptureExtension.class)
 class LoginAttemptLimiterTest {
 
     private static final Duration WINDOW = Duration.ofMinutes(15);
@@ -138,5 +142,58 @@ class LoginAttemptLimiterTest {
         clock.advance(WINDOW);
         small.tryAcquire("203.0.113.3");
         assertThat(small.tryAcquire("203.0.113.3")).as("끝난 기록을 치운 자리에서 다시 셈").isPresent();
+    }
+
+    // --- 로그 ---
+
+    private static int count(CapturedOutput output, String text) {
+        return output.getAll().split(java.util.regex.Pattern.quote(text), -1).length - 1;
+    }
+
+    /** 막기 시작할 때 곳마다 창에 한 번만 남긴다 (막힌 요청마다 남기면 공격 중 로그가 넘침). */
+    @Test
+    void blockIsLoggedOncePerWindow(CapturedOutput output) {
+        use("203.0.113.1", 5);
+        assertThat(output.getAll()).doesNotContain("막음");
+
+        for (int i = 0; i < 10; i++) {
+            limiter.tryAcquire("203.0.113.1");
+        }
+        assertThat(count(output, "로그인 시도가 15분에 5번을 넘어 막음 (주소 203.0.113.1, 2026-12-08T00:15:00Z까지)"))
+                .isEqualTo(1);
+
+        clock.advance(WINDOW);
+        use("203.0.113.1", 5);
+        limiter.tryAcquire("203.0.113.1");
+        assertThat(count(output, "막음 (주소 203.0.113.1, 2026-12-08T00:30:00Z까지)")).as("다음 창에서 다시").isEqualTo(1);
+    }
+
+    /** IPv6는 센 단위(/64)를 남긴다. */
+    @Test
+    void blockLogShowsTheCountedPrefix(CapturedOutput output) {
+        use("2001:db8:1:2::1", 5);
+        limiter.tryAcquire("2001:db8:1:2::1");
+
+        assertThat(output.getAll()).contains("막음 (주소 2001:db8:1:2::/64,");
+    }
+
+    @Test
+    void fullWarningIsLoggedOncePerWindow(CapturedOutput output) {
+        LoginAttemptLimiter small = new LoginAttemptLimiter(clock, 1, WINDOW, 1);
+        small.tryAcquire("203.0.113.1");
+        for (int i = 2; i < 10; i++) {
+            small.tryAcquire("203.0.113." + i);
+        }
+        assertThat(count(output, "로그인 시도 기록이 가득 차서(1개)")).isEqualTo(1);
+
+        clock.advance(Duration.ofMinutes(14));
+        small.tryAcquire("203.0.113.20");
+        assertThat(count(output, "가득 차서")).isEqualTo(1);
+
+        // 15분이 지나면 끝난 기록을 치워 자리가 생기므로, 새 곳으로 다시 채운 뒤 확인
+        clock.advance(Duration.ofMinutes(1));
+        small.tryAcquire("203.0.113.30");
+        small.tryAcquire("203.0.113.31");
+        assertThat(count(output, "가득 차서")).as("창 길이가 지나면 다시").isEqualTo(2);
     }
 }

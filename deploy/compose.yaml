@@ -3,10 +3,19 @@
 # 값은 deploy/.env에서 읽는다 (deploy/.env.example을 복사해 채움. .env는 저장소에 넣지 않는다)
 name: news-aggregator
 
+# 로그 크기 제한 (모든 서비스). Docker 기본(json-file)은 크기 제한이 없어 오래 돌리면 디스크를 계속 차지한다.
+# 10MB가 차면 새 파일로 넘기고 3개까지 남긴다 → 서비스마다 최대 약 30MB. 보기: docker compose -f deploy/compose.yaml logs app
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
+    logging: *logging
     # 밖으로 여는 것은 Caddy뿐이다. 80은 인증서 발급과 https로 보내기용, 443/udp는 HTTP/3
     ports:
       - "80:80"
@@ -26,6 +35,7 @@ services:
     build:
       context: ..
     restart: unless-stopped
+    logging: *logging
     # 포트를 밖으로 열지 않는다: 앱은 Caddy가 붙인 X-Forwarded-* 헤더를 믿으므로(server.forward-headers-strategy)
     # Caddy를 거치지 않고 앱에 바로 닿는 길이 있으면 안 된다
     environment:
@@ -50,6 +60,7 @@ services:
   db:
     image: postgres:18-alpine
     restart: unless-stopped
+    logging: *logging
     # 포트를 밖으로 열지 않는다 (앱만 compose 내부망으로 접속)
     environment:
       POSTGRES_DB: news_aggregator

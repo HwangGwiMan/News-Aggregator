@@ -260,6 +260,9 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
     - 곳 = `getRemoteAddr()`. 운영에서는 Caddy가 붙인 `X-Forwarded-For`를 Tomcat이 반영한 실제 클라이언트 주소. Caddy는 클라이언트가 보낸 `X-Forwarded-For`를 믿지 않고 덮어쓴다(위조해도 우회 못 함을 Docker로 확인). IPv6는 /64 단위(한 가입자가 /64를 통째로 받음)
     - 메모리에 1만 곳까지. 가득 차면 끝난 기록을 치우고, 그래도 가득이면 새 곳은 세지 않는다(fail-open: 반대로 막으면 공격자가 표를 채워 주인을 막는다). 주소를 아주 많이 가진 공격자에게는 약하다는 한계를 받아들인다. 재시작하면 비움
     - 다른 API(미리보기 등)에는 속도 제한이 없다 (로그인한 주인만 부름)
+  - 로그 (공개 서버라 비밀번호를 넣어 보는 시도나 내가 아닌 로그인을 알아보기 위해): 로그인 성공·실패는 INFO `로그인 성공 (주소 …)`/`로그인 실패 (주소 …)`, 막기 시작하면 WARN `로그인 시도가 15분에 5번을 넘어 막음 (주소 …, …까지)`
+    - **입력한 아이디·비밀번호는 남기지 않는다**: 아이디 칸에 비밀번호를 넣는 실수가 있다
+    - 공격자가 횟수를 정하는 로그는 쌓이는 양이 막혀 있어야 한다: 막힌 요청(429)마다 남기지 않고 곳마다 창에 한 번, "기록이 가득 참" WARN도 창 길이에 한 번. 실패 로그는 시도 제한 덕에 곳마다 창에 5줄까지
   - 테스트: 인증이 관심이 아닌 API 테스트는 `support/LoggedInMockMvc`(모든 요청을 로그인 + CSRF 토큰으로)를 `@Import`. `@WebMvcTest`는 `SecurityConfig`, `ClockConfig`도 가져온다(슬라이스는 일반 `@Configuration`을 읽지 않음). 인증 규칙은 `AuthIntegrationTest`가 이것 없이 확인(쿠키 속성은 실제 서버에 HTTP로)
 - 현재 시각이 필요한 코드는 `Instant.now()` 대신 `Clock` 빈(`config/ClockConfig`)을 주입받는다 (테스트에서 `Clock.fixed`로 고정)
   - `Clock` 빈은 **마이크로초 단위**(`ClockConfig.systemMicros()`): PostgreSQL `timestamptz` 정밀도와 맞춰 저장 직후 응답과 다시 읽은 값이 같게 함
@@ -312,6 +315,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 값은 `deploy/.env`(저장소에 넣지 않음, `deploy/.env.example`을 복사): `SITE_ADDRESS`, `DB_PASSWORD`, `AUTH_USERNAME`, `AUTH_PASSWORDHASH`. 없으면 compose가 시작하지 않고 알려 줌
     - **`AUTH_PASSWORDHASH`는 작은따옴표로 감싼다**(`'$2a$14$...'`): compose는 `.env`의 `$`를 변수로 읽어 따옴표가 없거나 큰따옴표면 해시가 깨진다(`docker compose config`로 확인). 깨지면 앱이 형식 오류로 시작하지 않는다
   - `POSTGRES_PASSWORD`는 DB를 처음 만들 때만 쓰인다. 바꾸려면 DB 안에서 `ALTER USER`로 바꾸고 `.env`도 함께
+  - 로그: 모든 서비스에 크기 제한(`x-logging`: json-file `max-size: 10m`, `max-file: 3` → 서비스마다 최대 약 30MB). Docker 기본(json-file)은 크기 제한이 없어 오래 돌리면 디스크를 계속 차지한다. 보기: `docker compose -f deploy/compose.yaml logs app`, 로그인 기록은 `... logs app | grep 로그인`. 재시작해도 남지만 컨테이너를 새로 만들면(`up -d --build`) 지워진다
 - 배포 순서 (서버에 Docker, 도메인의 DNS가 서버를 가리키고 80/443이 열려 있어야 함): 저장소 받기 → `cp deploy/.env.example deploy/.env` 후 값 채우기(비밀번호 해시는 `docker run --rm -it caddy:2-alpine caddy hash-password`) → `docker compose -f deploy/compose.yaml up -d --build` → `docker compose -f deploy/compose.yaml ps`로 app이 `healthy`인지 확인. 갱신은 `git pull` 후 같은 `up -d --build`
 - 아직 정하지 않은 것: DB 백업(배포 위치가 정해진 뒤), CI에서 이미지 빌드(첫 배포 뒤)
 
