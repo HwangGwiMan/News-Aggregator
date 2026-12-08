@@ -361,7 +361,9 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 처리: CI가 통과하면 합친다(squash). 메이저는 변경 내역을 읽고, 코드를 고쳐야 하면 그 PR에 고침을 더하거나 닫고 따로 작업한다. npm PR은 프론트엔드 쪽 몫
   - 합친 뒤 서버에 반영하려면 위 "배포"의 갱신
   - docker 생태계는 넣지 않는다: 태그가 `21-jre`, `2-alpine`처럼 움직이는 태그라 Dependabot이 할 일은 메이저 변경 제안뿐이고, 태그 안의 패치는 갱신 스크립트의 `pull`·`build --pull`이 받는다
-- 보안 업데이트(취약점이 알려진 버전을 쓰면 바로 PR)와 알림은 파일이 아니라 저장소 Settings의 보안 항목(Dependabot alerts, Dependabot security updates)에서 켠다. 사용자가 정한다
+- 보안 알림(Dependabot alerts)과 보안 업데이트(취약점이 알려진 버전을 쓰면 바로 PR)는 **지금 꺼 두었다** (사용자 결정, #78). 저장소 Settings의 보안 항목에서 켜고 끈다
+  - 끈 이유: 프론트엔드 개발 의존성(`@vue/test-utils` → `js-beautify` → `glob`·`minimatch`)의 알림을 상위 패키지가 범위(`glob ^13`)로 묶어 고칠 수 없었고, 보안 업데이트가 시도할 때마다 실패해 `main`에 실패 검사가 쌓였다. 배포 이미지에 들어가지 않는 개발 도구라 위험은 받아들인다
+  - 그래서 지금 보안 패치는 **한 달에 한 번의 버전 업데이트로만** 들어온다(백엔드 의존성 포함). 다시 켜려면 고칠 수 없는 알림은 위험 수용(dismiss)으로 닫는다
 - Dependabot은 기본 브랜치의 설정 파일을 읽는다. 동작은 Insights → Dependency graph → Dependabot에서 확인
 
 ## 구조
