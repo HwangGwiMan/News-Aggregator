@@ -64,3 +64,35 @@ jobs:
       - run: npm run test:unit -- --run
       # 타입 검사(vue-tsc)와 빌드를 함께 한다
       - run: npm run build
+
+  # 배포 이미지를 빌드하고 운영 compose(deploy/compose.yaml) 그대로 띄워 실제로 요청해 본다. 레지스트리에는 올리지 않는다.
+  # 테스트가 다 통과해도 이미지가 뜨지 않는 경우(Dockerfile·.dockerignore·compose 실수, 환경변수 이름 오타)를
+  # 첫 배포 날 서버가 아니라 PR에서 알기 위해. 레이어 캐시를 쓰지 않는 이유는 CLAUDE.md "CI"
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: 테스트용 deploy/.env
+        # 이 job에서만 쓰는 값. 해시는 비밀번호 "test-password"(build.gradle.kts의 테스트 계정과 같음, 빠르게 비용 4).
+        # 해시는 작은따옴표로 감싼다 (compose가 $를 변수로 읽지 않게, CLAUDE.md "배포")
+        run: |
+          cat > deploy/.env <<'EOF'
+          SITE_ADDRESS=localhost
+          DB_PASSWORD=ci-only
+          AUTH_USERNAME=ci
+          AUTH_PASSWORDHASH='$2a$04$bPQlCfcVM/ZD97WW/m82nel61DjjGIeB.jsWQACYv7QPdWv37UGue'
+          EOF
+      - name: compose 설정 검사
+        run: docker compose -f deploy/compose.yaml config --quiet
+      - name: 이미지 빌드
+        run: docker compose -f deploy/compose.yaml build
+      - name: 띄우기 (app·backup이 healthy가 될 때까지)
+        run: docker compose -f deploy/compose.yaml up -d --wait --wait-timeout 180
+      - name: 요청해 보기 (화면, 로그인, API)
+        run: .github/scripts/image-smoke-test.sh https://localhost ci test-password
+      - name: compose 상태와 로그 (실패했을 때만)
+        if: failure()
+        run: |
+          docker compose -f deploy/compose.yaml ps -a
+          docker compose -f deploy/compose.yaml logs --no-color

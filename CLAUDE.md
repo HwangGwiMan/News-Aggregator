@@ -31,7 +31,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - 이력(언제 무엇을 왜 바꿨나)은 git 커밋과 PR이 원본이다 (`git log --oneline`, squash merge라 기능 하나 = 커밋 하나)
 - 작업 요약과 배운 점: **`docs/worklog.md`**
 - 다음 작업은 **GitHub Issues**로 관리 (라벨 `backend`/`frontend`, 계획은 이슈 본문). 백엔드 쪽 현재 순서:
-  - #28 운영 준비 (결정은 #28 댓글): #60 패키징 → #61 API 인증 → **#62 로그인 화면**(프론트엔드 세션) → 첫 배포(사용자). 첫 배포 뒤 #64 CI 이미지 빌드
+  - #28 운영 준비 (결정은 #28 댓글): #60 패키징 → #61 API 인증 → **#62 로그인 화면**(프론트엔드 세션) → 첫 배포(사용자, 서버 2GB 이상). 백엔드 쪽 배포 준비(로그, 메모리 한도, 백업, CI 이미지 검사)는 끝남
   - 소스 라벨 화면은 #54 (프론트엔드 세션)
   - #30 CI의 남은 부분(프론트엔드 서식·린트 검사)은 프론트엔드 세션 몫 (아래 "CI")
 - 프론트엔드(Vue 3)는 별도 세션에서 진행 (아래 "프론트엔드 작업" 참고)
@@ -329,7 +329,8 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - **복원** (볼륨이 남아 있든 비었든 같다. 둘 다 Docker로 확인): `stop app` → `docker compose -f deploy/compose.yaml exec backup pg_restore --clean --if-exists --dbname=news_aggregator /backups/<파일>` → `start app`(볼륨이 비었으면 `up -d db backup`으로 DB를 먼저 띄우고 복원한 뒤 `up -d`). 앱을 멈추는 이유는 복원 중에 수집이 쓰지 않게. Flyway 기록도 함께 돌아가 앱은 마이그레이션을 다시 하지 않는다
     - 빈 DB로 시작하면 backup 서비스가 빈 백업을 하나 먼저 뜬다. 복원할 파일은 이름의 시각(UTC)으로 고른다
 - 배포 순서 (서버에 Docker, 도메인의 DNS가 서버를 가리키고 80/443이 열려 있어야 함): 저장소 받기 → `cp deploy/.env.example deploy/.env` 후 값 채우기(비밀번호 해시는 `docker run --rm -it caddy:2-alpine caddy hash-password`) → `docker compose -f deploy/compose.yaml up -d --build` → `docker compose -f deploy/compose.yaml ps`로 app·backup이 `healthy`인지 확인. 갱신은 `git pull` → 백업 한 번(`exec backup sh /backup.sh once`, 새 마이그레이션이 잘못돼도 되돌릴 수 있게) → 같은 `up -d --build`
-- 아직 정하지 않은 것: 백업을 서버 밖으로 옮기기(배포 위치가 정해진 뒤), CI에서 이미지 빌드(첫 배포 뒤)
+- 아직 정하지 않은 것: 백업을 서버 밖으로 옮기기(배포 위치가 정해진 뒤)
+- 이미지가 실제로 뜨는지는 CI image job이 PR마다 확인한다 (아래 "CI")
 
 ## CI (GitHub Actions, `.github/workflows/ci.yml`)
 - `main`으로 가는 PR과 `main` push(합친 결과)마다 실행. 결과는 PR 화면에 남는다. PR 전 로컬 확인(`./gradlew build`, 프론트엔드 검사)은 그대로 한다 — CI는 빠뜨림을 잡는 그물
@@ -337,6 +338,11 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - Testcontainers가 러너의 Docker로 PostgreSQL을 직접 띄운다. 로컬과 같은 경로로 테스트하려고 `services:`를 쓰지 않음
 - **frontend** job (`frontend/`): Node `lts/*`(`frontend/CLAUDE.md`의 LTS 권장과 맞춤) → `npm ci` → `npm run test:unit -- --run` → `npm run build`(타입 검사 포함)
   - 서식·린트 **검사**는 아직 없다: 지금 `format`/`lint` 스크립트는 파일을 고친다. 프론트엔드 세션이 고치지 않는 검사 스크립트(`check:format`, `check:lint`)를 만들 때 **같은 PR에서** 워크플로에 추가한다 (자리에 TODO 주석)
+- **image** job: 배포 이미지를 빌드하고 운영 compose(`deploy/compose.yaml`)를 **그대로** 띄워 요청해 본다. 레지스트리에는 올리지 않는다(배포는 서버에서 빌드)
+  - 이유: 테스트가 모두 통과해도 이미지가 뜨지 않는 경우(`Dockerfile`·`.dockerignore`·compose 실수, 환경변수 이름 오타, 화면 파일 누락)는 지금까지 첫 배포 날 서버에서야 드러났다. 두 세션이 모두 이미지에 들어가는 파일을 고친다
+  - 순서: 테스트용 `deploy/.env`를 만듦(계정 `ci`, 해시는 테스트 계정과 같은 `test-password`) → `docker compose config --quiet` → `build` → `up -d --wait`(app·backup이 healthy가 될 때까지, 시작하지 못하면 실패) → `.github/scripts/image-smoke-test.sh`. 실패하면 compose 상태와 로그를 출력
+  - smoke test(`image-smoke-test.sh https://localhost ci test-password`): http→https, 첫 페이지와 화면 주소가 빌드된 `index.html`인지, `/assets/` 스크립트(1년 캐시), health, 로그인 전 401 ProblemDetail + CSRF 쿠키, 로그인 204 + `Secure` 세션 쿠키, 로그인 뒤 `/api/auth/me`·`/api/sources`. 로컬에서도 같은 스택에 돌릴 수 있다(네 번째 인자로 http 주소)
+  - 레이어 캐시(GitHub Actions 캐시)는 쓰지 않는다: 시간 대부분(Gradle `bootJar`, 캐시 없이 약 90초 중 65초)은 `src/`가 바뀌면 어차피 다시 돌고, 의존성은 Dockerfile의 캐시 마운트에 있어 내보내지지 않는다. 캐시를 쓰려면 외부 액션이 더 필요해 얻는 것보다 늘어나는 것이 많다. 다른 job과 동시에 돌아 CI 전체는 1분 남짓 늘어난다
 - 바뀐 경로로 job을 거르지(paths filter) 않는다: 나중에 필수 검사로 걸면 건너뛴 job이 "대기 중"으로 남는다
 - 권한은 `contents: read`만. 같은 PR에 새로 푸시하면 이전 실행은 취소(main은 끝까지). job마다 `timeout-minutes`(멈춘 컨테이너가 러너를 6시간 잡지 않게)
 - 액션은 주 버전 태그로 고정 (`checkout@v7`, `setup-java@v6`, `setup-gradle@v6`, `setup-node@v7`, `upload-artifact@v7`)
@@ -364,7 +370,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - 마이그레이션: `src/main/resources/db/migration/V{번호}__{설명}.sql`
 - 배포: `Dockerfile`, `.dockerignore`, `deploy/`(운영 compose, Caddyfile, `.env.example`, 백업 스크립트 `backup.sh`). 로컬 개발 DB는 루트 `compose.yaml` (위 "배포")
 - 문서: `docs/worklog.md`(작업 기록과 배운 점. 백엔드/프론트엔드 절을 각 세션이 따로 고침)
-- CI 워크플로: `.github/workflows/ci.yml` (위 "CI")
+- CI 워크플로: `.github/workflows/ci.yml`, 이미지 smoke test `.github/scripts/image-smoke-test.sh` (위 "CI")
 - PR 템플릿: `.github/pull_request_template.md` (확인 체크리스트: rebase+빌드, worklog, `Closes #`, CLAUDE.md 반영)
 - 테스트 지원: `support/TestHttpServer`(JDK 내장 HTTP 서버), `support/LockWaits`(동시성 테스트에서 잠금 대기를 `pg_stat_activity`로 확인), `support/MutableClock`(테스트에서 시각을 앞으로 넘기는 `Clock`), `support/LoggedInMockMvc`(MockMvc 요청을 로그인 + CSRF 토큰으로), 테스트용 가짜 피드는 `src/test/resources/feeds/`, 가짜 HTML 페이지는 `src/test/resources/pages/` (실제 기사를 복사하지 않음. EUC-KR 파일은 실제 EUC-KR 바이트로 저장)
 - 동시성 테스트는 `sleep`으로 순서를 맞추지 않는다. 한쪽 트랜잭션을 열어 둔 채 다른 쪽이 잠금을 기다리는 것을 확인(`LockWaits.awaitBlockedOnLock`)한 뒤 진행
