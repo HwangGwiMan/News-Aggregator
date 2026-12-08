@@ -8,10 +8,13 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.context.SecurityContextHolderStrategy;
@@ -28,10 +31,16 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <p>Spring Security의 폼 로그인을 쓰지 않는 이유: 폼 로그인은 성공·실패 때 페이지로 보내도록 만들어져 있어 JSON 본문과
  * ProblemDetail 오류를 쓰려면 처리기를 여럿 바꿔 끼워야 한다. 여기서는 그 일을 순서대로 직접 한다.
+ *
+ * <p>로그: 로그인 성공·실패를 INFO로 접속 주소와 함께 남긴다. 공개 서버라 비밀번호를 넣어 보는 시도나 내가 아닌 로그인을
+ * 알아볼 수 있게. <b>입력한 아이디·비밀번호는 남기지 않는다</b>: 아이디 칸에 비밀번호를 잘못 넣는 일이 있다. 막힌 요청(429)은
+ * 남기지 않는다(막기 시작할 때 {@code LoginAttemptLimiter}가 한 번 남김). 실패 로그도 곳마다 창에 최대 시도 횟수만큼이다.
  */
 @RestController
 @RequestMapping("/api/auth")
 public class AuthController {
+
+    private static final Logger log = LoggerFactory.getLogger(AuthController.class);
 
     private final AuthenticationManager authenticationManager;
     private final SecurityContextRepository securityContextRepository;
@@ -67,8 +76,14 @@ public class AuthController {
         loginAttemptLimiter.tryAcquire(clientAddress).ifPresent(retryAfter -> {
             throw new LoginRateLimitedException(retryAfter);
         });
-        Authentication authentication = authenticationManager.authenticate(
-                UsernamePasswordAuthenticationToken.unauthenticated(body.username(), body.password()));
+        Authentication authentication;
+        try {
+            authentication = authenticationManager.authenticate(
+                    UsernamePasswordAuthenticationToken.unauthenticated(body.username(), body.password()));
+        } catch (AuthenticationException e) {
+            log.info("로그인 실패 (주소 {})", clientAddress);
+            throw e;
+        }
         loginAttemptLimiter.reset(clientAddress);
 
         // 세션 고정 공격 방지: 로그인 전에 쓰던 세션이 있으면 ID를 바꾼다. 남이 심어 둔 세션 ID로 로그인되지 않게
@@ -82,6 +97,7 @@ public class AuthController {
 
         // 로그인 전의 CSRF 토큰은 로그인하지 않은 상태에서 노출됐을 수 있으므로 새로 만들어 이 응답에서 내려보낸다
         renewCsrfToken(request, response);
+        log.info("로그인 성공 (주소 {})", clientAddress);
         return ResponseEntity.noContent().build();
     }
 
