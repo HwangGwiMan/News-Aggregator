@@ -22,6 +22,8 @@
   - vue-router 5가 선택 의존성으로 적어 둔 `pinia`/`@pinia/colada`는 설치하지 않는다 (쓰지 않음)
 - 패키지 관리: npm. `package-lock.json`을 커밋하고, 설치는 `npm ci`로 해서 모두 같은 버전을 쓴다
 - Node.js: LTS 권장 (지금 26). 최소 버전은 `package.json`의 `engines` (`create-vue` 기본값)
+  - Node 타입(`@types/node`)과 `tsconfig.node.json`의 `@tsconfig/nodeNN`은 **권장 LTS에 맞춘다** (#78). Node에서 도는 것은 설정 파일(`vite.config.ts` 등)뿐이고 CI·배포 이미지가 LTS로 빌드하기 때문. `engines`는 도구들이 요구하는 최소라 따로 둔다
+  - LTS가 바뀌면 둘을 함께 올린다. `@tsconfig/nodeNN`은 버전마다 패키지 이름이 달라(`node24` → `node26`) Dependabot이 제안하지 않으므로 `@types/node` 메이저 PR을 받을 때 같이 바꾼다
   - npm 10.9(Node 22 기본)에서는 lockfile 없이 처음 설치할 때 npm 자체 오류(`Cannot read properties of null (reading 'edgesOut')`)가 난 적이 있다. lockfile이 있는 `npm ci`는 문제없다. 의존성을 추가·갱신할 때는 npm 11 이상을 쓴다
 - 처음에는 넣지 않는 것 (필요해지면 그때 결정):
   - Pinia: 여러 화면이 함께 쓰는 상태는 로그인 상태 하나뿐이라 모듈 변수(`composables/auth.ts`, `flash.ts`와 같은 방식)로 충분. 그 밖은 컴포저블(`useXxx`)
