@@ -105,7 +105,9 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 등록 시점에는 검사하지 않음: DNS는 바뀔 수 있으므로 요청하는 순간에 검사
   - 설정 `collector.http.allow-private-addresses`(기본 `false`). 로컬에서 내 컴퓨터의 서버를 수집할 때만 켠다. 테스트는 `TestHttpServer`가 127.0.0.1이라 `build.gradle.kts`에서 `true`, 주소 제한을 확인하는 통합 테스트(`CollectorAddressGuardIntegrationTest`)만 다시 끔
   - **남는 한계**:
-    - DNS rebinding — 검사한 뒤 HttpClient가 연결하며 DNS를 다시 푸는 사이 응답이 바뀌면 못 막는다. JDK HttpClient는 클라이언트별 DNS 해석기를 바꿀 수 없음 (JVM 전체 SPI는 DB 연결에도 영향)
+    - DNS rebinding — 검사와 HttpClient의 연결은 DNS를 따로 푼다. JVM DNS 캐시(기본 30초)가 살아 있는 동안은 둘이 같은 결과를 쓰지만, **캐시가 만료되는 순간**에 검사(캐시)와 연결(새로 풂)이 걸치면 DNS가 바꾼 내부 주소로 연결된다 (실험으로 확인, 결과와 코드는 #28 댓글). 틈은 약 0.1ms라 계속 시도해야 맞힐 수 있다 → 시도할 수 있는 곳은 사실상 미리보기 API뿐이고, 인증·속도 제한(#28)으로 막는다
+      - 완전히 막으려면 검사한 주소로 연결해야 하는데, JDK HttpClient는 클라이언트별 DNS 해석기를 바꿀 수 없다 (JVM 전체 SPI는 DB 연결에도 영향). HTTP 클라이언트 교체는 인증 없이 공개할 때만 검토
+      - JVM DNS 캐시를 늘려도(`networkaddress.cache.ttl`) 틈이 생기는 횟수만 줄고 없어지지 않으며, 사이트 주소가 바뀌면 그만큼 늦게 따라가므로 기본값을 둔다
     - 내부 호스트가 **있는지**는 알 수 있다: "DNS로 풀리지 않음 / 내부 주소라 막힘 / 연결 실패"의 메시지가 다르다. 하나로 합치면 정상 사용자도 "주소를 잘못 씀"과 "내부 주소라 막힘"을 구분하지 못하므로 받아들이고, 남는 위험은 API 인증(#28)으로 줄인다
 - RSS Adapter (`RssAdapter`): 값은 정리하지 않고 그대로 꺼냄
   - link(없으면 links 첫 번째), summary는 description(없으면 content), publishedAt은 published(없으면 updated)

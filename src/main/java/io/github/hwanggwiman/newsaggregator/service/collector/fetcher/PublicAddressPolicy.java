@@ -25,8 +25,9 @@ import org.slf4j.LoggerFactory;
  * 소스의 last_error로 누구에게나 보이므로, 주소를 넣으면 내부 호스트 이름이 어떤 주소로 풀리는지 알아내는
  * 통로가 된다. 풀린 주소는 진단용으로 서버 로그에만 남긴다.
  *
- * <p>한계: 검사한 뒤 HttpClient가 연결하면서 DNS를 <b>다시</b> 푼다. 그 사이 DNS 응답이 바뀌면(DNS rebinding)
- * 막지 못한다. JDK HttpClient는 클라이언트별로 해석기를 바꿀 수 없다.
+ * <p>한계: 검사한 뒤 HttpClient가 연결하면서 DNS를 <b>따로</b> 푼다. JVM DNS 캐시(기본 30초)가 살아 있으면 둘이
+ * 같은 결과를 쓰지만, 캐시가 만료되는 순간에 검사와 연결이 걸치면 그 사이 바뀐 DNS 응답(DNS rebinding)으로
+ * 연결된다. JDK HttpClient는 클라이언트별로 해석기를 바꿀 수 없다. (실험 결과는 #28 댓글)
  */
 public class PublicAddressPolicy implements OutboundAddressPolicy {
 

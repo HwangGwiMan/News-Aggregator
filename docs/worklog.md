@@ -15,6 +15,7 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 | 2026-12-03 | 수집 파이프라인 전 단계: 엔티티 → URL 정규화 → Normalizer → 저장 → Fetcher/RSS Adapter → Dispatcher → 조건부 요청 |
 | 2026-12-04 | 조회 API(목록·검색), 소스 관리 API, HTML Adapter, robots.txt / 프론트엔드 시작 (목록, 소스 관리, 등록·수정 폼, 선택자 설정, 검색) |
 | 2026-12-07 | 수집기 외부 요청 주소 제한 (SSRF 방어), HTML 선택자 미리보기 API, HTML 상대 링크를 리다이렉트 뒤 주소 기준으로, 리다이렉트된 주소의 robots.txt 확인, 수집 실패 메시지 정리, 이중 이스케이프 피드 정리, CI 도입, 소스 라벨 API, 입력의 제어 문자 거부 |
+| 2026-12-08 | DNS rebinding 실제 확인 (문서) |
 
 ## 백엔드
 
@@ -68,6 +69,7 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 | #39 | `CLAUDE.md`의 "완료" 목록을 없애고 기록 위치 규칙 추가 (지금 맞는 것은 `CLAUDE.md`, 이력은 git·PR) |
 | #52 | CI 도입: PR·`main` push마다 백엔드 빌드·테스트, 프론트엔드 테스트·빌드 (#30 일부). Testcontainers는 러너의 Docker로(로컬과 같은 경로), 경로 필터 없음, 실패 때만 테스트 리포트. 프론트엔드 서식·린트 검사는 검사 스크립트와 같은 PR에서 |
 | #55 | 기사 보관 방침: 지금은 지우지 않고 다시 볼 기준(2글자 검색 200ms, 표+인덱스 5GB)을 정함 (#34). 지울 때의 설계(지운 기사의 판별 키 기록)는 #34 댓글 |
+| #59 | DNS rebinding 실험 결과 반영: JVM DNS 캐시가 만료되는 순간에만 틈이 있고 실제로 뚫림. 미리보기 API의 인증·속도 제한으로 막기로 (#28 댓글) |
 
 ## 배운 점·함정
 
@@ -111,6 +113,7 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 - **JDK `ConnectException`은 메시지가 null이다.** `"요청 실패: " + e.getMessage()`로 이어 붙이던 메시지가 연결 거부 때 `...: null`로 끝났다. 예외 메시지를 사용자 문구로 쓰지 말고 원인 예외의 **종류**로 문구를 정한다. DNS 실패는 누가 푸느냐에 따라 `UnknownHostException`(우리 주소 검사)이거나 `ConnectException ← UnresolvedAddressException`(HttpClient)이라 연결 실패보다 먼저 본다 (#43)
 - **본문을 읽는 도중의 읽기 타임아웃은 원인 예외로 알아볼 수 없다.** Spring의 JDK 요청 팩토리는 시간이 지나면 본문 스트림을 닫아 버려서 `IOException("closed")`만 남는다(헤더 전의 타임아웃은 `HttpTimeoutException`). 계획 단계에서는 둘 다 "응답 시간 초과"로 나올 줄 알았는데 테스트로 확인해 보니 달랐다 → 본문을 읽는 곳에서 직접 "받는 중 끊김"으로 감쌈 (#43)
 - RestClient는 인터셉터가 던진 `IOException`만 `ResourceAccessException`으로 감싸고 그 밖의 예외는 그대로 던진다 (Spring 7.1 `DefaultRestClient`). 인터셉터에서 던진 `RobotsDisallowedException`이 Fetcher의 `catch (RestClientException)`에 걸리지 않고 받는 쪽까지 그대로 간다 (#46)
+- **"JVM DNS 캐시가 막아 줄 것"은 캐시가 살아 있는 동안만 맞다.** 검사(`InetAddress.getAllByName`)와 JDK HttpClient는 같은 캐시를 쓰지만 각자 DNS를 푼다. 캐시를 끄면 첫 요청에서 바로 우회되고, 1초 캐시로 계속 요청하면 만료 10번 중 2~3번 우회됐다(틈 약 0.1ms). "아마 안전"이라고 적어 둔 판단은 가짜 해석기(`InetAddressResolverProvider` SPI)로 직접 재 보고 바로잡음. 캐시 설정은 JVM이 처음 한 번만 읽으므로 설정마다 JVM을 새로 띄워야 한다 (#28 댓글)
 - **Java `URI`는 한글 호스트를 예외 없이 받아들이고 `getHost()`만 `null`을 돌려준다** (호스트 대신 registry authority로 해석). "호스트가 없다"로 판단해 한글 도메인이 400이 됐다 → 호스트만 `IDN.toASCII`로 바꾼 뒤 판단·저장 (#35)
 
 ### Spring / API
@@ -148,7 +151,6 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 | 이슈 | 영역 | 내용 | 순서 |
 |---|---|---|---|
 | #26 | frontend | HTML 선택자 미리보기 화면 | API 준비됨 (#40, #42, 리다이렉트 안내용 `finalUrl`은 #44) |
-| #53 | backend | 소스 라벨 API (소스에 라벨, 기사 목록 라벨 필터) | 다음 백엔드 작업 |
-| #54 | frontend | 소스 라벨 화면 | #53 합친 뒤 |
+| #54 | frontend | 소스 라벨 화면 | API 준비됨 (#57). 주소 조건(`?label=`, `?q=`)의 400 규칙은 #54 댓글 |
 | #30 | frontend | CI의 남은 부분: 서식·린트 검사 | 검사 스크립트(`check:*`) + 워크플로 두 줄을 한 PR로 (#52) |
-| #28 | backend, frontend | 운영 준비: 배포 방식, SPA fallback, API 인증 결정 | 함께 결정 |
+| #28 | backend, frontend | 운영 준비: 배포 방식, SPA fallback, API 인증 결정 | 함께 결정. 인증·미리보기 속도 제한이 DNS rebinding도 막음 (#28 댓글) |
