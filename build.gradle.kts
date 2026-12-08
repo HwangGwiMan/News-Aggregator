@@ -25,6 +25,8 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-restclient")
     // 요청 본문 검증(@Valid, @NotBlank 등). Bean Validation 구현체(Hibernate Validator) 포함
     implementation("org.springframework.boot:spring-boot-starter-validation")
+    // 운영 상태 확인(/actuator/health). 노출은 health만 (application.yml)
+    implementation("org.springframework.boot:spring-boot-starter-actuator")
     implementation("org.jsoup:jsoup:1.24.1")
     implementation("com.rometools:rome:2.1.0")
     // robots.txt 해석 (RFC 9309). Apache Nutch, StormCrawler 등 크롤러가 쓰는 라이브러리

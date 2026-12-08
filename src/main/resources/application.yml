@@ -18,6 +18,26 @@ spring:
   flyway:
     locations: classpath:db/migration
 
+server:
+  # 운영에서는 Caddy가 HTTPS를 끝내고 http로 넘긴다. Caddy가 붙인 X-Forwarded-Proto/For를 보고
+  # 원래 요청이 https였는지, 누가 보냈는지를 안다 (Secure 쿠키, 리다이렉트 주소, 로그의 클라이언트 주소).
+  # native = Tomcat RemoteIpValve: 사설망·loopback에서 온 요청의 헤더만 믿는다. 그래서 운영에서는 앱 포트를
+  # 밖으로 열지 않고 Caddy만 앱에 닿게 한다 (deploy/compose.yaml).
+  forward-headers-strategy: native
+
+# 운영 상태 확인. 상태(UP/DOWN)만 보이고 DB 주소 같은 세부 내용은 내보내지 않는다.
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+      # /actuator의 엔드포인트 목록 페이지는 쓸 일이 없어 끈다
+      discovery:
+        enabled: false
+  endpoint:
+    health:
+      show-details: never
+
 # 수집기 HTTP 설정 (config.CollectorHttpProperties)
 collector:
   http:

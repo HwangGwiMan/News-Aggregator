@@ -15,7 +15,7 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 | 2026-12-03 | 수집 파이프라인 전 단계: 엔티티 → URL 정규화 → Normalizer → 저장 → Fetcher/RSS Adapter → Dispatcher → 조건부 요청 |
 | 2026-12-04 | 조회 API(목록·검색), 소스 관리 API, HTML Adapter, robots.txt / 프론트엔드 시작 (목록, 소스 관리, 등록·수정 폼, 선택자 설정, 검색) |
 | 2026-12-07 | 수집기 외부 요청 주소 제한 (SSRF 방어), HTML 선택자 미리보기 API, HTML 상대 링크를 리다이렉트 뒤 주소 기준으로, 리다이렉트된 주소의 robots.txt 확인, 수집 실패 메시지 정리, 이중 이스케이프 피드 정리, CI 도입, 소스 라벨 API, 입력의 제어 문자 거부 |
-| 2026-12-08 | DNS rebinding 실제 확인 (문서) |
+| 2026-12-08 | DNS rebinding 실제 확인 (문서), 배포 방식·인증 결정(#28), 배포 패키징 |
 
 ## 백엔드
 
@@ -46,6 +46,7 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 | #51 | `last_error`에 예상 못 한 오류의 내부 메시지를 넣지 않기 (#48) | 예상한 실패 3종만 메시지를 그대로 쓰는 허용 목록, 나머지는 고정 문구 + 서버 로그 ERROR(스택). 클래스 이름은 빼고, Adapter가 없는 유형도 `AdapterException`으로 |
 | #57 | 소스 라벨 API, 기사 목록 라벨 필터 (#53) | 라벨은 소스에만 저장하고 기사는 소스로 따라감(`@ElementCollection`). PATCH는 전체 교체. 필터는 라벨 → 소스 id → `source_id in`의 두 단계(`exists`는 드문 라벨에서 기사 전체를 읽음) |
 | #58 | 입력의 제어 문자를 500 대신 400으로 거부 (#56) | 판단을 `ControlCharacters` 하나로 모으고 필드마다 줄 바꿈·탭 허용을 정함(이름 거부, 검색어는 구분자, CSS 선택자는 허용). DB 오류를 400으로 바꾸는 그물은 두지 않고 실제 DB까지 가는 통합 테스트로 확인 |
+| #63 | 배포 패키징: 이미지 하나로 (#60) | 프론트 빌드는 `./gradlew build`가 아니라 Dockerfile 다단계에서 합침. SPA fallback은 `api`·`actuator`와 점 있는 경로를 빼고, 찾은 결과를 캐시하지 않음(경로마다 쌓임). Caddy + 앱 + DB compose, 앱·DB 포트는 밖으로 열지 않음. 인증(#61) 전에는 공개 배포하지 않음 |
 
 ## 프론트엔드
 
@@ -123,6 +124,8 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 - 두 필드를 함께 봐야 하는 검증은 클래스 수준 제약으로 하고 `addPropertyNode("html")`로 오류를 필드에 붙이면 `errors` 형식을 유지할 수 있다 (#19)
 - **`buildConstraintViolationWithTemplate`의 인자는 문장이 아니라 템플릿이다.** 사용자 입력을 그대로 넣으면 `{키}`가 메시지 번들 값으로 바뀐다 (라벨 `{jakarta.validation.constraints.NotNull.message}`가 오류 메시지에서 `must not be null`이 됨, 변형 검사로 확인). `${식}`은 기본 설정에서는 그대로 남지만 설정을 바꾸면 EL로 해석되므로, 입력이 섞인 메시지는 `{`·`}`·`$`·`\`를 모두 이스케이프 (#53)
 - Hibernate 7.4는 `@JdbcTypeCode(SqlTypes.JSON)` 필드를 Jackson 3로 변환한다 → record를 `jsonb`에 그대로 저장 (#19)
+- **`ResourceHandlerRegistration.resourceChain(true)`의 캐시는 요청 경로마다 쌓이고 크기 제한이 없다.** 없는 경로를 `index.html`로 돌리는 SPA fallback과 합치면 아무 주소나 계속 보내 메모리를 늘릴 수 있다 → `resourceChain(false)` (#60)
+- `/`는 정적 리소스 처리가 아니라 Spring Boot의 환영 페이지 처리가 `index.html`로 **forward**한다. MockMvc는 forward를 따라가지 않아 본문이 비어 있으므로 `hasForwardedUrl`로 확인 (#60)
 
 ### 테스트
 - 동시성 테스트를 `sleep`으로 맞추면 가끔 실패한다 → 한쪽 트랜잭션을 연 채 다른 쪽이 잠금을 기다리는 것을 `pg_stat_activity`로 확인(`LockWaits`)한 뒤 진행
@@ -131,6 +134,7 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 - `MockMvcTester`의 `.uri("...?q=a%20b")`는 `%20`을 한 번 더 인코딩한다 → `.param("q", ...)` 사용 (#17)
 - **실패할 때만 도는 CI 단계(테스트 리포트 업로드)는 성공하는 실행에서 늘 건너뛰어져 동작하는지 알 수 없다.** 일부러 실패하는 테스트를 한 번 올려 artifact가 올라가는 것까지 확인한 뒤 revert (#52)
 - 메모리 캐시가 있는 빈은 통합 테스트 사이에 상태가 남는다. 테스트 서버 포트가 재사용될 수 있어 `@AfterEach`에서 비움 (#21)
+- **Dockerfile은 실제로 빌드하고 띄워 봐야 안다.** 클라우드 세션처럼 프록시를 거치는 곳에서는 각 `FROM` 뒤에 프록시 인증서·설정만 끼운 검증용 사본을 스크래치에 만들어 `--network host`로 빌드하고(저장소의 Dockerfile에는 환경 전용 설정을 넣지 않음), 운영 compose에 테스트용 덮어쓰기(이미지, `SITE_ADDRESS=:80`, 포트)만 얹어 Caddy를 거쳐 요청·브라우저로 확인 (#60)
 
 ### 프론트엔드
 - 수집한 외부 글은 `{{ }}`로만 출력하고 `v-html`은 금지. 검색어 강조도 HTML 문자열을 만들지 않고 글을 조각으로 나눠 맞은 조각만 `<mark>`로 감쌌다 (#23)
@@ -153,4 +157,6 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 | #26 | frontend | HTML 선택자 미리보기 화면 | API 준비됨 (#40, #42, 리다이렉트 안내용 `finalUrl`은 #44) |
 | #54 | frontend | 소스 라벨 화면 | API 준비됨 (#57). 주소 조건(`?label=`, `?q=`)의 400 규칙은 #54 댓글 |
 | #30 | frontend | CI의 남은 부분: 서식·린트 검사 | 검사 스크립트(`check:*`) + 워크플로 두 줄을 한 PR로 (#52) |
-| #28 | backend, frontend | 운영 준비: 배포 방식, SPA fallback, API 인증 결정 | 함께 결정. 인증·미리보기 속도 제한이 DNS rebinding도 막음 (#28 댓글) |
+| #61 | backend | API 인증: 혼자 쓰는 세션 로그인 | 다음 백엔드 작업. API 계약 초안은 본문 |
+| #62 | frontend | 로그인 화면 | #61의 계약이 확정되면 병렬로 |
+| #28 | backend, frontend | 운영 준비 (묶음 이슈) | 결정은 #28 댓글. #60 → #61·#62 → 첫 배포(사용자) |
