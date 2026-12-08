@@ -113,3 +113,45 @@ export interface LoginRequest {
   username: string
   password: string
 }
+
+/** HTML 선택자 미리보기 요청 (HtmlPreviewRequest). 등록 요청의 url, html과 같은 검증을 쓴다 */
+export interface HtmlPreviewRequest {
+  url: string
+  html: HtmlSelectors
+}
+
+/** 미리보기에서 저장될 기사 하나 (HtmlPreviewResponse.Article). 값은 서버 Normalizer가 정리한 그대로다 */
+export interface HtmlPreviewArticle {
+  /** 선택자에 맞은 요소 중 몇 번째인지 (1부터) */
+  position: number
+  title: string
+  url: string
+  summary: string | null
+  /** 읽지 못했으면 null (저장되면 수집 시각으로 대신 보인다) */
+  publishedAt: string | null
+}
+
+/** 미리보기에서 건너뛸 기사 하나 (HtmlPreviewResponse.Skipped) */
+export interface HtmlPreviewSkipped {
+  position: number
+  /** 꺼낸 링크, 없으면 null */
+  url: string | null
+  /** 건너뛰는 이유 (예: "제목 없음") */
+  reason: string
+}
+
+/**
+ * HTML 선택자 미리보기 결과 (HtmlPreviewResponse). 실제 수집과 같은 단계를 거친 "저장될 모습"이고 저장은 하지 않는다.
+ * articles, skipped는 각각 앞의 일부(20개)만 오고 전체 수는 articleCount, skippedCount로 온다.
+ */
+export interface HtmlPreviewResponse {
+  /** 리다이렉트됐으면 실제로 받은 주소, 아니면 null */
+  finalUrl: string | null
+  /** 기사 선택자에 맞은 요소 수. 수집은 이 중 앞의 maxItems개만 한다 */
+  matchedCount: number
+  maxItems: number
+  articleCount: number
+  articles: HtmlPreviewArticle[]
+  skippedCount: number
+  skipped: HtmlPreviewSkipped[]
+}

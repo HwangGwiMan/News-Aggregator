@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import {
+  controllableFetch,
   jsonResponse,
   mountApp,
   problemResponse,
@@ -191,6 +192,255 @@ describe('SourceFormView', () => {
       expect(wrapper.get('#source-html-itemSelector-error').text()).toBe(
         '올바른 CSS 선택자가 아닙니다',
       )
+    })
+  })
+
+  describe('선택자 미리보기', () => {
+    const PREVIEW = '/api/sources/html-preview'
+    const previewButton = (wrapper: Wrapper) =>
+      wrapper.get('button[aria-describedby="source-preview-hint"]')
+    const status = (wrapper: Wrapper) => wrapper.get('.preview-status')
+
+    function previewResult(overrides: object = {}) {
+      return {
+        finalUrl: null,
+        matchedCount: 3,
+        maxItems: 200,
+        articleCount: 2,
+        articles: [
+          {
+            position: 1,
+            title: '첫 기사',
+            url: 'https://a.example/1',
+            summary: '요약',
+            publishedAt: '2026-12-04T01:00:00Z',
+          },
+          {
+            position: 2,
+            title: '둘째 기사',
+            url: 'https://a.example/2',
+            summary: null,
+            publishedAt: null,
+          },
+        ],
+        skippedCount: 1,
+        skipped: [{ position: 3, url: null, reason: 'URL 오류 (비어 있음)' }],
+        ...overrides,
+      }
+    }
+
+    /** 등록 화면을 열고 유형을 HTML로 바꾼다. 이름·주기는 채우지 않는다 */
+    async function openHtmlForm() {
+      const { wrapper, router } = await mountApp('/sources/new', { attachToDocument: true })
+      await wrapper.get('#source-type').setValue('HTML')
+      return { wrapper, router }
+    }
+
+    it('이름 없이도 주소·선택자로 미리보고, 결과를 폼 아래에 보여 준다 (저장하지 않음)', async () => {
+      const { fetch, requests } = controllableFetch()
+      vi.stubGlobal('fetch', fetch)
+      const { wrapper, router } = await openHtmlForm()
+      await fill(wrapper, { url: ' https://a.example/news ' })
+      await wrapper.get('#source-html-itemSelector').setValue(' ul.news > li ')
+      await wrapper.get('#source-html-titleSelector').setValue(' ')
+
+      await previewButton(wrapper).trigger('click')
+      await flushPromises()
+
+      expect(requests.map(({ method, url, body }) => ({ method, url, body }))).toEqual([
+        {
+          method: 'POST',
+          url: PREVIEW,
+          body: {
+            url: 'https://a.example/news',
+            html: {
+              itemSelector: 'ul.news > li',
+              linkSelector: null,
+              titleSelector: null,
+              summarySelector: null,
+              publishedAtSelector: null,
+              timeZone: null,
+            },
+          },
+        },
+      ])
+      // 기다리는 동안: 버튼을 막고 안내 영역에 진행 중임을 알린다
+      expect(previewButton(wrapper).text()).toBe('미리보는 중…')
+      expect(previewButton(wrapper).attributes('disabled')).toBeDefined()
+      expect(status(wrapper).attributes('aria-live')).toBe('polite')
+      expect(status(wrapper).text()).toBe('미리보는 중…')
+
+      requests[0]!.respond(jsonResponse(previewResult()))
+      await flushPromises()
+
+      expect(previewButton(wrapper).text()).toBe('미리보기')
+      expect(previewButton(wrapper).attributes('disabled')).toBeUndefined()
+      expect(status(wrapper).text()).toBe(
+        '미리보기 결과: 맞은 요소 3개, 저장될 기사 2개, 건너뛸 기사 1개',
+      )
+      expect(wrapper.findAll('.articles .title').map((a) => a.text())).toEqual([
+        '첫 기사',
+        '둘째 기사',
+      ])
+      expect(wrapper.get('.skipped li').text()).toContain('URL 오류 (비어 있음)')
+      // 미리보기는 폼을 보내지 않는다 (등록 요청 없음, 화면 그대로)
+      expect(router.currentRoute.value.fullPath).toBe('/sources/new')
+      wrapper.unmount()
+    })
+
+    it('주소나 기사 요소가 비었으면 보내지 않는다', async () => {
+      const calls = stubApi(() => jsonResponse(previewResult()))
+      const { wrapper } = await openHtmlForm()
+
+      await previewButton(wrapper).trigger('click')
+      await fill(wrapper, { url: 'https://a.example/news' })
+      await previewButton(wrapper).trigger('click')
+      await wrapper.get('#source-html-itemSelector').setValue('   ')
+      await previewButton(wrapper).trigger('click')
+      await flushPromises()
+
+      expect(calls.filter((c) => c.path === PREVIEW)).toEqual([])
+      wrapper.unmount()
+    })
+
+    it('400(검증)은 해당 칸 아래에 보여 주고 그 칸으로 포커스를 옮긴다', async () => {
+      stubApi(() =>
+        problemResponse(400, '입력값이 올바르지 않습니다', {
+          errors: [{ field: 'html.itemSelector', message: '올바른 CSS 선택자가 아닙니다' }],
+        }),
+      )
+      const { wrapper } = await openHtmlForm()
+      await fill(wrapper, { url: 'https://a.example/news' })
+      await wrapper.get('#source-html-itemSelector').setValue('ul >')
+
+      await previewButton(wrapper).trigger('click')
+      await flushPromises()
+
+      expect(wrapper.get('#source-html-itemSelector-error').text()).toBe(
+        '올바른 CSS 선택자가 아닙니다',
+      )
+      expect(document.activeElement?.id).toBe('source-html-itemSelector')
+      expect(wrapper.get('.selector-preview [role="alert"]').text()).toBe('입력값을 확인해 주세요.')
+      wrapper.unmount()
+    })
+
+    it('422는 입력을 고치라고, 본문 있는 502는 상대 사이트 문제라고 서버 문구와 함께 알린다', async () => {
+      let response = () => problemResponse(422, '기사 선택자에 맞는 요소가 없음 (ul.news > li)')
+      stubApi(() => response())
+      const { wrapper } = await openHtmlForm()
+      await fill(wrapper, { url: 'https://a.example/news' })
+      await wrapper.get('#source-html-itemSelector').setValue('ul.news > li')
+
+      await previewButton(wrapper).trigger('click')
+      await flushPromises()
+      let alert = wrapper.get('.selector-preview [role="alert"]')
+      expect(alert.text()).toContain('주소나 선택자를 확인해 주세요.')
+      expect(alert.get('.detail').text()).toBe('기사 선택자에 맞는 요소가 없음 (ul.news > li)')
+      expect(wrapper.find('.preview-result').exists()).toBe(false)
+
+      response = () => problemResponse(502, '가져오기 실패 [https://a.example/news]: HTTP 404')
+      await previewButton(wrapper).trigger('click')
+      await flushPromises()
+      alert = wrapper.get('.selector-preview [role="alert"]')
+      expect(alert.text()).toContain('상대 사이트에서 페이지를 받지 못했습니다')
+      expect(alert.get('.detail').text()).toBe('가져오기 실패 [https://a.example/news]: HTTP 404')
+
+      // 본문 없는 502는 앞단 프록시가 우리 서버에 닿지 못한 것
+      response = () => new Response(null, { status: 502 })
+      await previewButton(wrapper).trigger('click')
+      await flushPromises()
+      alert = wrapper.get('.selector-preview [role="alert"]')
+      expect(alert.text()).toContain('서버에 연결할 수 없습니다')
+      expect(alert.text()).not.toContain('상대 사이트')
+      wrapper.unmount()
+    })
+
+    it('미리본 뒤 주소나 선택자를 고치면 결과는 두고 다시 미리보라고 알린다', async () => {
+      stubApi(() => jsonResponse(previewResult()))
+      const { wrapper } = await openHtmlForm()
+      await fill(wrapper, { url: 'https://a.example/news' })
+      await wrapper.get('#source-html-itemSelector').setValue('li')
+      await previewButton(wrapper).trigger('click')
+      await flushPromises()
+      expect(status(wrapper).text()).not.toContain('바뀌었습니다')
+
+      // 공백만 다르면 같은 입력이다
+      await wrapper.get('#source-html-itemSelector').setValue(' li ')
+      expect(status(wrapper).text()).not.toContain('바뀌었습니다')
+      // 미리보기와 상관없는 칸(이름)도 마찬가지
+      await fill(wrapper, { name: '사이트' })
+      expect(status(wrapper).text()).not.toContain('바뀌었습니다')
+
+      await wrapper.get('#source-html-summarySelector').setValue('p')
+      expect(status(wrapper).text()).toContain('미리본 뒤 주소나 선택자가 바뀌었습니다')
+      expect(wrapper.find('.preview-result').exists()).toBe(true)
+
+      await wrapper.get('#source-html-summarySelector').setValue('')
+      expect(status(wrapper).text()).not.toContain('바뀌었습니다')
+      wrapper.unmount()
+    })
+
+    it('리다이렉트됐으면 "이 주소로 바꾸기"로 주소 칸을 최종 주소로 바꾼다', async () => {
+      const created = source(9, '사이트', true, { type: 'HTML' })
+      const calls = stubApi(({ method, path }) => {
+        if (path === PREVIEW) {
+          return jsonResponse(previewResult({ finalUrl: 'https://www.a.example/news' }))
+        }
+        // 등록하면 목록 화면으로 간다
+        return method === 'POST' ? jsonResponse(created, 201) : jsonResponse([created])
+      })
+      const { wrapper } = await openHtmlForm()
+      await fill(wrapper, { name: '사이트', url: 'http://a.example/news' })
+      await wrapper.get('#source-html-itemSelector').setValue('li')
+      await previewButton(wrapper).trigger('click')
+      await flushPromises()
+
+      const button = wrapper.findAll('button').find((b) => b.text() === '이 주소로 바꾸기')!
+      await button.trigger('click')
+
+      const url = wrapper.get('#source-url').element as HTMLInputElement
+      expect(url.value).toBe('https://www.a.example/news')
+      expect(document.activeElement).toBe(url)
+      // 결과는 이미 그 주소에서 받은 것이라 "바뀌었다"고 하지 않고, 이동 안내는 사라진다
+      expect(status(wrapper).text()).not.toContain('바뀌었습니다')
+      expect(wrapper.text()).not.toContain('이 주소로 바꾸기')
+
+      // 등록은 사용자가 따로 한다
+      expect(calls.filter((c) => c.path === '/api/sources')).toEqual([])
+      await submit(wrapper)
+      expect(writes(calls)[writes(calls).length - 1]).toMatchObject({
+        path: '/api/sources',
+        body: { url: 'https://www.a.example/news' },
+      })
+      wrapper.unmount()
+    })
+
+    it('수정 화면에서도 저장된 설정을 그대로 미리볼 수 있다', async () => {
+      const html = {
+        itemSelector: 'article',
+        linkSelector: 'h2 a',
+        titleSelector: null,
+        summarySelector: null,
+        publishedAtSelector: null,
+        timeZone: null,
+      }
+      const original = source(5, '사이트', true, {
+        type: 'HTML',
+        url: 'https://a.example/list',
+        html,
+      })
+      const calls = stubApi(({ method }) =>
+        method === 'POST' ? jsonResponse(previewResult()) : jsonResponse(original),
+      )
+      const { wrapper } = await mountApp('/sources/5/edit')
+
+      await previewButton(wrapper).trigger('click')
+      await flushPromises()
+
+      expect(writes(calls)).toEqual([
+        { method: 'POST', path: PREVIEW, body: { url: 'https://a.example/list', html } },
+      ])
+      expect(wrapper.find('.preview-result').exists()).toBe(true)
     })
   })
 
