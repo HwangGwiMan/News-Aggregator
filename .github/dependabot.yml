@@ -1,0 +1,40 @@
+# 의존성 새 버전을 PR로 알려 준다 (Dependabot 버전 업데이트). 규칙과 이유는 루트 CLAUDE.md "의존성 업데이트".
+# - 한 달에 한 번, 생태계마다 마이너·패치를 PR 하나로 묶는다. 메이저는 따로 (코드를 고쳐야 할 수 있어서)
+# - 취약점이 알려진 버전의 즉시 PR(보안 업데이트)은 이 파일이 아니라 저장소 설정에서 켠다
+# - docker는 넣지 않는다: 태그가 21-jre, 2-alpine처럼 움직이는 태그라 할 일은 메이저 변경 제안뿐이고,
+#   태그 안의 패치는 서버의 갱신 스크립트(deploy/update.sh)가 받는다
+# PR 제목이 Squash merge 커밋이 되므로 Conventional Commits의 chore를 붙인다
+version: 2
+updates:
+  # Spring Boot 플러그인(관리하는 의존성 버전이 함께 바뀜), jsoup·ROME·crawler-commons, Gradle Wrapper
+  - package-ecosystem: gradle
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: chore
+    groups:
+      gradle-minor-patch:
+        update-types: [minor, patch]
+
+  # 화면 의존성 (PR 확인은 프론트엔드 쪽 몫)
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: chore
+    groups:
+      npm-minor-patch:
+        update-types: [minor, patch]
+
+  # CI 워크플로의 액션 (주 버전 태그로 고정해 두었으므로 새 주 버전이 나올 때 PR)
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: chore
+    groups:
+      actions:
+        patterns: ["*"]
