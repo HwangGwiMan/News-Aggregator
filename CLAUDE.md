@@ -31,7 +31,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - 이력(언제 무엇을 왜 바꿨나)은 git 커밋과 PR이 원본이다 (`git log --oneline`, squash merge라 기능 하나 = 커밋 하나)
 - 작업 요약과 배운 점: **`docs/worklog.md`**
 - 다음 작업은 **GitHub Issues**로 관리 (라벨 `backend`/`frontend`, 계획은 이슈 본문). 백엔드 쪽 현재 순서:
-  - #28 운영 준비 (결정은 #28 댓글): #60 패키징 → #61 API 인증 → **#62 로그인 화면**(프론트엔드 세션) → 첫 배포(사용자, 서버 2GB 이상). 백엔드 쪽 배포 준비(로그, 메모리 한도, 백업, CI 이미지 검사, 갱신 스크립트·의존성 업데이트)는 끝남
+  - #28 운영 준비 (결정은 #28 댓글): #60 패키징 → #61 API 인증 → #62 로그인 화면 → **첫 배포**(사용자, 서버 2GB 이상). 백엔드 쪽 배포 준비(로그, 메모리 한도, 백업, CI 이미지 검사, 갱신 스크립트·의존성 업데이트)는 끝남
   - 소스 라벨 화면은 #54 (프론트엔드 세션)
   - #30 CI의 남은 부분(프론트엔드 서식·린트 검사)은 프론트엔드 세션 몫 (아래 "CI")
 - 프론트엔드(Vue 3)는 별도 세션에서 진행 (아래 "프론트엔드 작업" 참고)
@@ -296,7 +296,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - 운영 배포: 아래 "배포"
 
 ## 배포 (`Dockerfile`, `deploy/`)
-- API는 로그인한 주인만 부른다(위 "API 인증"). **로그인 화면(#62)이 들어가기 전에 배포하면 화면은 열리지만 모든 API가 401이라 쓸 수 없다**
+- API는 로그인한 주인만 부른다(위 "API 인증"). 화면은 로그인하지 않았으면 로그인 화면을 보여 준다(`frontend/CLAUDE.md` "로그인과 CSRF")
 - 결정 (#28 댓글): 인터넷에 공개하는 서버 하나, 쓰는 사람은 한 명. **이미지 하나**에 화면과 API를 넣는다 — 같은 출처라 CORS가 필요 없고 쿠키 로그인이 단순하며 배포 단위가 하나. 따로 배포하는 이점(CDN, 배포 주기 분리)은 쓸 일이 거의 없음
 - `Dockerfile` (다단계): Node(`lts`, CI frontend job과 같음)로 `npm ci` + `npm run build`(타입 검사 포함) → JDK 21로 `dist`를 `src/main/resources/static`에 넣고 `bootJar` → JRE 21 이미지에 jar만, root가 아닌 사용자로 실행, 힙은 컨테이너 메모리 한도의 50%(`-XX:MaxRAMPercentage=50`, 아래 "메모리")
   - 프론트 빌드를 `./gradlew build`에 묶지 않는다: 묶으면 로컬·CI의 백엔드 빌드에도 Node가 필요하다. 합치는 곳은 Dockerfile 하나

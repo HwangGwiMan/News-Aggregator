@@ -102,3 +102,14 @@ export interface ProblemDetail {
   instance?: string
   errors?: FieldViolation[]
 }
+
+/** 로그인한 사용자 (CurrentUserResponse). 아이디는 서버 설정에 적은 그대로 온다 */
+export interface CurrentUserResponse {
+  username: string
+}
+
+/** 로그인 요청 (LoginRequest). 둘 다 필수, 200자 이하 */
+export interface LoginRequest {
+  username: string
+  password: string
+}

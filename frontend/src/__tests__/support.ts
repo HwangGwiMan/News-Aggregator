@@ -5,6 +5,7 @@ import { createMemoryHistory } from 'vue-router'
 import type { ItemPageResponse, ItemResponse, SourceResponse } from '@/api/types'
 import App from '@/App.vue'
 import { createAppRouter } from '@/router'
+import { resetAuth, setAuthenticated } from '@/composables/auth'
 
 export function jsonResponse(
   body: unknown,
@@ -12,6 +13,11 @@ export function jsonResponse(
   contentType = 'application/json',
 ): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': contentType } })
+}
+
+/** 본문 없는 성공 응답 (로그인·로그아웃의 204) */
+export function noContentResponse(): Response {
+  return new Response(null, { status: 204 })
 }
 
 export function problemResponse(status: number, detail: string, extra: object = {}): Response {
@@ -162,12 +168,28 @@ export function itemQueries(fetch: { mock: { calls: Parameters<typeof globalThis
 /**
  * 라우터를 붙여 앱 전체를 띄운다. 브라우저 주소창 대신 메모리 history를 쓴다.
  * 첫 화면의 요청까지 끝난 상태로 돌려준다.
+ *
+ * 기본은 'tester'로 로그인한 상태에서 시작한다 (로그인 확인 요청 없이). 로그인 흐름을 볼 때는
+ * loggedInAs: null로 "확인 전"에서 시작해, 가짜 서버가 GET /api/auth/me에 답하게 한다.
  */
-export async function mountApp(path: string) {
+export async function mountApp(
+  path: string,
+  options: { loggedInAs?: string | null; attachToDocument?: boolean } = {},
+) {
+  const { loggedInAs = 'tester', attachToDocument = false } = options
+  if (loggedInAs === null) {
+    resetAuth()
+  } else {
+    setAuthenticated(loggedInAs)
+  }
   const router = createAppRouter(createMemoryHistory())
   await router.push(path)
   await router.isReady()
-  const wrapper = mount(App, { global: { plugins: [router] } })
+  // 포커스를 확인하려면 문서에 붙여야 한다 (테스트가 끝나면 unmount)
+  const wrapper = mount(App, {
+    global: { plugins: [router] },
+    attachTo: attachToDocument ? document.body : undefined,
+  })
   await flushPromises()
   return { wrapper, router }
 }

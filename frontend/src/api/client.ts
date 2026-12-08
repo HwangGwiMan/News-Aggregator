@@ -4,12 +4,19 @@ import type { FieldViolation, ProblemDetail } from './types'
 export class ApiError extends Error {
   readonly status: number
   readonly problem: ProblemDetail | null
+  /** 429 등에서 서버가 Retry-After(초)로 알려 준 기다릴 시간. 없으면 null */
+  readonly retryAfterSeconds: number | null
 
-  constructor(status: number, problem: ProblemDetail | null) {
+  constructor(
+    status: number,
+    problem: ProblemDetail | null,
+    retryAfterSeconds: number | null = null,
+  ) {
     super(problem?.detail ?? problem?.title ?? fallbackMessage(status))
     this.name = 'ApiError'
     this.status = status
     this.problem = problem
+    this.retryAfterSeconds = retryAfterSeconds
   }
 
   /** 검증 실패면 틀린 필드 목록, 아니면 빈 배열 */
@@ -66,6 +73,48 @@ export function describeError(error: unknown): string {
 
 type QueryValue = string | number | null | undefined
 
+/** 요청마다 달리할 수 있는 처리 */
+export interface RequestOptions {
+  /**
+   * true면 401이어도 "로그인이 필요함" 처리(setUnauthorizedHandler)를 부르지 않는다.
+   * 401이 다른 뜻인 요청에 쓴다: 로그인(비밀번호 틀림), 로그인 확인(아직 로그인 안 함 — 부르는 쪽이 처리).
+   */
+  ignoreUnauthorized?: boolean
+}
+
+let unauthorizedHandler: (() => void) | null = null
+
+/**
+ * API가 401(로그인 필요)을 주면 부를 함수를 등록한다. 라우터가 "로그인 화면으로 보내기"를 등록한다.
+ * client가 라우터를 직접 알지 않게 하려고 함수를 받는다 (테스트에서도 라우터 없이 확인할 수 있다).
+ * 함수를 부른 뒤에도 요청은 ApiError(401)로 끝난다.
+ */
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler
+}
+
+/** 서버(Spring Security)가 CSRF 토큰을 내려 주는 쿠키와, 바꾸는 요청에 토큰을 실어 보낼 헤더 */
+export const CSRF_COOKIE = 'XSRF-TOKEN'
+export const CSRF_HEADER = 'X-XSRF-TOKEN'
+
+/**
+ * CSRF 토큰을 쿠키에서 읽는다. 없으면 null.
+ * 로그인·로그아웃하면 서버가 토큰을 바꾸므로 값을 저장해 두지 않고 요청마다 읽는다.
+ */
+export function readCsrfToken(): string | null {
+  for (const part of document.cookie.split(';')) {
+    const separator = part.indexOf('=')
+    if (separator < 0 || part.slice(0, separator).trim() !== CSRF_COOKIE) continue
+    const raw = part.slice(separator + 1).trim()
+    try {
+      return decodeURIComponent(raw)
+    } catch {
+      return raw
+    }
+  }
+  return null
+}
+
 /** Accept 헤더. 오류 응답(application/problem+json)도 받겠다고 알린다. */
 const ACCEPT = 'application/json, application/problem+json'
 
@@ -79,6 +128,7 @@ export function getJson<T>(
   path: string,
   query: Record<string, QueryValue> = {},
   signal?: AbortSignal,
+  options: RequestOptions = {},
 ): Promise<T> {
   const params = new URLSearchParams()
   for (const [name, value] of Object.entries(query)) {
@@ -88,34 +138,60 @@ export function getJson<T>(
   }
   const queryString = params.toString()
   const url = queryString ? `${path}?${queryString}` : path
-  return request<T>(url, { headers: { Accept: ACCEPT }, signal })
+  return request<T>(url, { headers: { Accept: ACCEPT }, signal }, options)
 }
 
 /**
  * 상태를 바꾸는 요청(POST, PATCH 등). body가 있으면 JSON으로 보내고, 응답 JSON 본문을 돌려준다.
- * 오류 처리는 getJson과 같다.
+ * 응답이 204(본문 없음)면 undefined. 오류 처리는 getJson과 같다.
+ *
+ * CSRF 토큰(쿠키)을 헤더로 함께 보낸다. 서버는 바꾸는 요청에 이 헤더가 없거나 틀리면 403으로 거절한다.
+ * 다른 사이트의 페이지는 우리 쿠키를 읽을 수 없으므로 이 헤더를 만들 수 없다.
  */
-export function sendJson<T>(
+export async function sendJson<T>(
   method: 'POST' | 'PATCH' | 'PUT' | 'DELETE',
   path: string,
   body?: unknown,
   signal?: AbortSignal,
+  options: RequestOptions = {},
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: ACCEPT }
   // 본문이 없는 요청(fetch-now 등)에 Content-Type을 붙이지 않는다. 보낼 것이 없는데 형식을 알릴 이유가 없다.
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
   }
-  return request<T>(path, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal,
-  })
+  const send = (csrfToken: string | null) =>
+    request<T>(
+      path,
+      {
+        method,
+        // 토큰이 없으면 헤더 없이 보낸다(서버가 403)
+        headers: csrfToken === null ? headers : { ...headers, [CSRF_HEADER]: csrfToken },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal,
+      },
+      options,
+    )
+
+  const sentToken = readCsrfToken()
+  try {
+    return await send(sentToken)
+  } catch (error) {
+    // 쿠키가 없거나 낡은 토큰이라 403이면, 서버가 그 403 응답에 새 토큰 쿠키를 실어 준다. 한 번만 다시 보낸다.
+    // 예: 앱을 열 때 서버가 꺼져 있어 쿠키를 받지 못한 채 로그인. 서버는 CSRF를 먼저 확인하고 거절하므로
+    // 처음 요청은 처리되지 않았다 (두 번 처리될 걱정 없음). 토큰이 그대로면 다른 이유의 403이라 다시 보내지 않는다.
+    if (error instanceof ApiError && error.status === 403) {
+      const freshToken = readCsrfToken()
+      if (freshToken !== null && freshToken !== sentToken) {
+        return send(freshToken)
+      }
+    }
+    throw error
+  }
 }
 
 /** API 호출은 모두 이 함수를 거친다: 네트워크 오류·취소·오류 응답을 한 곳에서 처리 */
-async function request<T>(url: string, init: RequestInit): Promise<T> {
+async function request<T>(url: string, init: RequestInit, options: RequestOptions): Promise<T> {
   let response: Response
   try {
     response = await fetch(url, init)
@@ -127,9 +203,30 @@ async function request<T>(url: string, init: RequestInit): Promise<T> {
   }
 
   if (!response.ok) {
-    throw new ApiError(response.status, await readProblem(response))
+    if (response.status === 401 && !options.ignoreUnauthorized) {
+      unauthorizedHandler?.()
+    }
+    throw new ApiError(
+      response.status,
+      await readProblem(response),
+      readRetryAfter(response.headers.get('Retry-After')),
+    )
+  }
+  // 204(로그인·로그아웃 등)는 본문이 없어 json()이 실패한다
+  if (response.status === 204) {
+    return undefined as T
   }
   return (await response.json()) as T
+}
+
+/**
+ * Retry-After 헤더의 초. 서버는 초(정수)로 보낸다. 명세상 날짜 형식도 있지만 우리 서버는 쓰지 않으므로 null.
+ */
+export function readRetryAfter(value: string | null): number | null {
+  if (value === null || !/^\d+$/.test(value.trim())) {
+    return null
+  }
+  return Number(value.trim())
 }
 
 /** 오류 응답 본문이 JSON(ProblemDetail)이면 읽고, 아니면(프록시 오류 등) null. */
