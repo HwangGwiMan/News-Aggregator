@@ -36,6 +36,10 @@ services:
       context: ..
     restart: unless-stopped
     logging: *logging
+    # 메모리 한도. JVM은 이 값의 50%를 힙 상한으로 잡는다(Dockerfile -XX:MaxRAMPercentage=50 → 384MB).
+    # 한도가 없으면 기준이 서버 전체 메모리가 되어 힙이 DB·Caddy 몫까지 커질 수 있다.
+    # 힙 밖 메모리가 약 240MB로 거의 일정해서 512MB 이하로 낮추면 넘친다 (측정과 이유는 CLAUDE.md "배포")
+    mem_limit: 768m
     # 포트를 밖으로 열지 않는다: 앱은 Caddy가 붙인 X-Forwarded-* 헤더를 믿으므로(server.forward-headers-strategy)
     # Caddy를 거치지 않고 앱에 바로 닿는 길이 있으면 안 된다
     environment:
@@ -76,6 +80,36 @@ services:
       interval: 5s
       timeout: 5s
       retries: 12
+
+  # DB 백업: 시작할 때 한 번, 그 뒤 하루에 한 번 pg_dump를 떠서 서버의 deploy/backups에 최근 7개를 남긴다 (backup.sh).
+  # 볼륨을 실수로 지우거나 마이그레이션이 잘못된 경우를 되돌린다. 서버 디스크가 통째로 사라지는 것은 막지 못한다
+  # (다른 곳으로 옮겨 두기는 서버가 정해진 뒤). 복원 방법은 CLAUDE.md "배포"
+  backup:
+    # pg_dump 버전이 DB와 같아야 해서 같은 이미지를 쓴다
+    image: postgres:18-alpine
+    restart: unless-stopped
+    logging: *logging
+    entrypoint: ["sh", "/backup.sh"]
+    environment:
+      PGHOST: db
+      PGUSER: news
+      PGDATABASE: news_aggregator
+      PGPASSWORD: ${DB_PASSWORD:?deploy/.env에 DB_PASSWORD를 넣어야 함}
+    volumes:
+      - ./backup.sh:/backup.sh:ro
+      # 서버 디렉터리라 볼륨을 지워도(down -v) 남고 바로 복사해 갈 수 있다. 파일은 root만 읽을 수 있다
+      - ./backups:/backups
+    depends_on:
+      db:
+        condition: service_healthy
+    # 마지막 백업이 25시간보다 오래되면 unhealthy (docker compose ps에 보임): 백업이 멈춘 것을 알 수 있게
+    healthcheck:
+      test: ["CMD-SHELL", "find /backups -name 'news_aggregator-*.dump' -mmin -1500 | grep -q ."]
+      interval: 10m
+      timeout: 10s
+      # 시작 직후에는 10초마다 확인해 첫 백업이 생기면 바로 healthy (없으면 첫 확인까지 10분 동안 starting)
+      start_period: 2m
+      start_interval: 10s
 
 volumes:
   caddy-data:
