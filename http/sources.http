@@ -1,10 +1,11 @@
 # 소스 관리 API 수동 테스트
 #
 # 사용법: 앱을 띄운 뒤(docker compose up -d → gradlew.bat bootRun) 요청 왼쪽의 실행 버튼을 누른다.
+# 먼저 auth.http의 1, 2로 로그인한다 (로그인하지 않으면 401). 바꾸는 요청의 X-XSRF-TOKEN 값({{xsrf}})도 거기서 정해진다.
 #   - IntelliJ IDEA Ultimate: 기본 HTTP Client
 #   - VS Code: "REST Client" 확장
-# 둘 다 없으면 같은 요청을 curl로 보내면 된다. 예:
-#   curl -i -X POST http://localhost:8080/api/sources -H "Content-Type: application/json" -d "{\"name\":\"내 피드\",\"type\":\"RSS\",\"url\":\"https://피드주소\"}"
+# 둘 다 없으면 같은 요청을 curl로 보내면 된다 (로그인과 쿠키 파일 jar, 토큰 T는 auth.http의 curl 예). 예:
+#   curl -i -c jar -b jar -H "X-XSRF-TOKEN: $T" -X POST http://localhost:8080/api/sources -H "Content-Type: application/json" -d "{\"name\":\"내 피드\",\"type\":\"RSS\",\"url\":\"https://피드주소\"}"
 #
 # 등록한 소스는 1분 안에 Dispatcher가 수집한다. 결과는 아래 "하나 조회"의 lastFetchedAt, consecutiveFailures, lastError로 확인.
 
@@ -12,6 +13,7 @@
 
 ### 소스 등록 → 201 Created, Location 헤더에 새 소스 주소 (url을 실제 RSS 주소로 바꿔서 실행)
 POST {{host}}/api/sources
+X-XSRF-TOKEN: {{xsrf}}
 Content-Type: application/json
 
 {
@@ -30,6 +32,7 @@ GET {{host}}/api/sources/1
 
 ### 부분 수정: 보낸 필드만 바뀐다 (name, url, fetchIntervalMinutes, enabled)
 PATCH {{host}}/api/sources/1
+X-XSRF-TOKEN: {{xsrf}}
 Content-Type: application/json
 
 {
@@ -38,6 +41,7 @@ Content-Type: application/json
 
 ### 끄기 (수집 중단, 기사는 남음). 다시 켜려면 true
 PATCH {{host}}/api/sources/1
+X-XSRF-TOKEN: {{xsrf}}
 Content-Type: application/json
 
 {
@@ -46,6 +50,7 @@ Content-Type: application/json
 
 ### URL 변경: 조건부 요청 값과 실패 기록이 초기화되고 바로 수집 대상이 된다
 PATCH {{host}}/api/sources/1
+X-XSRF-TOKEN: {{xsrf}}
 Content-Type: application/json
 
 {
@@ -55,6 +60,7 @@ Content-Type: application/json
 ### 라벨 바꾸기: 목록 전체를 바꾼다 ([]이면 모두 지움, 필드를 빼면 그대로). 이미 모은 기사에도 바로 적용
 # 앞뒤 공백은 지우고 같은 이름은 하나로. 1~30자, 소스당 10개, 대소문자 구분("AI"와 "ai"는 다름)
 PATCH {{host}}/api/sources/1
+X-XSRF-TOKEN: {{xsrf}}
 Content-Type: application/json
 
 {
@@ -66,6 +72,7 @@ GET {{host}}/api/labels
 
 ### 오류 예시: 31자 라벨, 빈 라벨 → 400, errors에 labels (문제마다 하나씩)
 PATCH {{host}}/api/sources/1
+X-XSRF-TOKEN: {{xsrf}}
 Content-Type: application/json
 
 {
@@ -74,6 +81,7 @@ Content-Type: application/json
 
 ### 지금 수집 → 202 Accepted. nextFetchAt이 지금으로 당겨지고 1분 안에 수집된다
 POST {{host}}/api/sources/1/fetch-now
+X-XSRF-TOKEN: {{xsrf}}
 
 ### HTML 소스 등록 (RSS가 없는 사이트): CSS 선택자로 기사를 찾는다. url과 선택자를 실제 사이트에 맞게 바꿔서 실행
 # 이용 약관이 수집을 허용하는 사이트만 등록할 것. JavaScript로 그리는 페이지는 수집할 수 없다(받은 HTML만 본다).
@@ -84,6 +92,7 @@ POST {{host}}/api/sources/1/fetch-now
 # - timeZone: 시간대 없는 시각(2026-12-04 10:00)을 해석할 시간대. 없으면 그런 값은 버린다
 # 선택자에 맞는 기사가 하나도 없으면 수집 실패로 기록된다(lastError 확인)
 POST {{host}}/api/sources
+X-XSRF-TOKEN: {{xsrf}}
 Content-Type: application/json
 
 {
@@ -104,6 +113,7 @@ Content-Type: application/json
 # 응답: finalUrl(리다이렉트됐으면 실제로 받은 주소, 아니면 null. 상대 링크는 이 주소 기준), matchedCount(맞은 요소 수), articleCount/articles(저장될 기사, 앞 20개), skippedCount/skipped(건너뛸 기사와 이유, 앞 20개)
 # 오류: 맞는 요소 0개·robots.txt 금지·내부 주소 → 422, 상대 사이트에서 받지 못함(404, 타임아웃 등) → 502
 POST {{host}}/api/sources/html-preview
+X-XSRF-TOKEN: {{xsrf}}
 Content-Type: application/json
 
 {
@@ -119,6 +129,7 @@ Content-Type: application/json
 
 ### HTML 선택자 변경: 설정 전체를 바꾼다. 조건부 요청 값과 실패 기록이 초기화되고 바로 수집 대상이 된다
 PATCH {{host}}/api/sources/2
+X-XSRF-TOKEN: {{xsrf}}
 Content-Type: application/json
 
 {
@@ -130,6 +141,7 @@ Content-Type: application/json
 
 ### 오류 예시: HTML인데 html이 없음, 선택자 문법 오류, 모르는 시간대 → 400 (errors에 html, html.itemSelector 등)
 POST {{host}}/api/sources
+X-XSRF-TOKEN: {{xsrf}}
 Content-Type: application/json
 
 {
@@ -141,6 +153,7 @@ Content-Type: application/json
 
 ### 오류 예시: 검증 실패 → 400, errors에 틀린 필드 목록
 POST {{host}}/api/sources
+X-XSRF-TOKEN: {{xsrf}}
 Content-Type: application/json
 
 {
@@ -152,6 +165,7 @@ Content-Type: application/json
 
 ### 오류 예시: 아직 수집할 수 없는 유형(API) → 400
 POST {{host}}/api/sources
+X-XSRF-TOKEN: {{xsrf}}
 Content-Type: application/json
 
 {

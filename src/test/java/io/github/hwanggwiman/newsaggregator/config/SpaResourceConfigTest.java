@@ -2,6 +2,7 @@ package io.github.hwanggwiman.newsaggregator.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.BDDMockito.given;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 
 import io.github.hwanggwiman.newsaggregator.controller.LabelController;
 import io.github.hwanggwiman.newsaggregator.dto.LabelResponse;
@@ -12,6 +13,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -22,8 +24,12 @@ import org.springframework.test.web.servlet.assertj.MvcTestResult;
 /**
  * 화면 파일과 SPA fallback. 정적 파일은 src/test/resources/static/ (배포 이미지에서는 frontend/dist).
  * 컨트롤러가 먼저 고르는지 보려고 실제 컨트롤러 하나(LabelController)를 함께 띄운다.
+ *
+ * <p>실제 보안 설정으로 돌리고 로그인하지 않는다: 화면은 로그인 화면을 그리기 전에 받아야 하므로 로그인 없이 보여야 한다.
+ * API를 부르는 테스트만 로그인한 사용자로 보낸다.
  */
 @WebMvcTest(LabelController.class)
+@Import({SecurityConfig.class, ClockConfig.class})
 class SpaResourceConfigTest {
 
     private static final String INDEX_MARKER = "<title>test-index</title>";
@@ -90,7 +96,7 @@ class SpaResourceConfigTest {
     @ParameterizedTest
     @ValueSource(strings = {"/api/no-such", "/api/sources/1/no-such", "/api", "/API/no-such", "/actuator/no-such"})
     void unknownApiIsProblem404(String path) {
-        MvcTestResult result = mvc.get().uri(path).exchange();
+        MvcTestResult result = mvc.get().uri(path).with(user("tester")).exchange();
 
         assertThat(result).hasStatus(HttpStatus.NOT_FOUND)
                 .hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
@@ -101,17 +107,18 @@ class SpaResourceConfigTest {
     void controllersComeFirst() {
         given(sourceService.findLabels()).willReturn(List.of(new LabelResponse("경제", 1)));
 
-        MvcTestResult result = mvc.get().uri("/api/labels").exchange();
+        MvcTestResult result = mvc.get().uri("/api/labels").with(user("tester")).exchange();
 
         assertThat(result).hasStatusOk().hasContentTypeCompatibleWith(MediaType.APPLICATION_JSON);
         assertThat(result).bodyJson().extractingPath("$[0].name").isEqualTo("경제");
     }
 
+    /** 인코딩한 ".."은 Spring Security의 방화벽(StrictHttpFirewall)이 리소스 처리 전에 400으로 거부한다. */
     @Test
     void pathTraversalDoesNotEscapeStaticFolder() {
         MvcTestResult result = mvc.get().uri("/%2e%2e/application.yml").exchange();
 
-        assertThat(result).hasStatus(HttpStatus.NOT_FOUND);
+        assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
         assertThat(result).bodyText().doesNotContain("datasource");
     }
 }

@@ -11,6 +11,7 @@ import io.github.hwanggwiman.newsaggregator.repository.SourceRepository;
 import io.github.hwanggwiman.newsaggregator.service.collector.dispatcher.DispatchResult;
 import io.github.hwanggwiman.newsaggregator.service.collector.dispatcher.Dispatcher;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.HttpRobotsPolicy;
+import io.github.hwanggwiman.newsaggregator.support.LoggedInMockMvc;
 import io.github.hwanggwiman.newsaggregator.support.TestHttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -30,7 +31,7 @@ import org.springframework.test.web.servlet.assertj.MvcTestResult;
  */
 @SpringBootTest(properties = "collector.http.allow-private-addresses=false")
 @AutoConfigureMockMvc
-@Import(TestcontainersConfiguration.class)
+@Import({TestcontainersConfiguration.class, LoggedInMockMvc.class})
 class CollectorAddressGuardIntegrationTest {
 
     @Autowired

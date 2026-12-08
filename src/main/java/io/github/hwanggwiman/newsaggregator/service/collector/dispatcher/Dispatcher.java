@@ -85,7 +85,7 @@ public class Dispatcher {
     }
 
     /**
-     * last_error에 남길 문구. last_error는 인증 없는 GET /api/sources의 lastError로 누구에게나 보인다.
+     * last_error에 남길 문구. last_error는 GET /api/sources의 lastError로 화면에 그대로 보인다.
      *
      * <p>사용자용 메시지라고 정한 예외(허용 목록)만 메시지를 그대로 쓰고, 나머지는 고정 문구로 둔다.
      * DB 예외 메시지에는 실행한 SQL과 넣으려던 행 전체가 들어가기 때문이다. 막을 예외를 고르는 방식은

@@ -24,6 +24,19 @@ server:
   # native = Tomcat RemoteIpValve: 사설망·loopback에서 온 요청의 헤더만 믿는다. 그래서 운영에서는 앱 포트를
   # 밖으로 열지 않고 Caddy만 앱에 닿게 한다 (deploy/compose.yaml).
   forward-headers-strategy: native
+  # 로그인 세션 (config.SecurityConfig). 서버 메모리에 두므로 앱을 다시 시작하면 다시 로그인한다.
+  servlet:
+    session:
+      # 마지막 요청 뒤 7일 동안 쓰지 않으면 끝난다. 혼자 쓰는 앱이라 자주 로그인하지 않게 길게 둔다
+      timeout: 7d
+      cookie:
+        # 브라우저를 닫아도 남게 같은 기간. 세션이 끝나면 쿠키가 남아 있어도 401
+        max-age: 7d
+        # 스크립트가 읽지 못하게 (XSS로 세션을 훔치지 못하게)
+        http-only: true
+        # 다른 사이트에서 보낸 POST에는 쿠키를 붙이지 않는다 (CSRF 토큰과 함께 이중 방어)
+        same-site: lax
+        # secure는 정하지 않는다: Tomcat이 https 요청(Caddy 뒤)에서 붙인다. 로컬 http 개발에서도 로그인할 수 있게
 
 # 운영 상태 확인. 상태(UP/DOWN)만 보이고 DB 주소 같은 세부 내용은 내보내지 않는다.
 management:
