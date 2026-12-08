@@ -179,6 +179,15 @@ class SourceTest {
         source.rename("가".repeat(Source.MAX_NAME_LENGTH));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"내\u0000피드", "벨\u0007", "두\n줄", "탭\t이름"})
+    void rejectsControlCharactersInName(String name) {
+        // 요청 검증이 먼저 막지만, 엔티티도 마지막 방어선으로 거부한다 (NUL이 DB까지 가면 500)
+        assertThatThrownBy(() -> source.rename(name)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new Source(name, SourceType.RSS, "https://other.example.com/rss"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
     @Test
     void changeUrlResetsStateOfPreviousUrl() {
         source.recordFailure(NOW, "HTTP 500");

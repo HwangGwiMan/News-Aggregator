@@ -197,6 +197,10 @@ public class Source extends BaseTimeEntity {
         if (name.isBlank() || name.length() > MAX_NAME_LENGTH) {
             throw new IllegalArgumentException("이름은 공백이 아닌 " + MAX_NAME_LENGTH + "자 이하여야 함");
         }
+        if (ControlCharacters.containsAny(name)) {
+            // 요청 검증(@NoControlCharacters)이 먼저 막는다. NUL이 DB까지 가면 500이 되므로 마지막 방어선
+            throw new IllegalArgumentException("이름에 제어 문자를 쓸 수 없음");
+        }
         return name;
     }
 

@@ -2,6 +2,7 @@ package io.github.hwanggwiman.newsaggregator.dto;
 
 import io.github.hwanggwiman.newsaggregator.domain.Source;
 import io.github.hwanggwiman.newsaggregator.dto.validation.HttpUrl;
+import io.github.hwanggwiman.newsaggregator.dto.validation.NoControlCharacters;
 import io.github.hwanggwiman.newsaggregator.dto.validation.SourceLabelsFormat;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -19,7 +20,7 @@ import java.util.List;
  */
 public record SourceUpdateRequest(
         @Size(max = Source.MAX_NAME_LENGTH) @Pattern(regexp = "(?s).*\\S.*", message = "공백만으로 된 이름은 쓸 수 없습니다")
-        String name,
+        @NoControlCharacters String name,
         @HttpUrl String url,
         @Min(Source.MIN_FETCH_INTERVAL_MINUTES) @Max(Source.MAX_FETCH_INTERVAL_MINUTES) Integer fetchIntervalMinutes,
         Boolean enabled,

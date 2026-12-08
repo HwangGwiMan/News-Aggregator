@@ -4,6 +4,7 @@ import io.github.hwanggwiman.newsaggregator.domain.Source;
 import io.github.hwanggwiman.newsaggregator.domain.SourceType;
 import io.github.hwanggwiman.newsaggregator.dto.validation.HtmlSelectorsMatchType;
 import io.github.hwanggwiman.newsaggregator.dto.validation.HttpUrl;
+import io.github.hwanggwiman.newsaggregator.dto.validation.NoControlCharacters;
 import io.github.hwanggwiman.newsaggregator.dto.validation.SourceLabelsFormat;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -22,7 +23,7 @@ import java.util.List;
  */
 @HtmlSelectorsMatchType
 public record SourceCreateRequest(
-        @NotBlank @Size(max = Source.MAX_NAME_LENGTH) String name,
+        @NotBlank @Size(max = Source.MAX_NAME_LENGTH) @NoControlCharacters String name,
         @NotNull SourceType type,
         @NotNull @HttpUrl String url,
         @Min(Source.MIN_FETCH_INTERVAL_MINUTES) @Max(Source.MAX_FETCH_INTERVAL_MINUTES) Integer fetchIntervalMinutes,

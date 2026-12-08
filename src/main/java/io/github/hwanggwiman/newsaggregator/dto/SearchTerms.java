@@ -1,5 +1,6 @@
 package io.github.hwanggwiman.newsaggregator.dto;
 
+import io.github.hwanggwiman.newsaggregator.domain.ControlCharacters;
 import java.util.Arrays;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -38,6 +39,10 @@ public record SearchTerms(List<String> words) {
             if (word.isEmpty() || WHITESPACE.matcher(word).find()) {
                 throw new IllegalArgumentException("빈 단어나 공백이 든 단어는 쓸 수 없음: '" + word + "'");
             }
+            if (ControlCharacters.containsAny(word)) {
+                // NUL은 PostgreSQL이 ilike 인자로도 받지 않아 500이 된다 (요청 검증이 먼저 막음)
+                throw new IllegalArgumentException("제어 문자가 든 단어는 쓸 수 없음");
+            }
         }
         String joined = String.join(" ", words);
         if (joined.codePointCount(0, joined.length()) > MAX_LENGTH) {
@@ -60,6 +65,14 @@ public record SearchTerms(List<String> words) {
                 .distinct()
                 .toList();
         return words.isEmpty() ? null : new SearchTerms(words);
+    }
+
+    /**
+     * 공백으로 나눈 단어에 제어 문자가 있는지. 탭·줄 바꿈은 공백이라 단어 구분자로 쓰이고 여기 걸리지 않는다.
+     * 요청 검증이 한도 초과와 다른 메시지를 내려고 따로 묻는다.
+     */
+    public static boolean containsControlCharacter(String query) {
+        return query != null && Arrays.stream(WHITESPACE.split(query)).anyMatch(ControlCharacters::containsAny);
     }
 
     /** 단어마다 "%단어%" (단어 안의 %, _, \는 이스케이프). */

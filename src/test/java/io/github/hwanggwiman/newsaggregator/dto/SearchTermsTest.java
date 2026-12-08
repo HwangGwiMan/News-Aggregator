@@ -72,6 +72,22 @@ class SearchTermsTest {
     }
 
     @Test
+    void detectsControlCharactersButNotWhitespaceSeparators() {
+        // 탭·줄 바꿈은 공백이라 단어를 나눌 뿐이다
+        assertThat(SearchTerms.containsControlCharacter("경제\t성장\n금리")).isFalse();
+        assertThat(SearchTerms.parse("경제\t성장\n금리").words()).containsExactly("경제", "성장", "금리");
+        assertThat(SearchTerms.containsControlCharacter("경제\u0000")).isTrue();
+        assertThat(SearchTerms.containsControlCharacter("경제 \u0007")).isTrue();
+        assertThat(SearchTerms.containsControlCharacter(null)).isFalse();
+    }
+
+    @Test
+    void rejectsWordWithControlCharacter() {
+        assertThatThrownBy(() -> SearchTerms.parse("a\u0000b")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new SearchTerms(List.of("벨\u0007"))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void rejectsInvalidWords() {
         assertThatThrownBy(() -> new SearchTerms(List.of())).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new SearchTerms(List.of(""))).isInstanceOf(IllegalArgumentException.class);

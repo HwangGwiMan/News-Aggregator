@@ -420,6 +420,61 @@ class SourceControllerTest {
                         + "가".repeat(10));
     }
 
+    // ---- 제어 문자 (#56) ----
+
+    /** JSON 문자열 안의 이스케이프(\u0000 등)로 보낸다. 자바 문자열에 그대로 넣으면 JSON 문법 오류(400)가 먼저 난다. */
+    static List<String> namesWithControlCharacters() {
+        return List.of("내\\u0000피드", "벨\\u0007", "두\\n줄", "탭\\t이름");
+    }
+
+    @ParameterizedTest
+    @MethodSource("namesWithControlCharacters")
+    void nameWithControlCharactersIsBadRequest(String jsonName) {
+        MvcTestResult created = post("/api/sources", """
+                {"name": "%s", "type": "RSS", "url": "https://example.com/rss"}
+                """.formatted(jsonName));
+        assertInvalidFields(created, "name");
+        assertThat(created).bodyJson().extractingPath("$.errors[0].message").asString().contains("제어 문자");
+
+        assertInvalidFields(patch("/api/sources/1", """
+                {"name": "%s"}
+                """.formatted(jsonName)), "name");
+        verifyNoInteractions(sourceService);
+    }
+
+    @Test
+    void lineBreaksAroundNameAreAccepted() {
+        // 붙여 넣으며 딸려 온 앞뒤 줄 바꿈은 저장할 때 지우므로(서비스의 strip) 받아 준다
+        given(sourceService.create(any())).willReturn(RESPONSE);
+
+        assertThat(post("/api/sources", """
+                {"name": "\\n내 피드\\r\\n", "type": "RSS", "url": "https://example.com/rss"}
+                """)).hasStatus(HttpStatus.CREATED);
+    }
+
+    @Test
+    void selectorWithControlCharacterIsBadRequestWithItsOwnMessage() {
+        // 속성 값 안의 NUL은 jsoup 문법 검사를 통과해 jsonb 저장에서 500이 되던 경우
+        MvcTestResult result = post("/api/sources", """
+                {"name": "예제 뉴스", "type": "HTML", "url": "https://example.com/news",
+                 "html": {"itemSelector": "li", "titleSelector": "a[title=x\\u0000]"}}
+                """);
+
+        assertInvalidFields(result, "html.titleSelector");
+        assertThat(result).bodyJson().extractingPath("$.errors[0].message").asString().contains("제어 문자");
+        verifyNoInteractions(sourceService);
+    }
+
+    @Test
+    void selectorOnSeveralLinesIsAccepted() {
+        given(sourceService.create(any())).willReturn(RESPONSE);
+
+        assertThat(post("/api/sources", """
+                {"name": "예제 뉴스", "type": "HTML", "url": "https://example.com/news",
+                 "html": {"itemSelector": "ul.news >\\n\\tli"}}
+                """)).hasStatus(HttpStatus.CREATED);
+    }
+
     @Test
     void fetchNowIsAccepted() {
         given(sourceService.fetchNow(1L)).willReturn(RESPONSE);
@@ -471,6 +526,15 @@ class SourceControllerTest {
                     """);
 
             assertInvalidFields(result, "url", "html.itemSelector", "html.timeZone");
+            verifyNoInteractions(htmlPreviewService);
+        }
+
+        @Test
+        void selectorWithControlCharacterIsBadRequestLikeRegistration() {
+            // 미리보기는 저장하지 않아 500은 아니었지만, 등록과 같은 검증을 써서 "미리보기는 되는데 등록은 안 됨"이 없게 한다
+            assertInvalidFields(post(URI, """
+                    {"url": "https://example.com/news", "html": {"itemSelector": "li", "linkSelector": "a[href=\\u0000]"}}
+                    """), "html.linkSelector");
             verifyNoInteractions(htmlPreviewService);
         }
 

@@ -171,6 +171,32 @@ class ItemControllerTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"a\u0000b", "경제 \u0007"})
+    void rejectsSearchQueryWithControlCharacters(String q) {
+        // NUL이 ilike 인자로 DB까지 가면 500이 되던 경우. 한도 초과와 다른 메시지로 알려 준다
+        MvcTestResult result = search(q);
+
+        assertInvalidFields(result, "q");
+        assertThat(result).bodyJson().extractingPath("$.errors[0].message").asString().contains("제어 문자");
+    }
+
+    @Test
+    void tabsAndLineBreaksSeparateSearchWords() {
+        SearchTerms terms = new SearchTerms(List.of("경제", "성장"));
+        given(service.list(null, null, terms, null, ItemQueryService.DEFAULT_PAGE_SIZE))
+                .willReturn(new ItemPageResponse(List.of(), null));
+
+        assertThat(search("경제\t성장\n")).hasStatusOk();
+        verify(service).list(null, null, terms, null, ItemQueryService.DEFAULT_PAGE_SIZE);
+    }
+
+    @Test
+    void rejectsCursorWithControlCharacters() {
+        // 커서는 Base64URL이라 해석에서 걸린다 (이미 400이던 것을 확인)
+        assertInvalidFields(mvc.get().uri("/api/items").param("cursor", "abc\u0000").exchange(), "cursor");
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"1", "100"})
     void acceptsSizeAtBounds(String size) {
         given(service.list(any(), any(), any(), any(), anyInt())).willReturn(new ItemPageResponse(List.of(), null));

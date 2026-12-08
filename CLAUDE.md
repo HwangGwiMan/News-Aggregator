@@ -30,7 +30,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - 이력(언제 무엇을 왜 바꿨나)은 git 커밋과 PR이 원본이다 (`git log --oneline`, squash merge라 기능 하나 = 커밋 하나)
 - 작업 요약과 배운 점: **`docs/worklog.md`**
 - 다음 작업은 **GitHub Issues**로 관리 (라벨 `backend`/`frontend`, 계획은 이슈 본문). 백엔드 쪽 현재 순서:
-  1. #56 입력의 NUL 문자가 500이 됨 (소스 이름, 검색어, HTML 선택자)
+  - 백엔드만의 열린 이슈는 없음 (다음 작업은 사용자와 정해 이슈로)
   - 소스 라벨 화면은 #54 (프론트엔드 세션)
   - #30 CI의 남은 부분(프론트엔드 서식·린트 검사)은 프론트엔드 세션 몫 (아래 "CI")
   - #28 운영 준비 (배포 방식·SPA fallback·API 인증은 프론트엔드 세션과 함께 결정)
@@ -122,6 +122,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
     - 선택자마다 컬럼을 두지 않은 이유: HTML 소스에서만 의미가 있고, 항목이 늘어도 마이그레이션이 필요 없음
     - API에는 같은 모양의 `dto/HtmlSelectorsDto`를 따로 둔다 (API 필드 이름과 저장 형식이 서로 끌려가지 않게)
   - 검증: 선택자 문법은 jsoup 파서(`HtmlSelectors.isValidSelector`, 요청 검증 `@CssSelector`도 같은 메서드), 최대 500자, 시간대는 `ZoneId.of`로 읽히는 이름(`@TimeZoneId`). 빈 선택자는 "기본값 사용"(null)
+    - 제어 문자는 **CSS 공백(탭·줄 바꿈·CR·FF)만 허용**(여러 줄로 쓴 선택자를 받기 위해), 나머지는 400(`isValidSelector`에서 판단, `@CssSelector`는 따로 메시지). jsoup은 속성 값 안의 NUL(`a[title=x\u0000]`)을 문법 오류로 보지 않아 따로 막아야 함
 - robots.txt 확인 (`fetcher/RobotsPolicy` → `HttpRobotsPolicy`, 설정 `collector.robots.*`):
   - 대상은 `SourceType.respectsRobotsTxt()`가 true인 유형(HTML, API). **RSS는 확인하지 않음**: 피드는 사이트가 가져가라고 내놓은 것이고, 피드 리더도 보지 않는다. 기준을 enum에 둬서 유형을 추가할 때 함께 정하게 함
   - 확인은 Fetcher **전에**(`SourceCollector`), **리다이렉트된 주소도 요청하기 전에** 확인한다. 금지면 페이지를 요청하지 않고 `RobotsDisallowedException` → Dispatcher가 실패로 기록(`last_error`에 robots.txt 주소, 백오프). 소스를 자동으로 끄지 않고 등록 시점에도 확인하지 않음 (사이트가 허용을 바꾸면 다음 수집에서 다시 됨)
@@ -160,7 +161,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
     - `@Scheduled` 대신 `SchedulingConfigurer`(`CollectorSchedulerConfig`)로 등록: 간격을 설정 record의 `Duration`에서 그대로 받기 위해
   - 테스트에서는 스케줄러를 끔 (`build.gradle.kts`의 테스트 시스템 속성 `collector.scheduler.enabled=false`). 필요하면 `dispatchDue()`를 직접 호출
 - 소스 관리 (`SourceService`, `/api/sources`):
-  - 등록: 이름/URL 앞뒤 공백 제거, 주기 생략 시 30분. 수집할 Adapter가 없는 유형(지금은 API)은 거부 (`SourceCollector.supports`)
+  - 등록: 이름/URL 앞뒤 공백 제거, 주기 생략 시 30분. 이름은 앞뒤 공백을 지운 뒤 제어 문자(안쪽 줄 바꿈·탭 포함)가 있으면 400(`@NoControlCharacters`, 엔티티도 거부): 한 줄로 보이는 값이라 붙여 넣을 때 딸려 온 끝의 줄 바꿈만 받아 주고 안쪽은 조용히 고치지 않고 알림. 수집할 Adapter가 없는 유형(지금은 API)은 거부 (`SourceCollector.supports`)
   - HTML 소스는 `html`(선택자 설정) 필수, 다른 유형은 보내면 400. 두 필드를 함께 봐야 해서 클래스 수준 제약 `@HtmlSelectorsMatchType`이 검사하고 오류를 `html` 필드에 붙임 (`errors` 형식 유지)
   - URL: http/https 절대 URL만 (`Source.isHttpUrl` — 엔티티와 요청 검증 `@HttpUrl`이 같은 규칙 사용). 저장될 형태(공백 제거, 아래 punycode 변환) 그대로 문자열로 비교해 중복이면 409
     - 한글 도메인은 **호스트만 punycode로 바꿔 저장**(`Source.toAsciiHost`, `https://한글.kr/rss` → `https://xn--bj0bj06e.kr/rss`). Java `URI`·JDK HttpClient·robots.txt 주소 계산이 ASCII 호스트만 다루기 때문. 검증·중복 비교·저장이 모두 바꾼 값으로 해서 한글/punycode로 각각 등록하면 409. 경로·쿼리는 바꾸지 않음. 응답도 punycode(한글 표시는 화면에서 결정)
@@ -171,7 +172,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - **라벨** (`domain/SourceLabels`, Flyway V7 `source_label`): 사용자가 소스에 붙이는 주제 이름. 기사는 소스를 통해 라벨을 따라간다
     - 저장: `Source`의 `@ElementCollection Set<String> labels` ↔ 표 `source_label(source_id, label)`(기본 키 둘 다, `label` 인덱스, 소스를 지우면 함께 지움). 이름 말고 속성이 없어 라벨 엔티티를 두지 않음(아무 소스도 안 쓰는 라벨을 치울 일이 없다)
     - **기사에는 저장하지 않는다**: 라벨을 바꾸면 이미 모은 기사에도 바로 적용되고, 수집 파이프라인·기사 삭제(#34 메모)와 얽히지 않음. 한계: 같은 기사를 두 소스가 가져오면 먼저 저장한 소스의 라벨만 따라간다(중복 판별이 전역)
-    - 규칙: 유니코드 공백을 하나로 줄이고 앞뒤를 지운 뒤 1~30자(코드 포인트, DB `varchar(30)`과 같은 단위), 소스당 10개(같은 이름을 하나로 친 뒤), 제어 문자 금지(NUL은 PostgreSQL이 받지 않아 400이 아니라 500이 됨). **대소문자 구분**("AI"와 "ai"는 다름. 화면에서 기존 이름을 고르게 해서 줄임)
+    - 규칙: 유니코드 공백을 하나로 줄이고 앞뒤를 지운 뒤 1~30자(코드 포인트, DB `varchar(30)`과 같은 단위), 소스당 10개(같은 이름을 하나로 친 뒤), 제어 문자 금지(공백 정리 뒤라 줄 바꿈·탭은 이미 공백). **대소문자 구분**("AI"와 "ai"는 다름. 화면에서 기존 이름을 고르게 해서 줄임)
     - 요청 검증(`@SourceLabelsFormat`)과 엔티티(`Source.changeLabels`)가 같은 `SourceLabels` 함수를 쓴다. 어기면 400(`errors`에 `labels`, 문제마다 한 번씩)
     - 오류 메시지에 입력한 라벨이 들어가므로 `MessageTemplates.literal`로 `{`·`}`·`$`·`\`를 이스케이프한다. 검증 메시지는 템플릿이라 그대로 두면 `{키}`가 메시지 번들 값으로 바뀐다(`${식}`은 기본 설정에선 그대로지만 설정에 따라 EL로 해석)
     - 등록 `labels`는 선택(생략 = 없음). PATCH `labels`는 **전체를 바꿈**(null = 그대로, `[]` = 모두 지움. `html`과 같은 이유). 응답 `labels`는 이름순, 없으면 `[]`
@@ -218,6 +219,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
     - 부분 일치라 형태소 분석 없이 조사가 붙은 말도 찾음("경제" → "경제가", "한국경제"). PostgreSQL 전문 검색(`tsvector`)은 한국어 분석기가 없어 쓰지 않음
     - 사용자가 넣은 `%`, `_`, `\`는 이스케이프해서 글자 그대로 찾음 (`escape '\'` 명시)
     - 최대 100자(공백을 하나로 줄인 뒤 문자 수), 단어 5개. 넘으면 400(`errors`에 `q`, `@SearchQueryFormat`). 비었거나 공백뿐이면 검색 안 함
+    - 나눈 단어에 제어 문자가 있으면 400(한도 초과와 다른 메시지). 탭·줄 바꿈은 공백이라 단어 구분자로 쓰임
     - 인덱스(V5, `pg_trgm` 확장): `title`, `summary`에 각각 GIN `gin_trgm_ops` (조건이 OR라 컬럼별 인덱스를 BitmapOr로 합쳐 씀). JPQL은 `ilike`를 써야 함 — `lower(..) like`는 인덱스를 못 씀
     - 한계: **2글자 이하 검색어는 trigram이 없어 인덱스를 못 쓰고 전체를 읽음** (20만 건에서 약 70ms, 3글자 이상은 1ms 미만). 개인 프로젝트 규모라 받아들이고, 느려지면 `pg_bigm`(2글자 단위, 공식 이미지에 없어 직접 빌드 필요)을 검토
     - 검색어를 바꾸면 커서는 처음부터(클라이언트가 `cursor` 없이 요청)
@@ -243,6 +245,9 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - record는 생성자로 값을 받으므로 타입 변환 실패가 하나라도 있으면 나머지 검증은 실행되지 않는다 (형식 오류가 먼저 보고됨)
   - 타입 변환 실패 메시지는 내부 클래스 이름이 섞여 있어 "형식이 올바르지 않습니다"로 바꿈 (`ApiExceptionHandler`)
 - 입력 검증: 요청 record에 Bean Validation(`@Valid`). 숫자/길이 제한은 엔티티 상수(`Source.MAX_NAME_LENGTH` 등)를 그대로 써서 엔티티/DB 규칙과 맞춤. 엔티티 검사는 마지막 방어선으로 유지
+  - **저장하거나 쿼리 인자로 쓰는 문자열 입력은 제어 문자를 검증으로 막는다** (판단은 `domain/ControlCharacters`). NUL은 PostgreSQL 문자열·jsonb가 받지 않아 DB까지 가면 400이 아니라 500(처리되지 않은 예외)이 된다. NUL 말고도 막는 이유: 이름·검색어·선택자에 들어갈 이유가 없고 화면에 보이지 않음. 줄 바꿈·탭 허용은 필드마다 정함(한 줄 값은 거부, 공백으로 나누는 값은 구분자, CSS 선택자는 허용). 새 문자열 입력을 만들면 함께 정한다
+    - 메시지는 "…에 제어 문자(보이지 않는 글자)를 쓸 수 없습니다"로 따로 둔다: 보이지 않는 글자라 "형식이 올바르지 않음" 같은 일반 문구로는 원인을 찾기 어렵다
+    - DB 오류(SQLState `22021`/`22P05`)를 400으로 바꾸는 처리기는 두지 않는다: 필드 없는 400은 어느 칸을 고칠지 알려 주지 못하고, 다른 DB 오류의 처리 경로까지 정해야 한다. 필드별 검증 + 실제 DB까지 가는 통합 테스트(`ControlCharacterInputIntegrationTest`)로 막는다
   - 기본 검증 메시지는 요청의 `Accept-Language`/서버 로케일을 따름 (직접 만든 제약은 한국어 메시지)
 - 테스트: HTTP 계약은 `@WebMvcTest` + `@MockitoBean` 서비스 + `MockMvcTester`, 규칙은 `@SpringBootTest` + Testcontainers 통합 테스트
 - 수동 테스트 요청 모음: `http/*.http` (IntelliJ Ultimate HTTP Client / VS Code REST Client)
@@ -281,8 +286,8 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
       - 루트: 단계를 잇는 `SourceCollector`, `CollectResult`, 저장 없이 단계를 거치는 선택자 미리보기 `HtmlPreviewService`
       - `dispatcher`: Dispatcher 단계 (`Dispatcher`, `SourceScheduleService`, `DispatchResult`)
   - `repository`: Spring Data JPA 리포지토리. 쿼리를 직접 조립해야 하면 조각 인터페이스 + `~Impl` 구현 (`ItemListQuery`/`ItemListQueryImpl`)
-  - `domain`: JPA 엔티티와 엔티티가 쓰는 값 record (`HtmlSelectors`, `CollectSettings`), 요청 검증과 엔티티가 함께 쓰는 규칙(`SourceLabels`)
-  - `dto`: 요청/응답 등 계층 간 전달 객체 (값 객체 `ItemCursor`, `SearchTerms` 포함). `dto/validation`: 직접 만든 검증 어노테이션(`@HttpUrl`, `@ItemCursorFormat`, `@SearchQueryFormat`, `@CssSelector`, `@TimeZoneId`, `@SourceLabelsFormat`, `@LabelFormat`, 클래스 수준 `@HtmlSelectorsMatchType`. 입력이 섞인 메시지는 `MessageTemplates.literal`)
+  - `domain`: JPA 엔티티와 엔티티가 쓰는 값 record (`HtmlSelectors`, `CollectSettings`), 요청 검증과 엔티티가 함께 쓰는 규칙(`SourceLabels`, 제어 문자 `ControlCharacters`)
+  - `dto`: 요청/응답 등 계층 간 전달 객체 (값 객체 `ItemCursor`, `SearchTerms` 포함). `dto/validation`: 직접 만든 검증 어노테이션(`@HttpUrl`, `@ItemCursorFormat`, `@SearchQueryFormat`, `@CssSelector`, `@TimeZoneId`, `@SourceLabelsFormat`, `@LabelFormat`, `@NoControlCharacters`, 클래스 수준 `@HtmlSelectorsMatchType`. 입력이 섞인 메시지는 `MessageTemplates.literal`)
   - `config`: 설정 클래스. 설정값은 `@ConfigurationProperties` record로 두고 `@ConfigurationPropertiesScan`이 등록
 - 마이그레이션: `src/main/resources/db/migration/V{번호}__{설명}.sql`
 - 문서: `docs/worklog.md`(작업 기록과 배운 점. 백엔드/프론트엔드 절을 각 세션이 따로 고침)
