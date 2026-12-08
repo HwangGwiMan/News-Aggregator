@@ -13,7 +13,11 @@
     "lint": "run-s \"lint:*\"",
     "lint:oxlint": "oxlint . --fix",
     "lint:eslint": "eslint . --fix --cache",
-    "format": "prettier --write --experimental-cli src/"
+    "format": "prettier --write --experimental-cli src/",
+    "check:format": "prettier --check --experimental-cli src/",
+    "check:lint": "run-s check-lint:oxlint check-lint:eslint",
+    "check-lint:oxlint": "oxlint .",
+    "check-lint:eslint": "eslint ."
   },
   "dependencies": {
     "vue": "^3.5.42",
