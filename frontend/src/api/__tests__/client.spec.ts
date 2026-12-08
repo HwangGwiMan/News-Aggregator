@@ -1,9 +1,30 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, NetworkError, describeError, getJson, isAbortError, sendJson } from '../client'
-import { jsonResponse, problemResponse } from '@/__tests__/support'
+import {
+  ApiError,
+  NetworkError,
+  describeError,
+  getJson,
+  isAbortError,
+  readCsrfToken,
+  readRetryAfter,
+  sendJson,
+  setUnauthorizedHandler,
+} from '../client'
+import { jsonResponse, noContentResponse, problemResponse } from '@/__tests__/support'
+
+function setCookie(name: string, value: string) {
+  document.cookie = `${name}=${value}; path=/`
+}
+
+function clearCookie(name: string) {
+  document.cookie = `${name}=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT`
+}
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  setUnauthorizedHandler(null)
+  clearCookie('XSRF-TOKEN')
+  clearCookie('OTHER')
 })
 
 function stubFetch(impl: (url: string, init?: RequestInit) => Promise<Response>) {
@@ -180,5 +201,143 @@ describe('sendJson', () => {
       throw new TypeError('Failed to fetch')
     })
     await expect(sendJson('PATCH', '/api/sources/1', {})).rejects.toBeInstanceOf(NetworkError)
+  })
+})
+
+describe('CSRF 토큰', () => {
+  it('바꾸는 요청에 XSRF-TOKEN 쿠키 값을 X-XSRF-TOKEN 헤더로 보낸다', async () => {
+    setCookie('OTHER', 'x')
+    setCookie('XSRF-TOKEN', 'token-1')
+    const fetch = stubFetch(async () => jsonResponse({ id: 1 }))
+
+    await sendJson('PATCH', '/api/sources/1', { enabled: false })
+
+    expect(new Headers(fetch.mock.calls[0]![1]?.headers).get('X-XSRF-TOKEN')).toBe('token-1')
+  })
+
+  it('토큰을 저장해 두지 않고 요청마다 쿠키에서 읽는다 (로그인하면 서버가 토큰을 바꾼다)', async () => {
+    const fetch = stubFetch(async () => noContentResponse())
+
+    setCookie('XSRF-TOKEN', 'before-login')
+    await sendJson('POST', '/api/auth/login', { username: 'a', password: 'b' })
+    setCookie('XSRF-TOKEN', 'after-login')
+    await sendJson('POST', '/api/auth/logout')
+
+    const sent = fetch.mock.calls.map(([, init]) => new Headers(init?.headers).get('X-XSRF-TOKEN'))
+    expect(sent).toEqual(['before-login', 'after-login'])
+  })
+
+  it('GET에는 보내지 않는다', async () => {
+    setCookie('XSRF-TOKEN', 'token-1')
+    const fetch = stubFetch(async () => jsonResponse([]))
+
+    await getJson('/api/sources')
+
+    expect(new Headers(fetch.mock.calls[0]![1]?.headers).has('X-XSRF-TOKEN')).toBe(false)
+  })
+
+  it('쿠키가 없으면 헤더 없이 보낸다', async () => {
+    const fetch = stubFetch(async () => jsonResponse({ id: 1 }))
+
+    await sendJson('POST', '/api/sources/1/fetch-now')
+
+    expect(new Headers(fetch.mock.calls[0]![1]?.headers).has('X-XSRF-TOKEN')).toBe(false)
+  })
+
+  it('쿠키 값의 퍼센트 인코딩을 푼다', () => {
+    setCookie('XSRF-TOKEN', 'a%2Fb')
+    expect(readCsrfToken()).toBe('a/b')
+  })
+
+  it('403을 받았는데 그 응답으로 새 토큰 쿠키가 생겼으면 새 토큰으로 한 번 다시 보낸다', async () => {
+    // 서버는 CSRF 검사에서 거절한 응답에도 토큰 쿠키가 없으면 새로 내려 준다
+    const fetch = stubFetch(async (_url, init) => {
+      if (!new Headers(init?.headers).has('X-XSRF-TOKEN')) {
+        setCookie('XSRF-TOKEN', 'issued-by-403')
+        return problemResponse(403, 'CSRF 토큰이 없거나 맞지 않습니다')
+      }
+      return noContentResponse()
+    })
+
+    await expect(
+      sendJson('POST', '/api/auth/login', { username: 'a', password: 'b' }),
+    ).resolves.toBeUndefined()
+
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(new Headers(fetch.mock.calls[1]![1]?.headers).get('X-XSRF-TOKEN')).toBe('issued-by-403')
+    expect(fetch.mock.calls[1]![1]?.body).toBe('{"username":"a","password":"b"}')
+  })
+
+  it('토큰이 그대로인 403은 다시 보내지 않는다', async () => {
+    setCookie('XSRF-TOKEN', 'same')
+    const fetch = stubFetch(async () => problemResponse(403, '거절'))
+
+    const error = await sendJson('POST', '/api/sources', {}).catch((e: unknown) => e)
+
+    expect((error as ApiError).status).toBe(403)
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('본문 없는 응답과 401', () => {
+  it('204면 본문을 읽지 않고 undefined를 돌려준다', async () => {
+    stubFetch(async () => noContentResponse())
+
+    await expect(sendJson('POST', '/api/auth/logout')).resolves.toBeUndefined()
+  })
+
+  it('401이면 등록한 처리를 부르고 ApiError(401)로 끝난다', async () => {
+    const handler = vi.fn<() => void>()
+    setUnauthorizedHandler(handler)
+    stubFetch(async () => problemResponse(401, '로그인이 필요합니다'))
+
+    const error = await getJson('/api/items').catch((e: unknown) => e)
+
+    expect(handler).toHaveBeenCalledTimes(1)
+    expect(error).toMatchObject({ status: 401, message: '로그인이 필요합니다' })
+  })
+
+  it('ignoreUnauthorized면 401이어도 부르지 않는다 (비밀번호 틀림, 로그인 확인)', async () => {
+    const handler = vi.fn<() => void>()
+    setUnauthorizedHandler(handler)
+    stubFetch(async () => problemResponse(401, '아이디 또는 비밀번호가 맞지 않습니다'))
+
+    await sendJson('POST', '/api/auth/login', {}, undefined, { ignoreUnauthorized: true }).catch(
+      () => {},
+    )
+    await getJson('/api/auth/me', {}, undefined, { ignoreUnauthorized: true }).catch(() => {})
+
+    expect(handler).not.toHaveBeenCalled()
+  })
+
+  it('401이 아닌 오류에는 부르지 않는다', async () => {
+    const handler = vi.fn<() => void>()
+    setUnauthorizedHandler(handler)
+    stubFetch(async () => problemResponse(403, '거절'))
+
+    await getJson('/api/items').catch(() => {})
+
+    expect(handler).not.toHaveBeenCalled()
+  })
+})
+
+describe('Retry-After', () => {
+  it('429의 Retry-After(초)를 ApiError에 담는다', async () => {
+    stubFetch(async () => {
+      const response = problemResponse(429, '로그인 시도가 너무 많습니다')
+      response.headers.set('Retry-After', '840')
+      return response
+    })
+
+    const error = await sendJson('POST', '/api/auth/login', {}).catch((e: unknown) => e)
+
+    expect(error).toMatchObject({ status: 429, retryAfterSeconds: 840 })
+  })
+
+  it('없거나 초가 아니면 null (날짜 형식은 우리 서버가 쓰지 않는다)', () => {
+    expect(readRetryAfter(null)).toBeNull()
+    expect(readRetryAfter('Wed, 21 Oct 2026 07:28:00 GMT')).toBeNull()
+    expect(readRetryAfter('-1')).toBeNull()
+    expect(readRetryAfter(' 30 ')).toBe(30)
   })
 })

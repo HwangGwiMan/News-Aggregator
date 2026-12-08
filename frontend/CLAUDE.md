@@ -18,13 +18,13 @@
 - 테스트: Vitest + Vue Test Utils (jsdom)
 - 코드 검사: ESLint + Prettier (`create-vue` 기본 설정)
 - 라우터: Vue Router (`createWebHistory`, 주소에 `#`이 없는 방식). 화면이 기사 목록과 소스 관리 둘이 되어 도입
-  - 이 방식은 `/sources`를 새로 고치면 서버가 그 경로로 `index.html`을 돌려줘야 한다(SPA fallback). 개발 서버(Vite)는 자동으로 하고, 배포 때는 따로 설정해야 한다 ("나중에 정할 것" 참고)
+  - 이 방식은 `/sources`를 새로 고치면 서버가 그 경로로 `index.html`을 돌려줘야 한다(SPA fallback). 개발 서버(Vite)는 자동으로 하고, 배포 이미지에서는 Spring이 한다(루트 `CLAUDE.md` "배포", `SpaResourceConfig`)
   - vue-router 5가 선택 의존성으로 적어 둔 `pinia`/`@pinia/colada`는 설치하지 않는다 (쓰지 않음)
 - 패키지 관리: npm. `package-lock.json`을 커밋하고, 설치는 `npm ci`로 해서 모두 같은 버전을 쓴다
 - Node.js: LTS 권장 (지금 26). 최소 버전은 `package.json`의 `engines` (`create-vue` 기본값)
   - npm 10.9(Node 22 기본)에서는 lockfile 없이 처음 설치할 때 npm 자체 오류(`Cannot read properties of null (reading 'edgesOut')`)가 난 적이 있다. lockfile이 있는 `npm ci`는 문제없다. 의존성을 추가·갱신할 때는 npm 11 이상을 쓴다
 - 처음에는 넣지 않는 것 (필요해지면 그때 결정):
-  - Pinia: 여러 컴포넌트가 함께 쓰는 상태가 아직 없다. 컴포저블(`useXxx`)로 충분
+  - Pinia: 여러 화면이 함께 쓰는 상태는 로그인 상태 하나뿐이라 모듈 변수(`composables/auth.ts`, `flash.ts`와 같은 방식)로 충분. 그 밖은 컴포저블(`useXxx`)
   - axios: `fetch`로 충분하다. 공통 처리는 `src/api/client.ts` 한 곳에 둔다
   - UI 라이브러리/CSS 프레임워크: 화면이 작아서 컴포넌트별 `<style scoped>`로 시작
 
@@ -57,6 +57,20 @@
   - 목록에 없는 소스가 선택돼 있으면(주소로 들어온 없는 id) "소스 #id"로 보여 준다. 선택이 말없이 "전체"로 바뀌어 보이지 않게
 - 상태를 바꾸는 요청은 `client.ts`의 `sendJson(method, path, body?)`. 오류 처리는 `getJson`과 같다(공통 `request`)
   - 본문이 있을 때만 `Content-Type: application/json`을 붙인다 (`fetch-now`처럼 본문 없는 POST에는 붙이지 않음)
+  - CSRF 토큰을 붙인다 (아래 "로그인과 CSRF"). 응답이 `204`면 본문을 읽지 않고 `undefined`
+- 로그인과 CSRF (#62, API 계약은 루트 `CLAUDE.md` "API 인증"): 쓰는 사람은 한 명, 세션 쿠키 로그인
+  - 로그인 안 하면 로그인·로그아웃 말고 모든 API가 `401`. 화면 파일은 로그인 없이 받으므로 로그인 화면은 앱 안에 있다
+  - 로그인 상태(`composables/auth.ts`): 확인 전(`unknown`) / 로그인함(`authenticated`, 아이디) / 로그인 안 함(`anonymous`)
+    - `ensureAuthChecked()`가 처음 한 번 `GET /api/auth/me`로 확인한다. 동시에 불러도 요청은 하나. 401이 아닌 이유로 실패하면(서버 꺼짐) `unknown`으로 두고 다음 화면 이동 때 다시 묻는다. 그동안 화면은 열리고 각 화면이 자기 오류("서버에 연결할 수 없음, 다시 시도")를 보여 준다
+    - 아이디는 `me`가 주는 값(서버 설정에 적은 그대로)을 보여 준다. 로그인은 대소문자를 구분하지 않아 입력값과 다를 수 있다
+  - **CSRF**: 바꾸는 요청(`sendJson`, 로그인·로그아웃 포함)에 `XSRF-TOKEN` 쿠키 값을 `X-XSRF-TOKEN` 헤더로. 로그인·로그아웃하면 서버가 토큰을 바꾸므로 **저장하지 않고 요청마다 쿠키에서 읽는다**(`readCsrfToken`)
+    - 쿠키는 어느 API 응답에서든 없으면 내려온다. 앱은 시작할 때 `me`를 부르므로 보통은 이미 있다
+    - `403`인데 그 응답으로 토큰 쿠키가 새로 생겼으면(보낸 값과 다름) **한 번만** 새 토큰으로 다시 보낸다. 앱을 열 때 서버가 꺼져 있어 쿠키 없이 로그인하는 경우 등. 서버는 CSRF를 먼저 확인하고 거절하므로 첫 요청은 처리되지 않았다(두 번 처리될 걱정 없음). 토큰이 그대로인 403은 다시 보내지 않는다
+  - **401이면 로그인 화면으로**: `client.ts`는 401을 받으면 등록된 처리(`setUnauthorizedHandler`)를 부르고 `ApiError(401)`로 끝난다. 처리는 라우터가 등록한다(client가 라우터를 몰라도 되게)
+    - `ignoreUnauthorized`로 빼는 요청: 로그인(401 = 비밀번호 틀림), 로그인 확인 `me`(401 = 아직 로그인 안 함, 부르는 쪽이 판단)
+  - 로그인 `POST /api/auth/login` `{username, password}` → `204`. `400`(빈 값, `errors`), `401`(틀림, 어느 쪽인지 알리지 않음), `429` + `Retry-After`(초, `ApiError.retryAfterSeconds`). 비밀번호 확인에 1초 남짓 걸린다(bcrypt)
+  - 로그아웃 `POST /api/auth/logout` → `204`(로그인 안 했어도)
+  - 세션은 7일 동안 안 쓰면 끝나고, 서버를 다시 시작해도 끝난다(서버 메모리). 쓰던 화면에서 401을 받으면 로그인 화면으로 가므로 **폼에 쓰던 내용은 사라진다** (드문 일이라 받아들임. 필요해지면 화면을 떠나지 않는 로그인 창을 검토)
 - 소스 등록(`POST /api/sources`, 201)과 하나 조회(`GET /api/sources/{id}`, 없으면 404)
   - URL 중복은 **409**이고 `errors` 없이 `detail`("이미 등록된 URL: …")만 온다 → 화면은 URL 칸에 보여 준다
   - 이름·URL은 화면에서 앞뒤 공백을 지우고 보낸다. 서버의 URL 검증(`@HttpUrl`)은 공백을 지우기 전에 돌아서 `" https://..."`를 400으로 거절한다
@@ -86,6 +100,10 @@
   - 한도를 넘은 검색어는 주소에 그대로 두고(사용자가 고칠 수 있게) 요청하지 않는다. 보내면 400이고 "다시 시도"해도 계속 실패하기 때문
   - 주소 정리(잘못된 `sourceId`, 검색어)는 한 번의 `replace`로 한다. 따로 하면 둘 다 같은 옛 주소에서 시작해 한쪽 수정이 덮인다
 - 소스 관리의 소스 이름은 그 소스의 기사 목록(`/?sourceId=id`)으로 가는 링크다
+- `/login`: 로그인 (`LoginView`, `meta.public` = 로그인 없이 여는 화면). 돌아갈 주소는 `?redirect=` (첫 화면 `/`이면 붙이지 않음)
+  - 화면을 옮기기 전(`router.beforeEach`) 로그인을 확인한다. 로그인 안 했으면 `/login?redirect=가려던 주소`로, 로그인했는데 `/login`에 오면 돌아갈 곳으로
+  - 쓰는 중에 API가 401을 주면(세션이 끝남) `replace`로 `/login?redirect=지금 주소`. 로그인하면 다시 `replace`로 돌아간다 → 뒤로 가기 기록에 로그인 화면이 남지 않는다
+  - `redirect`는 앱 안의 주소만 받는다(`utils/redirect.ts`의 `safeRedirect`): `/`로 시작하고 `//`가 아니며 역슬래시·제어 문자가 없고 로그인 화면 자신이 아닌 것. 아니면 `/`. 주소창에서 누구나 바꿀 수 있는 값이라 그대로 쓰면 다른 사이트로 보내는 링크(열린 리다이렉트)가 된다
 
 ## 화면 규칙
 - 보안
@@ -109,6 +127,12 @@
 - 색은 `assets/main.css`의 CSS 변수로만 쓴다. 다크 모드(`prefers-color-scheme`)는 변수 값만 바꾼다
 - 로딩 중, 빈 목록, 오류 상태를 각각 보여 준다. 오류가 나면 다시 시도할 수 있게 한다
 - 상단 메뉴(`App.vue`)는 `RouterLink`. 지금 화면은 vue-router가 붙이는 `aria-current="page"`로 표시한다 (스크린 리더도 같은 정보를 읽음)
+  - 로그인하면 메뉴 옆에 아이디와 "로그아웃" 버튼. 로그인 화면에서는 메뉴를 숨긴다(눌러 봐야 로그인 화면으로 온다)
+  - 로그아웃은 서버가 `204`를 준 뒤에만 로그인 화면으로 간다. 실패하면 세션이 그대로이므로 화면을 두고 메뉴 아래 `role="alert"`로 알린다
+- 로그인 화면 (`LoginView`)
+  - 아이디·비밀번호 `required`, `maxlength=200`(서버와 같음), `autocomplete="username"`/`"current-password"`(비밀번호 관리자가 채우게). 들어오면 아이디 칸에 포커스. 비밀번호는 앞뒤 공백을 지우지 않는다(비밀번호의 일부일 수 있다)
+  - 보내는 동안 버튼을 막고 "로그인 중…" (비밀번호 확인이 1초 남짓)
+  - 오류: `400`은 칸 아래(첫 칸으로 포커스), `401`은 폼 위 `role="alert"` + 비밀번호 칸을 비우고 그리로 포커스, `429`는 `Retry-After`로 "약 n분 뒤에 다시 시도하세요"(`utils/formatWait.ts`, 분은 올림), 그 밖은 `describeError`
 - 소스 상태 (`utils/sourceStatus.ts`, 위에서부터 먼저 맞는 것): 꺼짐(`enabled=false`) → 실패 중 n회 연속(`consecutiveFailures>0`) → 수집 대기(`lastFetchedAt=null`) → 정상
   - 마지막 오류(`lastError`)는 값이 있을 때만 보여 준다 (수집에 성공하면 서버가 지운다). 수집 주기는 "1시간 30분"처럼 (`utils/formatInterval.ts`)
 - 다음 수집: 꺼져 있으면 "꺼져 있음", 켜져 있고 시각이 이미 지났으면 "곧 수집 (1분 안)"(`isFetchDue`), 아니면 시각
@@ -157,12 +181,12 @@ frontend/
 └── src/
     ├── main.ts, App.vue          # App: 상단 메뉴 + RouterView
     ├── router/index.ts           # routes, createAppRouter(history) (테스트는 메모리 history로 만든다)
-    ├── views/                    # 주소 하나 = 화면 하나: ItemsView, SourcesView, SourceFormView(등록/수정), NotFoundView
+    ├── views/                    # 주소 하나 = 화면 하나: ItemsView, SourcesView, SourceFormView(등록/수정), LoginView, NotFoundView
     ├── assets/main.css           # 색 변수, 기본 글꼴
-    ├── api/                      # client.ts(getJson, ApiError, NetworkError), items.ts, sources.ts, types.ts
+    ├── api/                      # client.ts(getJson, sendJson, ApiError, NetworkError, CSRF, 401 처리), auth.ts, items.ts, sources.ts, types.ts
     ├── components/               # ItemList.vue(상태별 화면), ItemCard.vue(기사 하나), HighlightedText.vue(검색어 강조), SearchBox.vue, SourceFilter.vue, SourceCard.vue(소스 하나), SourceForm.vue(등록/수정 폼)
-    ├── composables/              # useItems.ts(기사 목록, 페이지, 요청 취소), useSources.ts(소스 목록), useSourceActions.ts(행별 켜기/끄기·지금 수집), flash.ts(다음 화면에 한 번 보여 줄 안내)
-    ├── utils/                    # formatTime, formatInterval, sourceStatus, sourceForm(폼 값·PATCH 계산·오류 나누기), htmlSelectors(선택자 칸 정의·정리·비교), searchQuery(검색어 나누기·한도), highlight(강조 조각), query, url (순수 함수)
+    ├── composables/              # useItems.ts(기사 목록, 페이지, 요청 취소), useSources.ts(소스 목록), useSourceActions.ts(행별 켜기/끄기·지금 수집), flash.ts(다음 화면에 한 번 보여 줄 안내), auth.ts(로그인 상태)
+    ├── utils/                    # formatTime, formatInterval, sourceStatus, sourceForm(폼 값·PATCH 계산·오류 나누기), htmlSelectors(선택자 칸 정의·정리·비교), searchQuery(검색어 나누기·한도), highlight(강조 조각), query, url, redirect(로그인 뒤 돌아갈 주소), formatWait (순수 함수)
     └── __tests__/                # App.spec.ts(메뉴 이동), support.ts(테스트 도우미: 가짜 fetch·서버, 예시 데이터, mountApp)
 ```
 - 테스트 파일은 대상 폴더의 `__tests__/`에 둔다 (`components/__tests__/ItemCard.spec.ts`)
@@ -177,12 +201,16 @@ frontend/
 - 현재 시각에 따라 표시가 바뀌는 테스트는 `vi.useFakeTimers({ now, toFake: ['Date'] })`로 `Date`만 고정한다 (타이머까지 바꾸면 `flushPromises` 등이 멈출 수 있다)
 - `<select>`에서 `:value="null"` 옵션은 `value` 속성이 없어서 `setValue('')`로 고를 수 없다. 테스트에서는 `selectedIndex`를 바꾸고 `change`를 보낸다
 - 화면(`views/`)과 주소 동작은 `support.ts`의 `mountApp(path)`로 실제 라우터(메모리 history)와 App 전체를 띄워 확인한다. 라우터를 가짜로 바꾸지 않는다
+  - 기본은 `tester`로 로그인한 상태에서 시작한다(로그인 확인 요청 없음). 로그인 흐름은 `loggedInAs: null`로 "확인 전"에서 시작해 가짜 서버가 `GET /api/auth/me`에 답하게 한다
+  - 포커스를 확인하려면 `attachToDocument: true`(문서에 붙임)로 띄우고 테스트 끝에 `unmount`
+  - 화면을 옮기기 전 확인(`beforeEach`)은 비동기라, 첫 요청은 `router.push` 뒤에 나간다. `controllableFetch`로 첫 요청에 답하려면 먼저 `flushPromises()`
   - 링크만 그리는 작은 컴포넌트(`SourceCard`)는 `RouterLinkStub`으로 충분하다
 - 보안 규칙도 테스트로 남긴다: `<script>`가 든 제목이 글자 그대로 보이는지, 링크에 `rel="noopener noreferrer"`가 있는지
 
 ## 실행 방법
 - 처음 한 번: `cd frontend` → `npm ci`
 - 개발 서버: 백엔드를 먼저 띄운 뒤(`docker compose up -d`, `gradlew.bat bootRun`) `npm run dev`
+  - 로그인: 아이디 `dev`, 비밀번호 `dev-password` (`bootRun` 계정, 루트 `build.gradle.kts`). http의 localhost(Vite 프록시)에서도 로그인된다. 백엔드를 다시 시작하면 다시 로그인
   - 기사가 없으면 루트 `http/sources.http`로 소스를 등록하면 1분 안에 수집된다
 - 검사 (커밋 전, 이 순서로):
   1. `npm run format`: Prettier로 서식 정리 (파일을 고친다)
@@ -205,11 +233,7 @@ frontend/
   - 소스 등록/수정 폼 (RSS 등록, 공통 칸 수정)
   - HTML 소스 선택자 설정 (#19 API): 등록·수정 폼의 선택자 칸, 소스 카드의 선택자 표시
   - 기사 검색 (#17 API): 검색어를 주소(`?q=`)에 유지, 소스 필터와 함께, 보내기 전 한도 확인, 검색어 강조
-- 다음 작업 후보 (미정):
-  - 선택자 미리보기: 백엔드가 "선택자 미리보기 API"를 후보로 두고 있다. 생기면 폼에서 "이 선택자로 무엇이 뽑히는지" 보여 줄 수 있다
-  - 검색 결과 개수: API에 없다. keyset 방식이라 개수를 세려면 쿼리가 하나 더 든다. 필요해지면 백엔드 세션에 요청
-- 나중에 정할 것:
-  - 배포 방식: Spring 정적 리소스로 넣어 jar 하나로 배포 vs 따로 배포 (`./gradlew build`에 프론트 빌드를 묶을지도 이때 결정. 정해지면 백엔드 세션에 요청)
-    - 어느 쪽이든 `createWebHistory` 때문에 `/api`가 아닌 알 수 없는 경로는 `index.html`로 돌려주는 설정이 필요하다 (SPA fallback)
-  - API 인증: 지금 API에는 인증이 없어 소스 등록·수정을 누구나 할 수 있다. 공개 배포 전에 백엔드와 함께 정한다
-  - 한글 도메인 소스 URL(`https://한글.kr/rss`): 서버 URL 검증이 Java `URI`라 `getHost()`가 null이 되어 거부할 가능성이 있다 (코드로만 추정, 실행해 보지 않음). 필요해지면 확인 후 백엔드 세션에 요청
+  - 로그인 (#62): 로그인 화면, 401이면 로그인으로(돌아올 주소 유지), CSRF 헤더, 로그아웃
+- 배포: 화면은 백엔드 이미지 하나에 함께 들어간다(Dockerfile 다단계 빌드에서 `npm ci` + `npm run build`, Node `lts`). 화면 빌드에 필요한 Node 버전이 바뀌면 `Dockerfile`도 확인 (루트 `CLAUDE.md` "배포")
+- 다음 작업은 GitHub Issues (라벨 `frontend`): #26 선택자 미리보기 화면, #54 소스 라벨 화면, #30 서식·린트 검사 스크립트, #31 탭 제목·포커스, #36 한글 도메인 표시, #32 새 기사 알림, #33 Playwright
+  - 검색 결과 개수는 API에 없다. keyset 방식이라 개수를 세려면 쿼리가 하나 더 든다. 필요해지면 백엔드 세션에 요청
