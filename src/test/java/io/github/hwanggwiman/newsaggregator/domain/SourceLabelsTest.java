@@ -65,7 +65,7 @@ class SourceLabelsTest {
     @ValueSource(strings = {"경\u0000제", "경\u0007제", "\u001B[31m"})
     void controlCharactersAreRejected(String label) {
         // NUL은 PostgreSQL이 받지 않아 검사하지 않으면 500이 된다.
-        assertThat(SourceLabels.problemOf(SourceLabels.normalize(label))).isEqualTo("라벨에 제어 문자를 쓸 수 없습니다");
+        assertThat(SourceLabels.problemOf(SourceLabels.normalize(label))).isEqualTo("라벨에 제어 문자(보이지 않는 글자)를 쓸 수 없습니다");
     }
 
     @Test

@@ -45,10 +45,14 @@ public record HtmlSelectors(
     }
 
     /**
-     * jsoup이 해석할 수 있는 CSS 선택자인지. 요청 검증(dto.validation.CssSelector)도 이 메서드를 써서
+     * jsoup이 해석할 수 있고 제어 문자(CSS 공백인 줄 바꿈·탭 제외)가 없는 CSS 선택자인지. 요청 검증(dto.validation.CssSelector)도 이 메서드를 써서
      * API 입력 검사와 엔티티 검사, 실제 수집이 같은 규칙(jsoup 파서)을 따르게 한다.
      */
     public static boolean isValidSelector(String value) {
+        if (ControlCharacters.containsExceptCssWhitespace(value)) {
+            // jsoup은 속성 값 안의 NUL(a[title=x\u0000])을 문법 오류로 보지 않지만, jsonb가 받지 않아 저장할 때 500이 된다
+            return false;
+        }
         try {
             QueryParser.parse(value);
             return true;

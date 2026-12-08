@@ -28,12 +28,6 @@ public final class SourceLabels {
      */
     private static final Pattern WHITESPACE = Pattern.compile("\\p{IsWhite_Space}+");
 
-    /**
-     * 제어 문자(\u0000 등). PostgreSQL 문자열은 NUL을 받지 않아 그대로 두면 400이 아니라 500이 된다.
-     * 줄 바꿈·탭은 공백 정리에서 이미 사라지므로 여기 걸리는 것은 그 밖의 제어 문자뿐이다.
-     */
-    private static final Pattern CONTROL = Pattern.compile("\\p{Cc}");
-
     private SourceLabels() {
     }
 
@@ -50,8 +44,9 @@ public final class SourceLabels {
         if (normalized == null || normalized.isEmpty()) {
             return "빈 라벨은 쓸 수 없습니다";
         }
-        if (CONTROL.matcher(normalized).find()) {
-            return "라벨에 제어 문자를 쓸 수 없습니다";
+        // 줄 바꿈·탭은 공백 정리에서 이미 사라지므로 여기 걸리는 것은 그 밖의 제어 문자뿐이다 (규칙은 ControlCharacters)
+        if (ControlCharacters.containsAny(normalized)) {
+            return "라벨에 제어 문자(보이지 않는 글자)를 쓸 수 없습니다";
         }
         if (normalized.codePointCount(0, normalized.length()) > MAX_LENGTH) {
             return "라벨은 " + MAX_LENGTH + "자까지 쓸 수 있습니다: " + normalized;
