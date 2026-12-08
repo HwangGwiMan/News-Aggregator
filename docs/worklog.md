@@ -78,7 +78,7 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 | #70 | CI image job: 배포 이미지를 빌드하고 운영 compose 그대로 띄워 smoke test (#64). `up --wait`로 healthy까지 기다리고, 화면 파일·로그인(compose의 `AUTH_*` → Spring)·DB 연결을 실제 요청으로 확인. 레이어 캐시는 쓰지 않음(Gradle 단계는 어차피 다시 돎) |
 | #72 | 의존성·기반 이미지 업데이트 (#71): 서버 갱신 스크립트 `deploy/update.sh`(백업 → `build --pull` → `pull` → `up --wait` → 옛 이미지 정리), Dependabot 버전 업데이트(gradle·npm·actions, 한 달에 한 번, 마이너·패치는 묶음). docker 생태계는 움직이는 태그라 넣지 않고 스크립트가 받음 |
 | #79 | 프론트엔드 의존성 정리 (#78): 고칠 수 없는 개발 의존성 취약점 알림(glob·minimatch, 상위가 메이저 범위로 묶음)은 알림을 끄지 않고 위험 수용으로 닫기로(끄면 백엔드 알림도 꺼짐). Node 타입·`@tsconfig/nodeNN`은 권장 LTS(26)에 맞춤 |
-| (#30) | CI 프론트엔드 서식·린트 검사: 파일을 고치지 않는 `check:format`(`prettier --check`), `check:lint`(`oxlint .` → `eslint .`)를 frontend job의 테스트 앞에. 스크립트와 워크플로를 한 PR로(따로 하면 한쪽만 있는 상태가 생김). 일부러 서식·oxlint·ESLint 오류를 넣어 각각 실패하는 것을 확인 |
+| #81 | CI 프론트엔드 서식·린트 검사 (#30): 파일을 고치지 않는 `check:format`(`prettier --check`), `check:lint`(`oxlint .` → `eslint .`)를 frontend job의 테스트 앞에. 스크립트와 워크플로를 한 PR로(따로 하면 한쪽만 있는 상태가 생김). 일부러 서식·oxlint·ESLint 오류를 넣어 각각 실패하는 것을 확인 |
 
 ## 배운 점·함정
 
