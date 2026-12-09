@@ -1,5 +1,6 @@
 package io.github.hwanggwiman.newsaggregator.controller;
 
+import io.github.hwanggwiman.newsaggregator.service.ItemNotFoundException;
 import io.github.hwanggwiman.newsaggregator.service.auth.LoginRateLimitedException;
 import io.github.hwanggwiman.newsaggregator.service.collector.adapter.AdapterException;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchException;
@@ -82,8 +83,8 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
                 .body(body);
     }
 
-    @ExceptionHandler(SourceNotFoundException.class)
-    public ProblemDetail handleNotFound(SourceNotFoundException e) {
+    @ExceptionHandler({SourceNotFoundException.class, ItemNotFoundException.class})
+    public ProblemDetail handleNotFound(RuntimeException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
     }
 

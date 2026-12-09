@@ -26,6 +26,18 @@ GET {{host}}/api/items?label=경제
 ### 라벨 + 검색 (조건끼리는 AND)
 GET {{host}}/api/items?label=경제&q=금리
 
+### 즐겨찾기한 기사만 (다른 조건과 AND. false나 빈 값은 조건 없음)
+GET {{host}}/api/items?bookmarked=true
+
+### 즐겨찾기 추가: 이미 즐겨찾기여도 204, 없는 기사는 404 (기사 id는 목록 응답의 id)
+# 바꾸는 요청이라 X-XSRF-TOKEN 헤더가 필요하다 ({{xsrf}}는 auth.http에서 정해진다)
+PUT {{host}}/api/items/1/bookmark
+X-XSRF-TOKEN: {{xsrf}}
+
+### 즐겨찾기 해제: 즐겨찾기가 아니어도 204, 없는 기사는 404
+DELETE {{host}}/api/items/1/bookmark
+X-XSRF-TOKEN: {{xsrf}}
+
 ### 검색: 공백으로 나눈 단어가 모두 제목이나 요약에 들어 있는 기사 (부분 일치, 대소문자 무시)
 GET {{host}}/api/items?q=경제 성장
 
