@@ -343,6 +343,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - Testcontainers가 러너의 Docker로 PostgreSQL을 직접 띄운다. 로컬과 같은 경로로 테스트하려고 `services:`를 쓰지 않음
 - **frontend** job (`frontend/`): Node `lts/*`(`frontend/CLAUDE.md`의 LTS 권장과 맞춤) → `npm ci` → `npm run check:format` → `npm run check:lint` → `npm run test:unit -- --run` → `npm run build`(타입 검사 포함)
   - 서식·린트는 파일을 고치지 않고 틀리면 실패하는 `check:*` 스크립트를 쓴다(`format`/`lint`는 파일을 고치므로 CI에서는 통과해 버린다). 몇 초면 끝나 테스트보다 먼저 돌린다. 스크립트 정의는 `frontend/CLAUDE.md` "실행 방법"
+- **e2e** job (`frontend/`, #33): 실제 브라우저(Playwright, Chromium) 테스트. `npm ci` → `npx playwright install --with-deps chromium` → `npm run test:e2e`. 백엔드 없이 가짜 API로 빌드한 화면을 확인한다(이유와 기준은 `frontend/CLAUDE.md` "테스트"). frontend job과 나란히 돌아 CI 전체 시간을 늘리지 않는다. 실패하면 보고서·스크린샷을 artifact `e2e-report`로 올림(7일)
 - **image** job: 배포 이미지를 빌드하고 운영 compose(`deploy/compose.yaml`)를 **그대로** 띄워 요청해 본다. 레지스트리에는 올리지 않는다(배포는 서버에서 빌드)
   - 이유: 테스트가 모두 통과해도 이미지가 뜨지 않는 경우(`Dockerfile`·`.dockerignore`·compose 실수, 환경변수 이름 오타, 화면 파일 누락)는 지금까지 첫 배포 날 서버에서야 드러났다. 두 세션이 모두 이미지에 들어가는 파일을 고친다
   - 순서: 테스트용 `deploy/.env`를 만듦(계정 `ci`, 해시는 테스트 계정과 같은 `test-password`) → `docker compose config --quiet` → `build` → `up -d --wait`(app·backup이 healthy가 될 때까지, 시작하지 못하면 실패) → `.github/scripts/image-smoke-test.sh`. 실패하면 compose 상태와 로그를 출력
