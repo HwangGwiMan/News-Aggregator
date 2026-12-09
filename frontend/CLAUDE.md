@@ -100,6 +100,7 @@
   - URL이나 `html`을 바꾸면 수집 기록(조건부 요청 값, 실패 기록)이 초기화되고 바로 수집 대상이 된다
   - `html`은 보내면 설정 **전체**를 바꾼다 (일부 필드만 보내지 않음)
 - 지금 수집(`POST /api/sources/{id}/fetch-now`, 202)은 다음 수집 시각을 당기기만 한다. 실제 수집은 백엔드 Dispatcher가 1분 안에 한다
+  - 수집 결과가 기록됐는지는 `lastFetchedAt`이 바뀌었는지로 안다(실패해도 바뀐다. 성공 여부는 `consecutiveFailures`). `nextFetchAt`으로 판단하지 않는다: Dispatcher는 수집을 **시작할 때** 다음 수집 시각부터 미루고(`Source.claim`) 결과는 끝난 뒤 적는다(`recordSuccess`/`recordFailure`)
   - **꺼진 소스에 보내면 202를 받지만 수집되지 않는다** (Dispatcher는 켜진 소스만 고름). 그래서 화면에서 버튼을 막는다
 - 소스 목록(`useSources`)은 화면마다 따로 불러온다 (기사 목록의 필터, 소스 관리). 함께 쓰는 상태 저장소(Pinia)는 아직 두지 않는다
 
@@ -166,6 +167,13 @@
   - 새로 고침하면 이전 안내·오류는 지운다. 화면을 떠나면 기다리던 응답은 버린다(abort)
   - 꺼진 소스의 "지금 수집"은 막고 "꺼진 소스는 수집하지 않습니다"를 `aria-describedby`로 연결한다
   - 끄기 확인창은 두지 않는다 (다시 켜면 되는 동작)
+- 수집 결과 자동 확인 (#89, `useCollectionWatch`, 주기 실행은 `usePolling`): 결과를 기다리는 소스가 있는 동안 소스 목록을 15초마다 조용히 다시 받는다
+  - 기다리기 시작: 받은 목록에 켜져 있고 다음 수집 시각이 지난 소스("곧 수집")가 있으면. 지금 수집, 새 소스, 주소·선택자 변경, 다시 켬이 모두 이 상태라 누른 버튼을 따로 기억하지 않는다
+  - 결과가 기록되면(`lastFetchedAt`이 바뀜, 위 "지금 수집") 그 행 안내를 "수집했습니다." / "수집하지 못했습니다."로 바꾼다(`useSourceActions.notify`, 처리 중인 행은 건드리지 않음). "지금 수집" 직후 안내는 "1분 안에 수집됩니다. 결과를 자동으로 확인합니다."
+  - 끄면 기다리지 않는다. 5분이 지나도 결과가 없으면 그 소스는 그만 확인한다(수집기가 멈췄거나 밀린 경우 끝없이 요청하지 않게). 그 소스에 행 버튼을 누르거나 "새로 고침"을 누르면 다시 센다
+  - **행 버튼을 막지 않는다**: 자동 확인은 "불러오는 중"(`loading`)을 쓰지 않고 받은 목록으로 통째로 바꾼다(`useSources.replaceAll`). 15초마다 버튼이 잠깐씩 막히면 누르기 불편하다
+    - 대신 자동 확인이 비켜선다: 행 버튼이 처리 중이거나 직접 새로 고치는 중이면 멈추고 진행 중인 요청을 취소한다(늦게 온 목록이 방금 바꾼 행을 덮지 않게, "새로 고침"과 행 버튼이 서로를 막는 것과 같은 이유). 끝나면 한 주기 뒤 다시. 그 뒤에 받은 목록은 버튼 응답보다 새 것이다
+  - 탭이 보일 때만, 실패는 알리지 않고 다음 주기에. 새 기사 수는 응답에 없어 알리지 않는다
 - 라벨 (#54). 칩 모양은 전역 `.label-chip`(`assets/main.css`)으로 맞춘다. 라벨 이름도 서버에서 온 문자열이라 `{{ }}`로만
   - 소스 카드: 이름 아래 라벨 칩, 누르면 그 라벨의 기사 목록. `aria-label`은 "AI 라벨의 기사 보기"
   - 기사 카드: 소스 이름 옆에 작게(링크 아님, 필터는 위 칩 줄로). 화면 낭독기에는 "라벨:"을 먼저 읽힌다(`.visually-hidden`)
@@ -256,7 +264,7 @@ frontend/
     ├── assets/main.css           # 색 변수, 기본 글꼴, 전역 클래스(.visually-hidden, .label-chip)
     ├── api/                      # client.ts(getJson, sendJson, ApiError, NetworkError, CSRF, 401 처리), auth.ts, items.ts, sources.ts, labels.ts, types.ts
     ├── components/               # ItemList.vue(상태별 화면), ItemCard.vue(기사 하나), HighlightedText.vue(검색어 강조), SearchBox.vue, SourceFilter.vue, SourceCard.vue(소스 하나), SourceForm.vue(등록/수정 폼), HtmlPreviewResult.vue(선택자 미리보기 결과), LabelInput.vue(폼의 라벨 칩 입력), LabelFilter.vue(기사 목록의 라벨 칩 필터)
-    ├── composables/              # useItems.ts(기사 목록, 페이지, 요청 취소), useNewItemsCheck.ts(새 기사 확인), usePolling.ts(탭이 보일 때만 주기 실행), useSources.ts(소스 목록), useSourceActions.ts(행별 켜기/끄기·지금 수집), useHtmlPreview.ts(선택자 미리보기 요청·취소), useLabels.ts(라벨 목록), flash.ts(다음 화면에 한 번 보여 줄 안내), auth.ts(로그인 상태)
+    ├── composables/              # useItems.ts(기사 목록, 페이지, 요청 취소), useNewItemsCheck.ts(새 기사 확인), usePolling.ts(탭이 보일 때만 주기 실행), useCollectionWatch.ts(소스 관리의 수집 결과 자동 확인), useSources.ts(소스 목록), useSourceActions.ts(행별 켜기/끄기·지금 수집), useHtmlPreview.ts(선택자 미리보기 요청·취소), useLabels.ts(라벨 목록), flash.ts(다음 화면에 한 번 보여 줄 안내), auth.ts(로그인 상태)
     ├── utils/                    # formatTime, formatInterval, sourceStatus, sourceForm(폼 값·PATCH 계산·오류 나누기), htmlSelectors(선택자 칸 정의·정리·비교), htmlPreview(미리보기 요청 만들기·비교·오류 나누기·요약), searchQuery(검색어 나누기·한도), labels(라벨 정리·규칙·비교, 주소의 라벨, 빈 목록 문구), highlight(강조 조각), query, url, redirect(로그인 뒤 돌아갈 주소), pageTitle(탭 제목), itemOrder(기사 정렬 순서 비교), formatWait (순수 함수)
     └── __tests__/                # App.spec.ts(메뉴 이동), support.ts(테스트 도우미: 가짜 fetch·서버, 예시 데이터, mountApp)
 ```
@@ -271,7 +279,7 @@ frontend/
   - 같은 경로에 GET·POST·PATCH가 섞이는 화면(등록/수정)은 `stubApi(handler)`로 메서드·경로를 보고 응답하고, 받은 요청(`calls`)을 확인한다
   - 라벨 목록(`GET /api/labels`)은 화면이 덤으로 부르는 요청이라 `stubApi`·`stubServer`가 기본으로 빈 목록을 답한다. 라벨이 필요한 테스트만 `labels` 응답을 정한다
 - 현재 시각에 따라 표시가 바뀌는 테스트는 `vi.useFakeTimers({ now, toFake: ['Date'] })`로 `Date`만 고정한다 (타이머까지 바꾸면 `flushPromises` 등이 멈출 수 있다)
-- 주기 실행(`usePolling`, 새 기사 알림)은 `vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })` + `vi.advanceTimersByTimeAsync`로 시간을 넘긴다. `Date`도 바꿔야 "마지막 확인에서 지난 시간"이 함께 흐르고, `setImmediate`(`flushPromises`가 씀)는 그대로 둔다
+- 주기 실행(`usePolling`, 새 기사 알림, 수집 결과 자동 확인)은 `vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })` + `vi.advanceTimersByTimeAsync`로 시간을 넘긴다. `Date`도 바꿔야 "마지막 확인에서 지난 시간"이 함께 흐르고, `setImmediate`(`flushPromises`가 씀)는 그대로 둔다
   - 탭 가림은 `vi.spyOn(document, 'visibilityState', 'get')`으로 값을 바꾸고 `visibilitychange`를 직접 보낸다(jsdom은 늘 `visible`)
   - jsdom은 `window.scrollTo`를 구현하지 않는다(부르면 오류를 찍음) → `vi.spyOn(window, 'scrollTo')`로 막고 부른 값을 확인
 - `<select>`에서 `:value="null"` 옵션은 `value` 속성이 없어서 `setValue('')`로 고를 수 없다. 테스트에서는 `selectedIndex`를 바꾸고 `change`를 보낸다
@@ -350,6 +358,7 @@ frontend/
   - 실제 브라우저 테스트 (#33): Playwright + 가짜 API. 로그인, 기사 목록, 소스 등록/수정 폼, 라벨 입력, 선택자 미리보기, 화면 이동
   - 화면 이동 시 탭 제목과 포커스, 본문으로 건너뛰기 (#31)
   - 기사 목록의 새 기사 알림 (#32)
+  - 소스 관리의 수집 결과 자동 확인 (#89)
 - 배포: 화면은 백엔드 이미지 하나에 함께 들어간다(Dockerfile 다단계 빌드에서 `npm ci` + `npm run build`, Node `lts`). 화면 빌드에 필요한 Node 버전이 바뀌면 `Dockerfile`도 확인 (루트 `CLAUDE.md` "배포")
-- 다음 작업은 GitHub Issues (라벨 `frontend`): #36 한글 도메인 표시, #89 소스 관리 화면 자동 갱신
+- 다음 작업은 GitHub Issues (라벨 `frontend`): #36 한글 도메인 표시
   - 검색 결과 개수는 API에 없다. keyset 방식이라 개수를 세려면 쿼리가 하나 더 든다. 필요해지면 백엔드 세션에 요청

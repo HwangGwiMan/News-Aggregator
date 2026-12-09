@@ -2,13 +2,28 @@
 import { computed, onMounted, ref } from 'vue'
 import { takeFlash } from '@/composables/flash'
 import { describeError } from '@/api/client'
+import { useCollectionWatch } from '@/composables/useCollectionWatch'
 import { useSourceActions } from '@/composables/useSourceActions'
 import { useSources } from '@/composables/useSources'
 import SourceCard from '@/components/SourceCard.vue'
 
-const { sources, loading, error, loaded, reload, replace } = useSources()
-// 버튼 요청의 응답(바뀐 소스)으로 그 행만 바꾼다.
-const actions = useSourceActions(replace)
+const { sources, loading, error, loaded, reload, replace, replaceAll } = useSources()
+// 버튼 요청의 응답(바뀐 소스)으로 그 행만 바꾼다. 그 소스의 수집 결과를 기다리고 있었으면 한도를 다시 센다
+const actions = useSourceActions((updated) => {
+  replace(updated)
+  collection.restart(updated.id)
+})
+
+// 지금 수집·등록·수정 뒤 수집 결과가 나올 때까지 목록을 조용히 다시 받는다.
+// 행 버튼이 처리 중이거나 직접 새로 고치는 중에는 멈춘다(늦게 온 목록이 방금 바꾼 행을 덮지 않게)
+const collection = useCollectionWatch({
+  sources,
+  loaded,
+  paused: computed(() => loading.value || actions.busy.value),
+  apply: replaceAll,
+  onCollected: (source, ok) =>
+    actions.notify(source.id, ok ? '수집했습니다.' : '수집하지 못했습니다.'),
+})
 
 // 등록/수정 화면에서 저장하고 넘어왔으면 그 결과 안내를 한 번 보여 준다.
 const flash = takeFlash()
@@ -18,6 +33,7 @@ onMounted(() => flashEl.value?.focus())
 
 function refresh(): void {
   actions.clearMessages()
+  collection.restart()
   void reload()
 }
 

@@ -71,8 +71,14 @@ export function useSourceActions(onUpdated: (source: SourceResponse) => void) {
       source.id,
       'fetchNow',
       (signal) => requestFetchNow(source.id, signal),
-      () => '1분 안에 수집됩니다.',
+      () => '1분 안에 수집됩니다. 결과를 자동으로 확인합니다.',
     )
+  }
+
+  /** 행 안내를 바꾼다 (수집 결과 등). 처리 중인 행은 그 요청의 결과가 곧 덮으므로 건드리지 않는다 */
+  function notify(id: number, notice: string): void {
+    if (stateOf(id).busy !== null) return
+    rows.set(id, { busy: null, error: null, notice })
   }
 
   /** 안내와 오류를 지운다. 목록을 새로 받으면 이전 결과 문구는 맞지 않을 수 있다 */
@@ -87,5 +93,5 @@ export function useSourceActions(onUpdated: (source: SourceResponse) => void) {
     for (const controller of controllers) controller.abort()
   })
 
-  return { busy, stateOf, toggleEnabled, fetchNow, clearMessages }
+  return { busy, stateOf, toggleEnabled, fetchNow, notify, clearMessages }
 }

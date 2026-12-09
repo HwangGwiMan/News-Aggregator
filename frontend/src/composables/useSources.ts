@@ -42,8 +42,13 @@ export function useSources() {
     sources.value = sources.value.map((s) => (s.id === updated.id ? updated : s))
   }
 
+  /** 다른 곳에서 받은 목록으로 통째로 바꾼다 (수집 결과 자동 확인). 불러오는 중·오류 상태는 건드리지 않는다 */
+  function replaceAll(list: SourceResponse[]): void {
+    sources.value = list
+  }
+
   void reload()
   onScopeDispose(() => inFlight?.abort())
 
-  return { sources, loading, error, loaded, reload, replace }
+  return { sources, loading, error, loaded, reload, replace, replaceAll }
 }

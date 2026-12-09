@@ -51,7 +51,7 @@ describe('useSourceActions', () => {
 
     requests[0]!.respond(jsonResponse(source(2, '뉴스'), 202))
     await flushPromises()
-    expect(actions.stateOf(2).notice).toBe('1분 안에 수집됩니다.')
+    expect(actions.stateOf(2).notice).toBe('1분 안에 수집됩니다. 결과를 자동으로 확인합니다.')
   })
 
   it('실패하면 그 행에만 오류를 남기고 화면 데이터는 바꾸지 않는다', async () => {
@@ -103,5 +103,17 @@ describe('useSourceActions', () => {
     expect(requests[0]!.signal?.aborted).toBe(true)
     expect(actions.stateOf(1).error).toBeNull()
     expect(updated).toEqual([])
+  })
+
+  it('notify는 행 안내를 바꾸지만, 처리 중인 행은 건드리지 않는다', async () => {
+    const { actions, requests } = setup()
+    actions.notify(1, '수집했습니다.')
+    expect(actions.stateOf(1)).toEqual({ busy: null, error: null, notice: '수집했습니다.' })
+
+    void actions.toggleEnabled(source(2, '뉴스'))
+    actions.notify(2, '수집했습니다.')
+    expect(actions.stateOf(2)).toEqual({ busy: 'toggle', error: null, notice: null })
+    requests[0]!.respond(jsonResponse(source(2, '뉴스', false)))
+    await flushPromises()
   })
 })
