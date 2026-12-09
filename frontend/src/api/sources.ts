@@ -1,5 +1,11 @@
 import { getJson, sendJson } from './client'
-import type { SourceCreateRequest, SourceResponse, SourceUpdateRequest } from './types'
+import type {
+  HtmlPreviewRequest,
+  HtmlPreviewResponse,
+  SourceCreateRequest,
+  SourceResponse,
+  SourceUpdateRequest,
+} from './types'
 
 /** GET /api/sources: 전체 소스 목록 (꺼진 소스 포함) */
 export function fetchSources(signal?: AbortSignal): Promise<SourceResponse[]> {
@@ -31,4 +37,16 @@ export function updateSource(
  */
 export function requestFetchNow(id: number, signal?: AbortSignal): Promise<SourceResponse> {
   return sendJson<SourceResponse>('POST', `/api/sources/${id}/fetch-now`, undefined, signal)
+}
+
+/**
+ * POST /api/sources/html-preview (200): 이 주소·선택자로 무엇이 수집되는지 저장하지 않고 본다.
+ * 서버가 요청 안에서 상대 사이트를 읽으므로 수 초 걸릴 수 있다.
+ * 오류: 400(검증, errors), 422(입력을 고쳐야 함), 502(상대 사이트에서 받지 못함, 본문 있는 ProblemDetail)
+ */
+export function previewHtml(
+  request: HtmlPreviewRequest,
+  signal?: AbortSignal,
+): Promise<HtmlPreviewResponse> {
+  return sendJson<HtmlPreviewResponse>('POST', '/api/sources/html-preview', request, signal)
 }

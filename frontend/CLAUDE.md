@@ -80,6 +80,12 @@
   - 선택자 칸은 비우면 `null`(= 기본 동작)로 보낸다. 선택자 오류는 `errors`의 `html.itemSelector` 모양, 유형과 설정의 짝 오류는 `html`
   - 선택자 문법은 서버(jsoup)가 판단한다. jsoup 문법은 브라우저 CSS와 달라서(`:contains()` 등) 화면에서 `querySelector`로 미리 검사하지 않는다
   - 수집 전에 robots.txt를 확인한다(#21). 막히면 수집 실패로 `lastError`에 남는다 (API 변화 없음)
+- HTML 선택자 미리보기 (`POST /api/sources/html-preview` `{url, html}` → 200, #26. 계약은 루트 `CLAUDE.md` "HTML 선택자 미리보기"): 실제 수집과 같은 단계를 거친 "저장될 모습"이고 저장하지 않는다
+  - 요청은 등록과 같은 정리(주소 앞뒤 공백 제거, 빈 선택자 = null)를 한다(`toPreviewRequest`). 검증 오류(400)의 필드 이름도 등록과 같다(`url`, `html.itemSelector` 등)
+  - 응답: `matchedCount`(맞은 요소), `maxItems`(200, 수집은 앞의 이만큼만), `articleCount`+`articles`, `skippedCount`+`skipped`. 목록은 각각 **앞 20개만** 오고 전체 수는 `…Count`. `position`은 맞은 요소 중 몇 번째(1부터). `finalUrl`은 리다이렉트됐을 때만 값이 있다(입력과 비교하지 않고 null인지만 본다 — 서버가 공백 제거·punycode로 바꾸므로 비교가 틀림)
+  - 오류는 **상태 코드로만** 나눈다(`utils/htmlPreview.ts`의 `toPreviewFailure`): `422` = 입력(주소·선택자)을 고쳐야 함(맞는 요소 없음, robots.txt 금지, 내부 주소), **본문 있는** `502` = 상대 사이트에서 받지 못함(다시 시도). 서버 `detail`은 짧은 한국어 이유라 그대로 덧붙인다. 문구를 보고 분기하지 않는다(백엔드가 다듬을 수 있음)
+    - 본문 없는 502는 앞단 프록시가 우리 서버에 닿지 못한 것이라 지금처럼 "서버에 연결할 수 없음". `ApiError.problem`이 있는지로 나눈다(`client.ts`는 그대로)
+  - 서버가 요청 안에서 상대 사이트를 기다리므로 수 초 걸릴 수 있다(robots.txt + 페이지)
 - 소스 수정(`PATCH /api/sources/{id}`)은 **바꿀 필드만** 보낸다. 빠진 필드는 서버가 그대로 둔다 (`SourceUpdateRequest`의 필드는 모두 선택). **유형은 바꿀 수 없다**
   - URL이나 `html`을 바꾸면 수집 기록(조건부 요청 값, 실패 기록)이 초기화되고 바로 수집 대상이 된다
   - `html`은 보내면 설정 **전체**를 바꾼다 (일부 필드만 보내지 않음)
@@ -158,7 +164,18 @@
     - 시간대는 `datalist` 추천(Asia/Seoul, UTC, `Intl.supportedValuesOf`)을 붙인 글자 칸. 목록 밖 값도 넣을 수 있고 판단은 서버(Java `ZoneId`)
     - 다른 유형으로 바꿔도 입력한 선택자는 지우지 않는다(다시 HTML로 오면 그대로). 보내지만 않는다
     - 수정할 때 하나라도 바뀌면 설정 **전체**를 보낸다. 서버와 같은 정리(공백 제거, 빈 칸 = null) 뒤 비교해서, 공백만 다르면 안 바뀐 것. 바뀌면 "수집 기록이 초기화된다"고 알린다
-    - JavaScript로 그리는 페이지는 수집할 수 없고, 맞는 기사가 없으면 수집 실패가 된다는 것을 폼 위쪽에 안내한다 (결과는 저장 뒤 "마지막 오류"로 확인)
+    - JavaScript로 그리는 페이지는 수집할 수 없고, 맞는 기사가 없으면 수집 실패가 된다는 것을 폼 위쪽에 안내한다. 저장 전에 미리보기로 확인하게 한다
+  - 선택자 미리보기 (#26, `useHtmlPreview` = 요청·상태, `HtmlPreviewResult` = 결과 표시): 선택자 칸 묶음 맨 아래의 "미리보기" 버튼, 결과는 그 아래
+    - 별도 화면·모달로 빼지 않는다: 선택자를 고치고 다시 눌러 보는 일을 되풀이하므로 입력과 결과가 한 화면에 있어야 한다. 등록·수정 모두
+    - 버튼은 `type="button"`(폼을 보내지 않음). 미리보기에 쓰는 칸(주소, 기사 요소)만 `reportValidity`로 검사한다 → 이름·주기를 채우기 전에도 미리볼 수 있다
+    - 보내는 동안 버튼을 막고 "미리보는 중…". 다시 미리보면 이전 결과를 지운다(어느 입력의 결과인지 헷갈리지 않게). 이전 요청은 취소하고 늦게 온 응답은 버린다. 폼을 떠나면 취소
+    - 안내 영역(`aria-live`)은 늘 두고 "미리보는 중…" / "미리보기 결과: 맞은 요소 4개, 저장될 기사 3개, 건너뛸 기사 1개"로 바꾼다. 결과로 포커스를 옮기지 않는다(선택자를 고치던 칸에 머물게)
+    - 결과: 저장될 기사(몇 번째, 제목 링크, 주소 전체, 요약 3줄, 발행 시각 또는 "발행 시각 없음 (수집 시각으로 표시됩니다)"), 건너뛸 기사(몇 번째, 이유, 꺼낸 주소는 글자로). 잘려 왔으면 "앞의 n개만", 맞은 요소가 `maxItems`를 넘으면 "실제 수집은 앞의 200개만"
+      - 주소를 다 보여 주는 이유: 링크 선택자가 맞는지(목록 페이지 자신이나 엉뚱한 곳을 가리키지 않는지) 보려면 링크 글자만으로는 모자란다
+      - 외부 글이라 모두 `{{ }}`, 링크는 `safeHttpUrl` + `rel="noopener noreferrer"` (위 "보안")
+    - 오류: 400은 등록과 같이 칸 아래 + 첫 칸으로 포커스(다른 칸의 저장 오류는 그대로), 422·502·그 밖은 버튼 아래 `role="alert"`에 안내 + 서버 `detail`
+    - **미리본 뒤 주소나 선택자를 고치면** 결과는 두고 "바뀌었으니 다시 미리보라"고 알린다(고치기 전과 비교할 수 있게). 정리한 값으로 비교해서 공백만 다르거나 이름·주기를 고친 것은 바뀐 것이 아니다
+    - `finalUrl`이 있으면 "입력한 주소는 …(으)로 이동합니다"와 **"이 주소로 바꾸기"** 버튼(주소 칸만 바꾸고 저장은 사용자가). 등록한 주소는 이동해도 서버가 바꾸지 않아 수집마다 한 번 더 요청하기 때문. 누르면 결과를 "그 주소로 미리본 것"으로 바꾸고(같은 페이지라 다시 요청하지 않음) 버튼이 사라지므로 주소 칸으로 포커스
   - 저장 중에는 버튼을 막는다(두 번 보내기 방지). 저장 중에 화면을 떠났으면 응답이 와도 목록으로 끌고 가지 않는다
   - 저장하면 목록으로 돌아가 결과 안내("'경향' 소스를 등록했습니다.")를 **한 번만** 보여 준다 (`composables/flash.ts`)
     - 주소(`?saved=`)나 `history.state`에 넣지 않는다: 새로 고침·뒤로 가기 때 다시 뜬다. 모듈 변수는 페이지를 새로 읽으면 사라진다
@@ -186,9 +203,9 @@ frontend/
     ├── views/                    # 주소 하나 = 화면 하나: ItemsView, SourcesView, SourceFormView(등록/수정), LoginView, NotFoundView
     ├── assets/main.css           # 색 변수, 기본 글꼴
     ├── api/                      # client.ts(getJson, sendJson, ApiError, NetworkError, CSRF, 401 처리), auth.ts, items.ts, sources.ts, types.ts
-    ├── components/               # ItemList.vue(상태별 화면), ItemCard.vue(기사 하나), HighlightedText.vue(검색어 강조), SearchBox.vue, SourceFilter.vue, SourceCard.vue(소스 하나), SourceForm.vue(등록/수정 폼)
-    ├── composables/              # useItems.ts(기사 목록, 페이지, 요청 취소), useSources.ts(소스 목록), useSourceActions.ts(행별 켜기/끄기·지금 수집), flash.ts(다음 화면에 한 번 보여 줄 안내), auth.ts(로그인 상태)
-    ├── utils/                    # formatTime, formatInterval, sourceStatus, sourceForm(폼 값·PATCH 계산·오류 나누기), htmlSelectors(선택자 칸 정의·정리·비교), searchQuery(검색어 나누기·한도), highlight(강조 조각), query, url, redirect(로그인 뒤 돌아갈 주소), formatWait (순수 함수)
+    ├── components/               # ItemList.vue(상태별 화면), ItemCard.vue(기사 하나), HighlightedText.vue(검색어 강조), SearchBox.vue, SourceFilter.vue, SourceCard.vue(소스 하나), SourceForm.vue(등록/수정 폼), HtmlPreviewResult.vue(선택자 미리보기 결과)
+    ├── composables/              # useItems.ts(기사 목록, 페이지, 요청 취소), useSources.ts(소스 목록), useSourceActions.ts(행별 켜기/끄기·지금 수집), useHtmlPreview.ts(선택자 미리보기 요청·취소), flash.ts(다음 화면에 한 번 보여 줄 안내), auth.ts(로그인 상태)
+    ├── utils/                    # formatTime, formatInterval, sourceStatus, sourceForm(폼 값·PATCH 계산·오류 나누기), htmlSelectors(선택자 칸 정의·정리·비교), htmlPreview(미리보기 요청 만들기·비교·오류 나누기·요약), searchQuery(검색어 나누기·한도), highlight(강조 조각), query, url, redirect(로그인 뒤 돌아갈 주소), formatWait (순수 함수)
     └── __tests__/                # App.spec.ts(메뉴 이동), support.ts(테스트 도우미: 가짜 fetch·서버, 예시 데이터, mountApp)
 ```
 - 테스트 파일은 대상 폴더의 `__tests__/`에 둔다 (`components/__tests__/ItemCard.spec.ts`)
@@ -241,6 +258,7 @@ frontend/
   - HTML 소스 선택자 설정 (#19 API): 등록·수정 폼의 선택자 칸, 소스 카드의 선택자 표시
   - 기사 검색 (#17 API): 검색어를 주소(`?q=`)에 유지, 소스 필터와 함께, 보내기 전 한도 확인, 검색어 강조
   - 로그인 (#62): 로그인 화면, 401이면 로그인으로(돌아올 주소 유지), CSRF 헤더, 로그아웃
+  - HTML 선택자 미리보기 (#26): 등록·수정 폼에서 저장 전에 저장될 기사·건너뛸 기사 확인, 리다이렉트되면 최종 주소로 바꾸기
 - 배포: 화면은 백엔드 이미지 하나에 함께 들어간다(Dockerfile 다단계 빌드에서 `npm ci` + `npm run build`, Node `lts`). 화면 빌드에 필요한 Node 버전이 바뀌면 `Dockerfile`도 확인 (루트 `CLAUDE.md` "배포")
-- 다음 작업은 GitHub Issues (라벨 `frontend`): #26 선택자 미리보기 화면, #54 소스 라벨 화면, #31 탭 제목·포커스, #36 한글 도메인 표시, #32 새 기사 알림, #33 Playwright
+- 다음 작업은 GitHub Issues (라벨 `frontend`): #54 소스 라벨 화면, #31 탭 제목·포커스, #36 한글 도메인 표시, #32 새 기사 알림, #33 Playwright
   - 검색 결과 개수는 API에 없다. keyset 방식이라 개수를 세려면 쿼리가 하나 더 든다. 필요해지면 백엔드 세션에 요청

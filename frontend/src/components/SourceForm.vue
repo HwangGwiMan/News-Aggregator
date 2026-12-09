@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import type { SourceType } from '@/api/types'
+import HtmlPreviewResult from '@/components/HtmlPreviewResult.vue'
+import { useHtmlPreview } from '@/composables/useHtmlPreview'
 import { formatInterval } from '@/utils/formatInterval'
+import { previewSummary, samePreviewRequest, toPreviewRequest } from '@/utils/htmlPreview'
 import {
   HTML_SELECTOR_FIELDS,
   MAX_SELECTOR_LENGTH,
@@ -68,17 +71,18 @@ function bindField(field: SourceFormField) {
 
 // 서버 오류는 받은 그대로 보여 주고, 사용자가 그 칸을 고치면 그 칸의 오류만 지운다.
 const fieldErrors = ref<SourceFieldErrors>({})
+async function showFieldErrors(fields: SourceFieldErrors) {
+  fieldErrors.value = { ...fields }
+  // 첫 번째 틀린 칸으로 포커스를 옮긴다. 키보드·화면 낭독기 사용자가 어디를 고칠지 바로 알 수 있다.
+  const first = SOURCE_FORM_FIELDS.find((field) => fields[field] && fieldEls[field])
+  if (first) {
+    await nextTick()
+    fieldEls[first]?.focus()
+  }
+}
 watch(
   () => props.errors,
-  async (errors) => {
-    fieldErrors.value = { ...errors.fields }
-    // 첫 번째 틀린 칸으로 포커스를 옮긴다. 키보드·화면 낭독기 사용자가 어디를 고칠지 바로 알 수 있다.
-    const first = SOURCE_FORM_FIELDS.find((field) => errors.fields[field] && fieldEls[field])
-    if (first) {
-      await nextTick()
-      fieldEls[first]?.focus()
-    }
-  },
+  (errors) => showFieldErrors(errors.fields),
 )
 function clearError(field: SourceFormField) {
   if (fieldErrors.value[field]) {
@@ -169,6 +173,44 @@ function describedBy(field: SourceFormField, hintId?: string): string | undefine
     Boolean,
   )
   return ids.length > 0 ? ids.join(' ') : undefined
+}
+
+/**
+ * 선택자 미리보기 (POST /api/sources/html-preview). 저장하지 않고 "이 주소·선택자로 무엇이 수집되는지"를 본다.
+ * 요청과 상태는 useHtmlPreview, 결과 표시는 HtmlPreviewResult가 맡는다.
+ */
+const preview = useHtmlPreview()
+// 템플릿에서 .value 없이 쓰려고 맨 위 변수로 꺼낸다 (객체 안의 ref는 템플릿이 풀어 주지 않음).
+const { loading: previewLoading, result: previewResult, failure: previewFailure } = preview
+const previewRequest = computed(() => toPreviewRequest(values.url, values.html))
+/** 미리본 뒤 주소나 선택자를 고쳤는지. 결과는 지우지 않고(고치기 전과 비교할 수 있게) 다시 미리보라고 알린다 */
+const previewStale = computed(() => {
+  const shown = preview.request.value
+  return shown !== null && !samePreviewRequest(shown, previewRequest.value)
+})
+
+async function onPreview() {
+  if (preview.loading.value) return
+  // 미리보기에 쓰는 칸(주소, 기사 요소)만 검사한다. 이름·주기를 채우기 전에도 미리볼 수 있게.
+  // 틀린 첫 칸에서 브라우저가 이유를 보여 준다 (reportValidity).
+  for (const field of ['url', 'html.itemSelector'] as const) {
+    const el = fieldEls[field] as HTMLInputElement | undefined
+    if (el && !el.reportValidity()) return
+  }
+  await preview.run(previewRequest.value)
+  const failure = preview.failure.value
+  // 검증 실패(400)는 등록할 때처럼 칸 아래에 보여 준다. 다른 칸에 남아 있던 저장 오류는 그대로 둔다.
+  if (failure?.kind === 'fields') await showFieldErrors({ ...fieldErrors.value, ...failure.fields })
+}
+
+/** 리다이렉트된 최종 주소를 주소 칸에 넣는다. 등록(저장)은 사용자가 따로 한다 */
+function useFinalUrl() {
+  const finalUrl = preview.adoptFinalUrl()
+  if (finalUrl === null) return
+  values.url = finalUrl
+  clearError('url')
+  // 누른 버튼이 사라지므로 포커스를 바뀐 칸으로 옮긴다 (문서 맨 앞으로 돌아가지 않게).
+  fieldEls.url?.focus()
 }
 
 function onSubmit() {
@@ -304,8 +346,8 @@ function onSubmit() {
           robots.txt를 확인합니다.
         </p>
         <p>
-          맞는 기사가 없거나 robots.txt가 막으면 수집 실패로 기록됩니다. 저장한 뒤 소스 관리의
-          "마지막 오류"를 확인하세요.
+          맞는 기사가 없거나 robots.txt가 막으면 수집 실패로 기록됩니다. 저장하기 전에 아래
+          "미리보기"로 무엇이 수집되는지 확인하세요.
         </p>
       </div>
       <p v-if="htmlChanged" id="source-html-warning" class="warning">
@@ -348,6 +390,43 @@ function onSubmit() {
       <datalist id="source-timezones">
         <option v-for="zone in timeZoneOptions" :key="zone" :value="zone" />
       </datalist>
+
+      <div class="selector-preview">
+        <div class="preview-actions">
+          <button
+            type="button"
+            :disabled="previewLoading"
+            aria-describedby="source-preview-hint"
+            @click="onPreview"
+          >
+            {{ previewLoading ? '미리보는 중…' : '미리보기' }}
+          </button>
+          <p id="source-preview-hint" class="hint">
+            저장하지 않고 이 주소·선택자로 수집될 기사를 봅니다. 상대 사이트를 직접 읽어 몇 초 걸릴
+            수 있습니다.
+          </p>
+        </div>
+        <!-- 안내 영역은 늘 두고 내용만 바꾼다 (영역이 내용과 함께 생기면 화면 낭독기가 읽지 않을 수 있다) -->
+        <div class="preview-status" aria-live="polite">
+          <p v-if="previewLoading">미리보는 중…</p>
+          <p v-else-if="previewResult">{{ previewSummary(previewResult) }}</p>
+          <p v-if="previewStale" class="warning">
+            미리본 뒤 주소나 선택자가 바뀌었습니다. 아래 결과는 바꾸기 전 입력의 것이니 다시
+            미리보세요.
+          </p>
+        </div>
+        <div v-if="previewFailure" class="form-error" role="alert">
+          <p>{{ previewFailure.title }}</p>
+          <p v-if="previewFailure.detail" class="detail">
+            {{ previewFailure.detail }}
+          </p>
+        </div>
+        <HtmlPreviewResult
+          v-if="previewResult"
+          :result="previewResult"
+          @use-final-url="useFinalUrl"
+        />
+      </div>
     </fieldset>
 
     <div class="actions">
@@ -429,6 +508,36 @@ legend {
 input.code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.9rem;
+}
+
+.selector-preview {
+  display: grid;
+  gap: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--color-border);
+}
+
+.preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.preview-actions .hint {
+  flex: 1 1 14rem;
+  word-break: keep-all;
+}
+
+.preview-status {
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.9rem;
+}
+
+.form-error .detail {
+  margin-top: 0.25rem;
+  font-size: 0.85rem;
 }
 
 .inline {
