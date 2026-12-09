@@ -58,7 +58,7 @@ class ItemBookmarkServiceTest {
 
     @BeforeEach
     void setUp() {
-        Source source = sourceRepository.save(new Source("뉴스", SourceType.RSS, "https://news.example.com/rss"));
+        Source source = sourceRepository.save(new Source("뉴스", SourceType.RSS, "https://news.example.com/rss", NOW));
         String dedupKey = "b".repeat(64);
         itemRepository.insertIfAbsent(source.getId(), "기사", "https://news.example.com/1", "https://news.example.com/1",
                 dedupKey, null, null, null, NOW.minusSeconds(3600));

@@ -46,7 +46,7 @@ class SourceLabelPersistenceTest {
     }
 
     private Source save(String name, String url, List<String> labels) {
-        Source source = new Source(name, SourceType.RSS, url);
+        Source source = new Source(name, SourceType.RSS, url, Instant.now());
         source.changeLabels(labels, Instant.now());
         return sourceRepository.saveAndFlush(source);
     }

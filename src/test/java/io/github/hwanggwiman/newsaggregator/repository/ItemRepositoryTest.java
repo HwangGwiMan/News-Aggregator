@@ -37,8 +37,8 @@ class ItemRepositoryTest {
 
     @BeforeEach
     void setUp() {
-        rss = sourceRepository.save(new Source("RSS 소스", SourceType.RSS, "https://example.com/rss"));
-        api = sourceRepository.save(new Source("API 소스", SourceType.API, "https://example.com/api"));
+        rss = sourceRepository.save(new Source("RSS 소스", SourceType.RSS, "https://example.com/rss", Instant.now()));
+        api = sourceRepository.save(new Source("API 소스", SourceType.API, "https://example.com/api", Instant.now()));
     }
 
     @Test

@@ -48,8 +48,8 @@ class ItemQueryServiceTest {
 
     @BeforeEach
     void setUp() {
-        news = sourceRepository.save(new Source("뉴스", SourceType.RSS, "https://news.example.com/rss"));
-        blog = sourceRepository.save(new Source("블로그", SourceType.RSS, "https://blog.example.com/rss"));
+        news = sourceRepository.save(new Source("뉴스", SourceType.RSS, "https://news.example.com/rss", T0));
+        blog = sourceRepository.save(new Source("블로그", SourceType.RSS, "https://blog.example.com/rss", T0));
     }
 
     @Test
@@ -232,7 +232,7 @@ class ItemQueryServiceTest {
     // ---- 라벨 ----
 
     private Source labeled(String name, String url, String... labels) {
-        Source source = new Source(name, SourceType.RSS, url);
+        Source source = new Source(name, SourceType.RSS, url, T0);
         source.changeLabels(List.of(labels), T0);
         return sourceRepository.save(source);
     }

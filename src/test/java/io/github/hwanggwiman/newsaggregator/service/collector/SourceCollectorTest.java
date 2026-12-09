@@ -24,6 +24,7 @@ import io.github.hwanggwiman.newsaggregator.service.collector.normalizer.UrlNorm
 import io.github.hwanggwiman.newsaggregator.service.collector.store.ArticleStore;
 import io.github.hwanggwiman.newsaggregator.service.collector.store.SaveResult;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -34,7 +35,7 @@ import org.junit.jupiter.api.Test;
  */
 class SourceCollectorTest {
 
-    private final Source rssSource = new Source("RSS 소스", SourceType.RSS, "https://example.com/rss");
+    private final Source rssSource = new Source("RSS 소스", SourceType.RSS, "https://example.com/rss", Instant.now());
     private final DefaultArticleNormalizer normalizer =
             new DefaultArticleNormalizer(new UrlNormalizer(), new DedupKeyGenerator(), Clock.systemUTC());
 
@@ -95,7 +96,7 @@ class SourceCollectorTest {
     @Test
     void unsupportedSourceTypeFails() {
         SourceCollector collector = new SourceCollector(okFetcher, allowAll, List.of(fixedAdapter(SourceType.RSS, List.of())), normalizer, recordingStore);
-        Source apiSource = new Source("API 소스", SourceType.API, "https://example.com/");
+        Source apiSource = new Source("API 소스", SourceType.API, "https://example.com/", Instant.now());
 
         // Adapter 단계의 실패: Dispatcher가 last_error에 이유를 그대로 남기는 예상한 실패다
         assertThatThrownBy(() -> collector.collect(apiSource))
@@ -106,7 +107,7 @@ class SourceCollectorTest {
     // ---- robots.txt ----
 
     private final Source htmlSource = new Source("HTML 소스", SourceType.HTML, "https://example.com/news",
-            new HtmlSelectors("li", null, null, null, null, null));
+            new HtmlSelectors("li", null, null, null, null, null), Instant.now());
 
     @Test
     void htmlSourceIsCheckedAgainstRobotsBeforeFetching() {

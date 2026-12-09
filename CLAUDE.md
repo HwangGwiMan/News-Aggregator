@@ -150,10 +150,14 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 200: 응답의 값으로 바꿈. 응답에 없으면 저장된 값도 지움
   - 조건부 헤더를 보내지 않았는데 온 304는 `FetchException`(실패)
   - 값 갱신은 **기사 저장이 커밋된 뒤** Dispatcher의 `recordSuccess` 트랜잭션에서. 먼저 갱신했다가 저장이 실패하면 다음 요청이 304를 받아 기사를 놓치기 때문 (반대 순서의 최악은 한 번 더 받는 것이고, 중복은 걸러짐). 실패 시에는 값을 바꾸지 않음
-- 수집 일정 (`Source`, Flyway V2):
+- 수집 일정 (`Source`, Flyway V2·V9):
   - 컬럼: `fetch_interval_minutes`(기본 30, 5~1440 — 엔티티 검사와 DB `CHECK` 일치), `next_fetch_at`, `last_fetched_at`, `consecutive_failures`, `last_error`
   - "다음 수집 시각(`next_fetch_at`)"을 저장하고 `next_fetch_at <= now`로 고른다. 주기·백오프 계산은 엔티티 메서드에만 두고 쿼리는 단순하게 유지 (`where enabled` 부분 인덱스)
-  - 새 소스는 DB 기본값 `now()`로 바로 수집 대상 (`@Generated`로 INSERT 후 다시 읽음)
+  - 새 소스는 만든 시각이 첫 수집 시각이라 바로 수집 대상: 생성자가 `now`를 받고, 등록(`SourceService.create`)은 `Clock` 시각을 넘긴다
+  - **일정에 쓰는 시각은 모두 앱의 `Clock` 하나**(등록, 선점, 결과 기록, 지금 수집, 설정 변경). DB `now()`를 섞지 않는다
+    - 이유 (#96): 첫 값을 DB 기본값 `now()`로 정하고 선점은 앱 시계로 하던 때, Docker Desktop(Windows·Mac, DB가 다른 VM)에서 Windows 시계가 몇 초만 늦어도 방금 등록한 소스가 "아직 때가 아님"이 되어 테스트가 `claimed=0`으로 실패했다(6.7초 → 20개, 0.7초 → 1개). 운영(같은 리눅스 서버의 컨테이너)은 커널 시계 하나라 드러나지 않았다
+    - V9에서 `next_fetch_at`의 DB 기본값을 지웠다. 값을 빠뜨린 INSERT가 조용히 DB 시계로 채워지지 않고 NOT NULL 오류로 바로 드러나게
+    - 회귀 테스트 `ClockSkewDispatchIntegrationTest`: 앱 시계를 DB보다 1시간 늦춘 채 등록 → 바로 선점되는지
   - 성공: 실패 횟수/오류 초기화, 다음 = 지금 + 주기
   - 실패: 실패 횟수 +1, `last_error`에 실패 문구(아래 Dispatcher), 다음 = 지금 + 주기 × 2^실패횟수 (최대 24시간, 오버플로 없음)
 - Dispatcher (`Dispatcher.dispatchDue()`):

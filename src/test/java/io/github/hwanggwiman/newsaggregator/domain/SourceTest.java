@@ -15,7 +15,7 @@ class SourceTest {
 
     private static final Instant NOW = Instant.parse("2026-12-03T00:00:00Z");
 
-    private final Source source = new Source("소스", SourceType.RSS, "https://example.com/rss");
+    private final Source source = new Source("소스", SourceType.RSS, "https://example.com/rss", NOW);
 
     @Test
     void defaults() {
@@ -23,6 +23,14 @@ class SourceTest {
         assertThat(source.getFetchIntervalMinutes()).isEqualTo(30);
         assertThat(source.getConsecutiveFailures()).isZero();
         assertThat(source.getLastError()).isNull();
+        // 만든 시각이 곧 첫 수집 시각: 등록 즉시 수집 대상 (#96)
+        assertThat(source.getNextFetchAt()).isEqualTo(NOW);
+    }
+
+    @Test
+    void creationTimeIsRequired() {
+        assertThatThrownBy(() -> new Source("소스", SourceType.RSS, "https://example.com/rss", null))
+                .isInstanceOf(NullPointerException.class);
     }
 
     @Test
@@ -127,7 +135,7 @@ class SourceTest {
     })
     void rejectsNonHttpUrls(String url) {
         assertThat(Source.isHttpUrl(url)).isFalse();
-        assertThatThrownBy(() -> new Source("소스", SourceType.RSS, url)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new Source("소스", SourceType.RSS, url, NOW)).isInstanceOf(IllegalArgumentException.class);
     }
 
     @ParameterizedTest
@@ -151,12 +159,12 @@ class SourceTest {
 
         assertThat(Source.toAsciiHost(url)).isEqualTo(url);
         assertThat(Source.isHttpUrl(url)).isFalse();
-        assertThatThrownBy(() -> new Source("소스", SourceType.RSS, url)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new Source("소스", SourceType.RSS, url, NOW)).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
     void koreanDomainIsStoredAsPunycode() {
-        Source korean = new Source("한글 소스", SourceType.RSS, "https://한글.kr/rss");
+        Source korean = new Source("한글 소스", SourceType.RSS, "https://한글.kr/rss", NOW);
         assertThat(korean.getUrl()).isEqualTo("https://xn--bj0bj06e.kr/rss");
 
         // 같은 주소를 한글로 다시 넣으면 바뀐 것이 아니므로 수집 상태를 지우지 않는다
@@ -184,7 +192,7 @@ class SourceTest {
     void rejectsControlCharactersInName(String name) {
         // 요청 검증이 먼저 막지만, 엔티티도 마지막 방어선으로 거부한다 (NUL이 DB까지 가면 500)
         assertThatThrownBy(() -> source.rename(name)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new Source(name, SourceType.RSS, "https://other.example.com/rss"))
+        assertThatThrownBy(() -> new Source(name, SourceType.RSS, "https://other.example.com/rss", NOW))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -221,7 +229,7 @@ class SourceTest {
     private static final HtmlSelectors SELECTORS = new HtmlSelectors("ul.news > li", null, null, null, null, null);
 
     private Source htmlSource() {
-        return new Source("HTML 소스", SourceType.HTML, "https://example.com/news", SELECTORS);
+        return new Source("HTML 소스", SourceType.HTML, "https://example.com/news", SELECTORS, NOW);
     }
 
     @Test
@@ -229,9 +237,9 @@ class SourceTest {
         assertThat(htmlSource().getHtmlSelectors()).isEqualTo(SELECTORS);
         assertThat(source.getHtmlSelectors()).isNull();
 
-        assertThatThrownBy(() -> new Source("HTML", SourceType.HTML, "https://example.com/"))
+        assertThatThrownBy(() -> new Source("HTML", SourceType.HTML, "https://example.com/", NOW))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new Source("RSS", SourceType.RSS, "https://example.com/rss", SELECTORS))
+        assertThatThrownBy(() -> new Source("RSS", SourceType.RSS, "https://example.com/rss", SELECTORS, NOW))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -293,7 +301,7 @@ class SourceTest {
 
     @Test
     void labelsAreNormalizedAndReturnedSorted() {
-        Source source = new Source("이름", SourceType.RSS, "https://example.com/rss");
+        Source source = new Source("이름", SourceType.RSS, "https://example.com/rss", NOW);
 
         assertThat(source.changeLabels(java.util.List.of(" 경제 ", "IT", "경제", "공공"), Instant.now())).isTrue();
 
@@ -302,7 +310,7 @@ class SourceTest {
 
     @Test
     void sameLabelsReportNoChange() {
-        Source source = new Source("이름", SourceType.RSS, "https://example.com/rss");
+        Source source = new Source("이름", SourceType.RSS, "https://example.com/rss", NOW);
         source.changeLabels(java.util.List.of("경제", "IT"), Instant.now());
 
         assertThat(source.changeLabels(java.util.List.of("IT", " 경제"), Instant.now())).isFalse();
@@ -312,7 +320,7 @@ class SourceTest {
 
     @Test
     void invalidLabelsAreRejectedAndKeepOldOnes() {
-        Source source = new Source("이름", SourceType.RSS, "https://example.com/rss");
+        Source source = new Source("이름", SourceType.RSS, "https://example.com/rss", NOW);
         source.changeLabels(java.util.List.of("경제"), Instant.now());
 
         assertThatThrownBy(() -> source.changeLabels(java.util.List.of("가".repeat(31)), Instant.now()))

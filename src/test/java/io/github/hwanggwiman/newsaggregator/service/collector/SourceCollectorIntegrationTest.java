@@ -51,7 +51,7 @@ class SourceCollectorIntegrationTest {
 
     @Test
     void collectsRssFeedIntoDatabase() {
-        Source source = sourceRepository.save(new Source("통합 테스트 RSS", SourceType.RSS, server.url("/feed.xml")));
+        Source source = sourceRepository.save(new Source("통합 테스트 RSS", SourceType.RSS, server.url("/feed.xml"), Instant.now()));
 
         CollectResult result = collector.collect(source);
 
@@ -70,7 +70,7 @@ class SourceCollectorIntegrationTest {
 
     @Test
     void collectingAgainSavesNothingNew() {
-        Source source = sourceRepository.save(new Source("통합 테스트 RSS", SourceType.RSS, server.url("/feed.xml")));
+        Source source = sourceRepository.save(new Source("통합 테스트 RSS", SourceType.RSS, server.url("/feed.xml"), Instant.now()));
         collector.collect(source);
 
         CollectResult second = collector.collect(source);

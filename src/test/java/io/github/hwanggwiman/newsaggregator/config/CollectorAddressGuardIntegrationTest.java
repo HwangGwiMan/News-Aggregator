@@ -23,6 +23,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
+import java.time.Instant;
 
 /**
  * 운영 기본값(내부 주소 금지)으로 앱을 띄워, 내부 주소 소스가 요청 없이 실패로 기록되는지 처음부터 끝까지 확인한다.
@@ -78,9 +79,9 @@ class CollectorAddressGuardIntegrationTest {
 
     @Test
     void privateAddressSourcesFailWithoutSendingRequests() {
-        Long rssId = sourceRepository.save(new Source("RSS", SourceType.RSS, localhostUrl("/feed.xml"))).getId();
+        Long rssId = sourceRepository.save(new Source("RSS", SourceType.RSS, localhostUrl("/feed.xml"), Instant.now())).getId();
         Long htmlId = sourceRepository.save(new Source("HTML", SourceType.HTML, localhostUrl("/list/today"),
-                new HtmlSelectors("li.article", null, null, null, null, null))).getId();
+                new HtmlSelectors("li.article", null, null, null, null, null), Instant.now())).getId();
 
         DispatchResult result = dispatcher.dispatchDue();
 

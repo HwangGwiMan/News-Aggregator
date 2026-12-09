@@ -17,6 +17,7 @@ import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import java.time.Instant;
 
 /**
  * 선택자 설정이 jsonb로 저장되고 record로 다시 읽히는지(Hibernate + Jackson 3), DB 제약조건이 규칙을 지키는지 확인한다.
@@ -39,7 +40,7 @@ class SourceHtmlSelectorsPersistenceTest {
     void selectorsRoundTripThroughJsonb() {
         HtmlSelectors selectors = new HtmlSelectors("ul.news > li", "a.headline", null, "p.lead", "time", "Asia/Seoul");
         Long id = sourceRepository.saveAndFlush(
-                new Source("HTML", SourceType.HTML, "https://example.com/news", selectors)).getId();
+                new Source("HTML", SourceType.HTML, "https://example.com/news", selectors, Instant.now())).getId();
         entityManager.clear(); // 1차 캐시를 비워 DB에서 다시 읽게 한다
 
         assertThat(sourceRepository.findById(id).orElseThrow().getHtmlSelectors()).isEqualTo(selectors);
@@ -54,7 +55,7 @@ class SourceHtmlSelectorsPersistenceTest {
 
     @Test
     void otherTypesStoreNull() {
-        Long id = sourceRepository.saveAndFlush(new Source("RSS", SourceType.RSS, "https://example.com/rss")).getId();
+        Long id = sourceRepository.saveAndFlush(new Source("RSS", SourceType.RSS, "https://example.com/rss", Instant.now())).getId();
 
         assertThat(jdbcTemplate.queryForObject(
                 "select html_selectors is null from source where id = ?", Boolean.class, id)).isTrue();
@@ -69,7 +70,8 @@ class SourceHtmlSelectorsPersistenceTest {
     })
     void dbConstraintsRejectMismatchedSelectors(String type, String json, String constraint) {
         assertThatThrownBy(() -> jdbcTemplate.update(
-                "insert into source (name, type, url, html_selectors) values ('x', ?, 'https://example.com/x', ?::jsonb)",
+                "insert into source (name, type, url, html_selectors, next_fetch_at)"
+                        + " values ('x', ?, 'https://example.com/x', ?::jsonb, now())",
                 type, json))
                 .isInstanceOf(DataIntegrityViolationException.class)
                 .hasMessageContaining(constraint);

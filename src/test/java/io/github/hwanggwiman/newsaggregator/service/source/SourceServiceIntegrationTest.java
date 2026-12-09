@@ -225,7 +225,7 @@ class SourceServiceIntegrationTest {
         CountDownLatch releaseOther = new CountDownLatch(1);
         CompletableFuture<Void> other = CompletableFuture.runAsync(() ->
                 new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
-                    sourceRepository.saveAndFlush(new Source("다른 요청", SourceType.RSS, URL));
+                    sourceRepository.saveAndFlush(new Source("다른 요청", SourceType.RSS, URL, Instant.now()));
                     otherInserted.countDown();
                     LockWaits.await(releaseOther);
                 }));

@@ -72,7 +72,8 @@ public class SourceService {
         }
         // 유형과 선택자 설정의 짝은 요청 검증(@HtmlSelectorsMatchType)이 먼저 확인하고, 엔티티가 한 번 더 막는다.
         HtmlSelectors selectors = request.html() == null ? null : request.html().toDomain();
-        Source source = new Source(request.name().strip(), request.type(), url, selectors);
+        // 첫 수집 시각 = 지금(Clock). 수집 대상을 고르는 Dispatcher와 같은 시계라야 등록 즉시 수집 대상이 된다
+        Source source = new Source(request.name().strip(), request.type(), url, selectors, clock.instant());
         if (request.fetchIntervalMinutes() != null) {
             source.changeFetchInterval(request.fetchIntervalMinutes());
         }

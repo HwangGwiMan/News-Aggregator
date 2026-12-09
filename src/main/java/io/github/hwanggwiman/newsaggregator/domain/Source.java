@@ -23,7 +23,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import org.hibernate.annotations.Generated;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -68,10 +67,12 @@ public class Source extends BaseTimeEntity {
     private int fetchIntervalMinutes = DEFAULT_FETCH_INTERVAL_MINUTES;
 
     /**
-     * 처음 저장할 때는 INSERT에서 빼고 DB 기본값 now()를 쓴다. Hibernate가 저장 직후 값을 다시 읽어 온다.
-     * (엔티티는 현재 시각(Clock)을 모르므로, "등록 즉시 수집 대상"이라는 기본값은 DB에 맡긴다)
+     * 다음 수집 시각. 새 소스는 만든 시각(생성자의 now)이라 바로 수집 대상이다.
+     *
+     * <p>DB now()에 맡기지 않는다: 수집 대상은 앱의 Clock으로 고르므로(Dispatcher), 첫 값을 DB 시계로 정하면 두 시계가
+     * 어긋날 때(Docker Desktop처럼 DB가 다른 VM에서 돌 때) 방금 등록한 소스가 "아직 때가 아님"이 된다(#96).
+     * 일정에 쓰는 시각은 모두 앱 시계 하나로 정한다. 그래서 V9에서 DB 기본값도 지웠다.
      */
-    @Generated
     @Column(name = "next_fetch_at", nullable = false)
     private Instant nextFetchAt;
 
@@ -116,17 +117,25 @@ public class Source extends BaseTimeEntity {
     protected Source() {
     }
 
-    /** 선택자 설정이 필요 없는 유형(RSS 등)용. */
-    public Source(String name, SourceType type, String url) {
-        this(name, type, url, null);
+    /**
+     * 선택자 설정이 필요 없는 유형(RSS 등)용.
+     *
+     * @param now 만든 시각(Clock). 첫 수집 시각이 된다
+     */
+    public Source(String name, SourceType type, String url, Instant now) {
+        this(name, type, url, null, now);
     }
 
-    /** @param htmlSelectors HTML 소스는 필수, 다른 유형은 null */
-    public Source(String name, SourceType type, String url, HtmlSelectors htmlSelectors) {
+    /**
+     * @param htmlSelectors HTML 소스는 필수, 다른 유형은 null
+     * @param now           만든 시각(Clock). 첫 수집 시각이 된다
+     */
+    public Source(String name, SourceType type, String url, HtmlSelectors htmlSelectors, Instant now) {
         this.name = requireName(name);
         this.type = Objects.requireNonNull(type, "type");
         this.url = requireHttpUrl(url);
         this.htmlSelectors = requireSelectorsMatchType(this.type, htmlSelectors);
+        this.nextFetchAt = Objects.requireNonNull(now, "now");
     }
 
     private static HtmlSelectors requireSelectorsMatchType(SourceType type, HtmlSelectors selectors) {

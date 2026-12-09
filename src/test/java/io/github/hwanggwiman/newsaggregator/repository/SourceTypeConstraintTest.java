@@ -51,7 +51,10 @@ class SourceTypeConstraintTest {
     @Test
     void dbRejectsUnknownType() {
         assertThatThrownBy(() -> jdbcTemplate.update(
-                "insert into source (name, type, url) values ('잘못된 소스', 'UNKNOWN', 'https://example.com/x')"))
-                .isInstanceOf(DataIntegrityViolationException.class);
+                "insert into source (name, type, url, next_fetch_at)"
+                        + " values ('잘못된 소스', 'UNKNOWN', 'https://example.com/x', now())"))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                // 다른 제약조건(NOT NULL 등)으로 실패한 것이 아닌지
+                .hasMessageContaining("source_type_check");
     }
 }

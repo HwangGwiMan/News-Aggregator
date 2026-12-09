@@ -45,7 +45,7 @@ class SourceClaimConcurrencyTest {
     @Test
     void secondClaimerSkipsLockedRowsWithoutWaiting() throws Exception {
         for (String name : List.of("a", "b", "c")) {
-            sourceRepository.save(new Source(name, SourceType.RSS, "https://example.com/" + name));
+            sourceRepository.save(new Source(name, SourceType.RSS, "https://example.com/" + name, Instant.now()));
         }
         Instant now = Instant.now().plusSeconds(60);
         CountDownLatch firstClaimed = new CountDownLatch(1);

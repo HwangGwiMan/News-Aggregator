@@ -52,8 +52,8 @@ class DefaultArticleStoreTest {
 
     @BeforeEach
     void setUp() {
-        rss = sourceRepository.save(new Source("RSS 소스", SourceType.RSS, "https://example.com/rss"));
-        api = sourceRepository.save(new Source("API 소스", SourceType.API, "https://example.com/api"));
+        rss = sourceRepository.save(new Source("RSS 소스", SourceType.RSS, "https://example.com/rss", NOW));
+        api = sourceRepository.save(new Source("API 소스", SourceType.API, "https://example.com/api", NOW));
     }
 
     static NormalizedArticle article(String key, String title) {
@@ -133,7 +133,7 @@ class DefaultArticleStoreTest {
 
     @Test
     void unsavedSourceIsRejected() {
-        Source unsaved = new Source("저장 안 된 소스", SourceType.RSS, "https://example.com/new");
+        Source unsaved = new Source("저장 안 된 소스", SourceType.RSS, "https://example.com/new", NOW);
 
         assertThatThrownBy(() -> store.saveAll(unsaved, List.of(article("a", "제목"))))
                 .isInstanceOf(NullPointerException.class);
