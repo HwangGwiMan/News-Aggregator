@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import {
   item,
@@ -354,5 +354,106 @@ describe('ItemsView', () => {
 
       expect(wrapper.find('.label-filter').exists()).toBe(false)
     })
+  })
+})
+
+describe('ItemsView (새 기사 알림)', () => {
+  const INTERVAL = 60_000
+
+  /** 기사는 list 순서대로(맨 앞이 최신), size만큼 돌려준다. 테스트가 list 앞에 넣으면 새 기사가 들어온 것 */
+  function stubGrowingServer(list: ReturnType<typeof item>[]) {
+    return stubServer({
+      sources: () => jsonResponse([source(1, '뉴스')]),
+      items: (query) =>
+        jsonResponse({ items: list.slice(0, Number(query.size ?? 20)), nextCursor: null }),
+    })
+  }
+
+  const notice = (wrapper: Awaited<ReturnType<typeof mountApp>>['wrapper']) =>
+    wrapper.find('.new-items button')
+  const announcement = (wrapper: Awaited<ReturnType<typeof mountApp>>['wrapper']) =>
+    wrapper.get('.new-items [aria-live="polite"]').text()
+
+  let unmount: (() => void) | null = null
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    // jsdom은 스크롤을 구현하지 않는다(부르면 "Not implemented" 오류를 찍음)
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    unmount?.()
+    unmount = null
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('새 기사가 들어오면 목록은 그대로 두고 버튼과 안내를 보여 준다', async () => {
+    const list = [item(2, { title: '기사 2' }), item(1, { title: '기사 1' })]
+    const fetch = stubGrowingServer(list)
+    const { wrapper } = await mountApp('/?q=기사')
+    expect(announcement(wrapper)).toBe('')
+
+    await vi.advanceTimersByTimeAsync(INTERVAL)
+    await flushPromises()
+    expect(notice(wrapper).exists()).toBe(false)
+
+    list.unshift(item(3, { title: '기사 3' }))
+    await vi.advanceTimersByTimeAsync(INTERVAL)
+    await flushPromises()
+
+    expect(notice(wrapper).text()).toBe('새 기사가 있습니다 · 보기')
+    expect(announcement(wrapper)).toBe('새 기사가 있습니다.')
+    expect(titles(wrapper)).toEqual(['기사 2', '기사 1'])
+    // 확인 요청도 같은 검색 조건으로 보낸다
+    expect(itemQueries(fetch)).toEqual([{ q: '기사' }, { q: '기사' }, { q: '기사' }])
+  })
+
+  it('버튼을 누르면 첫 페이지부터 다시 불러오고, 맨 위로 올리고, 목록 제목으로 포커스를 옮긴다', async () => {
+    const list = [item(2, { title: '기사 2' }), item(1, { title: '기사 1' })]
+    stubGrowingServer(list)
+    const { wrapper } = await mountApp('/', { attachToDocument: true })
+    unmount = () => wrapper.unmount()
+    list.unshift(item(3, { title: '기사 3' }))
+    await vi.advanceTimersByTimeAsync(INTERVAL)
+    await flushPromises()
+
+    await notice(wrapper).trigger('click')
+    await flushPromises()
+
+    expect(titles(wrapper)).toEqual(['기사 3', '기사 2', '기사 1'])
+    expect(notice(wrapper).exists()).toBe(false)
+    expect(announcement(wrapper)).toBe('')
+    expect(window.scrollTo).toHaveBeenCalledWith({ top: 0 })
+    expect(document.activeElement?.textContent).toBe('기사 목록')
+  })
+
+  it('조건을 바꾸면 알림을 내리고 새 조건으로 다시 센다', async () => {
+    const list = [item(2), item(1)]
+    const fetch = stubGrowingServer(list)
+    const { wrapper } = await mountApp('/')
+    list.unshift(item(3))
+    await vi.advanceTimersByTimeAsync(INTERVAL)
+    await flushPromises()
+    expect(notice(wrapper).exists()).toBe(true)
+
+    await wrapper.get('select').setValue('1')
+    await flushPromises()
+    expect(notice(wrapper).exists()).toBe(false)
+    expect(itemQueries(fetch)).toEqual([{}, {}, { sourceId: '1' }])
+
+    await vi.advanceTimersByTimeAsync(INTERVAL)
+    await flushPromises()
+    expect(itemQueries(fetch)).toEqual([{}, {}, { sourceId: '1' }, { sourceId: '1' }])
+  })
+
+  it('검색어가 한도를 넘어 목록을 요청하지 않을 때는 확인도 하지 않는다', async () => {
+    const fetch = stubGrowingServer([item(1)])
+    await mountApp(`/?q=${'가'.repeat(101)}`)
+
+    await vi.advanceTimersByTimeAsync(INTERVAL * 3)
+    await flushPromises()
+    expect(itemQueries(fetch)).toEqual([])
   })
 })

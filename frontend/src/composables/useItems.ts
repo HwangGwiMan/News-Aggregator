@@ -104,6 +104,11 @@ export function useItems(filter: Readonly<Ref<ItemFilter | null>>, pageSize = 20
     return load(!loaded.value)
   }
 
+  /** 목록을 비우고 첫 페이지부터 다시 불러온다 (새 기사 보기). "더 보기"로 받은 기사는 버린다 */
+  function reload(): Promise<void> {
+    return load(true)
+  }
+
   watch(
     filter,
     (now, before) => {
@@ -114,5 +119,5 @@ export function useItems(filter: Readonly<Ref<ItemFilter | null>>, pageSize = 20
   // 이 상태를 쓰는 컴포넌트가 사라지면 진행 중인 요청도 취소한다.
   onScopeDispose(() => inFlight?.abort())
 
-  return { items, loading, error, loaded, hasMore, loadMore, retry }
+  return { items, loading, error, loaded, hasMore, loadMore, retry, reload }
 }
