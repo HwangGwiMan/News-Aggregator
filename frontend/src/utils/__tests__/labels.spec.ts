@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { caseVariantOf, labelError, normalizeLabel, normalizeLabels, sameLabels } from '../labels'
+import {
+  caseVariantOf,
+  emptyItemsMessage,
+  labelError,
+  normalizeLabel,
+  normalizeLabels,
+  readLabelQuery,
+  sameLabels,
+} from '../labels'
 
 describe('normalizeLabel', () => {
   it('유니코드 공백(전각·줄 바꿈 없는 공백·탭·줄 바꿈)을 하나로 줄이고 앞뒤를 지운다', () => {
@@ -54,5 +62,55 @@ describe('caseVariantOf', () => {
   it('똑같은 이름이거나 없으면 null', () => {
     expect(caseVariantOf('AI', ['AI'])).toBeNull()
     expect(caseVariantOf('ML', ['AI'])).toBeNull()
+  })
+})
+
+describe('readLabelQuery', () => {
+  it('서버와 같이 정리한 라벨을 읽는다', () => {
+    expect(readLabelQuery('  AI　 뉴스 ')).toEqual({ label: 'AI 뉴스', error: null })
+  })
+
+  it('비었거나 공백뿐이면 조건 없음 (오류 아님)', () => {
+    expect(readLabelQuery('')).toEqual({ label: null, error: null })
+    expect(readLabelQuery(' \t ')).toEqual({ label: null, error: null })
+  })
+
+  it('서버가 400으로 거절할 값이면 오류 (31자 이상, 제어 문자)', () => {
+    expect(readLabelQuery('가'.repeat(30))).toEqual({ label: '가'.repeat(30), error: null })
+    expect(readLabelQuery('가'.repeat(31))).toEqual({
+      label: null,
+      error: '라벨은 30자까지 쓸 수 있습니다. (지금 31자)',
+    })
+    expect(readLabelQuery('A\u0000I').error).toBe(
+      '라벨에 제어 문자(보이지 않는 글자)를 쓸 수 없습니다.',
+    )
+  })
+})
+
+describe('emptyItemsMessage', () => {
+  it('조건이 없거나 소스만 골랐으면 기본 문구(undefined)', () => {
+    expect(emptyItemsMessage({ search: null, label: null, sourceSelected: false })).toBeUndefined()
+    expect(emptyItemsMessage({ search: null, label: null, sourceSelected: true })).toBeUndefined()
+  })
+
+  it('검색어가 있으면 고른 조건을 앞에 붙인다', () => {
+    expect(emptyItemsMessage({ search: '경제', label: null, sourceSelected: false })).toBe(
+      "'경제'에 맞는 기사가 없습니다.",
+    )
+    expect(emptyItemsMessage({ search: '경제', label: null, sourceSelected: true })).toBe(
+      "선택한 소스에서 '경제'에 맞는 기사가 없습니다.",
+    )
+    expect(emptyItemsMessage({ search: '경제', label: 'AI', sourceSelected: true })).toBe(
+      "'AI' 라벨·선택한 소스에서 '경제'에 맞는 기사가 없습니다.",
+    )
+  })
+
+  it('라벨만 골랐으면 라벨을 넣어 알린다', () => {
+    expect(emptyItemsMessage({ search: null, label: 'AI', sourceSelected: false })).toBe(
+      "'AI' 라벨이 붙은 소스의 기사가 없습니다.",
+    )
+    expect(emptyItemsMessage({ search: null, label: 'AI', sourceSelected: true })).toBe(
+      "선택한 소스에서 'AI' 라벨로 찾은 기사가 없습니다.",
+    )
   })
 })

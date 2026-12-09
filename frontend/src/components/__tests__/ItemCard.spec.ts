@@ -94,4 +94,30 @@ describe('ItemCard', () => {
     expect(wrapper.find('.author').exists()).toBe(false)
     expect(wrapper.get('.source').text()).toBe('뉴스')
   })
+
+  it('소스의 라벨을 소스 이름 옆에 글자 그대로 보여 주고, 화면 낭독기에는 "라벨:"을 먼저 읽힌다', () => {
+    const wrapper = mount(ItemCard, {
+      props: { item: item(1), labels: ['AI', '<b>경제</b>'] },
+    })
+
+    expect(wrapper.findAll('.labels .label-chip').map((c) => c.text())).toEqual([
+      'AI',
+      '<b>경제</b>',
+    ])
+    expect(wrapper.get('.labels .visually-hidden').text()).toBe('라벨:')
+    expect(wrapper.find('b').exists()).toBe(false)
+  })
+
+  it('라벨이 없으면 라벨 자리를 그리지 않는다', () => {
+    expect(
+      mount(ItemCard, { props: { item: item(1) } })
+        .find('.labels')
+        .exists(),
+    ).toBe(false)
+    expect(
+      mount(ItemCard, { props: { item: item(1), labels: [] } })
+        .find('.labels')
+        .exists(),
+    ).toBe(false)
+  })
 })

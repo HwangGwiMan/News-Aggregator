@@ -193,5 +193,166 @@ describe('ItemsView', () => {
       await flushPromises()
       expect(itemQueries(fetch)).toEqual([{ q: 'a b' }])
     })
+
+    it('주소의 검색어에 제어 문자가 있으면 요청하지 않는다 (서버가 400으로 거절)', async () => {
+      const fetch = stubNewsServer()
+      const { wrapper } = await mountApp('/?q=%E2%80%8B%00')
+
+      expect(itemQueries(fetch)).toEqual([])
+      expect(wrapper.get('#item-search-message').text()).toBe(
+        '검색어에 제어 문자(보이지 않는 글자)를 쓸 수 없습니다.',
+      )
+      expect(wrapper.text()).toContain('검색어를 고친 뒤 다시 검색해 주세요.')
+    })
+  })
+
+  describe('라벨', () => {
+    /** 소스 1(뉴스: AI·경제), 2(블로그: AI), 3(일기: 라벨 없음). 기사는 라벨이 붙은 소스의 것만 돌려준다 */
+    function stubLabelServer(options: { labels?: () => Response } = {}) {
+      const sources = [
+        source(1, '뉴스', true, { labels: ['AI', '경제'] }),
+        source(2, '블로그', true, { labels: ['AI'] }),
+        source(3, '일기'),
+      ]
+      return stubServer({
+        sources: () => jsonResponse(sources),
+        labels:
+          options.labels ??
+          (() =>
+            jsonResponse([
+              { name: 'AI', sourceCount: 2 },
+              { name: '경제', sourceCount: 1 },
+            ])),
+        items: (query) => {
+          const all = sources.map((s) =>
+            item(s.id * 10, { title: `${s.name} 기사`, source: { id: s.id, name: s.name } }),
+          )
+          const items = all
+            .filter((i) => !query.sourceId || String(i.source.id) === query.sourceId)
+            .filter(
+              (i) =>
+                !query.label ||
+                sources.find((s) => s.id === i.source.id)!.labels.includes(query.label),
+            )
+          return jsonResponse({ items, nextCursor: null })
+        },
+      })
+    }
+
+    const chips = (wrapper: Awaited<ReturnType<typeof mountApp>>['wrapper']) =>
+      wrapper
+        .findAll('.label-filter button')
+        .map((b) => (b.attributes('aria-pressed') === 'true' ? `[${b.text()}]` : b.text()))
+
+    it('주소의 label로 그 라벨이 붙은 소스의 기사를 불러오고, 칩이 눌린 상태다', async () => {
+      const fetch = stubLabelServer()
+      const { wrapper } = await mountApp('/?label=경제')
+
+      expect(itemQueries(fetch)).toEqual([{ label: '경제' }])
+      expect(titles(wrapper)).toEqual(['뉴스 기사'])
+      expect(chips(wrapper)).toEqual(['전체', 'AI', '[경제]'])
+    })
+
+    it('기사 카드에 소스의 라벨을 보여 준다', async () => {
+      stubLabelServer()
+      const { wrapper } = await mountApp('/')
+
+      expect(
+        wrapper.findAll('article').map((a) => a.findAll('.label-chip').map((c) => c.text())),
+      ).toEqual([['AI', '경제'], ['AI'], []])
+    })
+
+    it('칩을 누르면 주소(?label=)가 바뀌고 소스·검색 조건과 함께 쓴다. 다시 누르면 빠진다', async () => {
+      const fetch = stubLabelServer()
+      const { wrapper, router } = await mountApp('/?sourceId=1&q=기사')
+      const chip = (text: string) =>
+        wrapper.findAll('.label-filter button').find((b) => b.text() === text)!
+
+      await chip('AI').trigger('click')
+      await flushPromises()
+      expect(router.currentRoute.value.query).toEqual({ sourceId: '1', q: '기사', label: 'AI' })
+      expect(chips(wrapper)).toEqual(['전체', '[AI]', '경제'])
+
+      await chip('AI').trigger('click')
+      await flushPromises()
+      expect(router.currentRoute.value.query).toEqual({ sourceId: '1', q: '기사' })
+      expect(itemQueries(fetch)).toEqual([
+        { sourceId: '1', q: '기사' },
+        { sourceId: '1', q: '기사', label: 'AI' },
+        { sourceId: '1', q: '기사' },
+      ])
+
+      router.back()
+      await flushPromises()
+      expect(router.currentRoute.value.query).toEqual({ sourceId: '1', q: '기사', label: 'AI' })
+      expect(chips(wrapper)).toEqual(['전체', '[AI]', '경제'])
+    })
+
+    it('주소의 라벨은 정리한 모양으로 바꾸고, 공백뿐이면 지운다 (다른 조건과 한 번에)', async () => {
+      const fetch = stubLabelServer()
+      const { router } = await mountApp('/?label=%20AI%20&q=%20기사%20&sourceId=abc')
+
+      expect(router.currentRoute.value.query).toEqual({ label: 'AI', q: '기사' })
+      expect(itemQueries(fetch)).toEqual([{ label: 'AI', q: '기사' }])
+
+      await router.push('/?label=%20%20')
+      await flushPromises()
+      expect(router.currentRoute.value.fullPath).toBe('/')
+    })
+
+    it('주소의 라벨을 쓸 수 없으면 요청하지 않고 알리며, "라벨 조건 지우기"로 지운다', async () => {
+      const fetch = stubLabelServer()
+      const long = '가'.repeat(31)
+      const { wrapper, router } = await mountApp(`/?label=${long}&q=기사`)
+
+      expect(itemQueries(fetch)).toEqual([])
+      expect(router.currentRoute.value.query).toEqual({ label: long, q: '기사' })
+      expect(wrapper.text()).toContain(
+        '주소의 라벨 조건을 쓸 수 없습니다. 라벨은 30자까지 쓸 수 있습니다. (지금 31자)',
+      )
+      expect(chips(wrapper)).toEqual(['전체', 'AI', '경제']) // 어느 것도 눌리지 않음
+      expect(wrapper.find('article').exists()).toBe(false)
+
+      await wrapper
+        .findAll('button')
+        .find((b) => b.text() === '라벨 조건 지우기')!
+        .trigger('click')
+      await flushPromises()
+      expect(router.currentRoute.value.query).toEqual({ q: '기사' })
+      expect(itemQueries(fetch)).toEqual([{ q: '기사' }])
+    })
+
+    it('라벨에 제어 문자가 있으면 요청하지 않는다', async () => {
+      const fetch = stubLabelServer()
+      const { wrapper } = await mountApp('/?label=A%00I')
+
+      expect(itemQueries(fetch)).toEqual([])
+      expect(wrapper.text()).toContain('라벨에 제어 문자(보이지 않는 글자)를 쓸 수 없습니다.')
+    })
+
+    it('없는 라벨은 칩으로 따로 보여 주고, 라벨을 넣어 빈 목록을 알린다', async () => {
+      stubLabelServer()
+      const { wrapper } = await mountApp('/?label=지운라벨')
+
+      expect(chips(wrapper)).toEqual(['전체', '[지운라벨]', 'AI', '경제'])
+      expect(wrapper.text()).toContain("'지운라벨' 라벨이 붙은 소스의 기사가 없습니다.")
+    })
+
+    it('라벨 목록을 불러오지 못해도 주소의 라벨로 거른 기사 목록은 보여 준다', async () => {
+      const fetch = stubLabelServer({ labels: () => problemResponse(500, '서버 오류') })
+      const { wrapper } = await mountApp('/?label=AI')
+
+      expect(wrapper.text()).toContain('라벨 목록을 불러오지 못했습니다.')
+      expect(chips(wrapper)).toEqual(['전체', '[AI]'])
+      expect(itemQueries(fetch)).toEqual([{ label: 'AI' }])
+      expect(titles(wrapper)).toEqual(['뉴스 기사', '블로그 기사'])
+    })
+
+    it('라벨을 쓰지 않으면(라벨 0개) 라벨 필터를 그리지 않는다', async () => {
+      stubNewsServer()
+      const { wrapper } = await mountApp('/')
+
+      expect(wrapper.find('.label-filter').exists()).toBe(false)
+    })
   })
 })

@@ -15,8 +15,14 @@ const props = withDefaults(
     highlight?: readonly string[]
     /** 기사가 하나도 없을 때 문구. 검색 중이면 "맞는 기사가 없다"고 바꿔 보여 준다 */
     emptyMessage?: string
+    /** 소스 id → 그 소스의 라벨. 기사 카드에 소스 이름과 함께 보여 준다 */
+    labelsBySource?: ReadonlyMap<number, readonly string[]>
   }>(),
-  { highlight: () => [], emptyMessage: '아직 수집한 기사가 없습니다.' },
+  {
+    highlight: () => [],
+    emptyMessage: '아직 수집한 기사가 없습니다.',
+    labelsBySource: () => new Map(),
+  },
 )
 
 const emit = defineEmits<{
@@ -30,7 +36,13 @@ const isEmpty = computed(() => props.loaded && props.items.length === 0 && !prop
 
 <template>
   <section class="item-list" :aria-busy="loading">
-    <ItemCard v-for="item in items" :key="item.id" :item="item" :highlight="highlight" />
+    <ItemCard
+      v-for="item in items"
+      :key="item.id"
+      :item="item"
+      :highlight="highlight"
+      :labels="labelsBySource.get(item.source.id)"
+    />
 
     <!-- 상태 문구는 화면 낭독기가 바뀔 때마다 읽어 준다(aria-live). -->
     <div class="status" aria-live="polite">

@@ -53,3 +53,37 @@ export function caseVariantOf(label: string, existing: readonly string[]): strin
   const lower = label.toLowerCase()
   return existing.find((name) => name !== label && name.toLowerCase() === lower) ?? null
 }
+
+/**
+ * 주소의 라벨 조건(`?label=`)을 읽는다. 서버와 같이 정리한 뒤:
+ * - 비었으면 조건 없음 (`label: null`, 400 아님)
+ * - 서버가 400으로 거절할 값(31자 이상, 제어 문자)이면 `error`. 화면은 요청하지 않는다 (보내 봐야 계속 실패)
+ */
+export function readLabelQuery(text: string): { label: string | null; error: string | null } {
+  const normalized = normalizeLabel(text)
+  if (normalized === '') return { label: null, error: null }
+  const error = labelError(normalized)
+  return error ? { label: null, error } : { label: normalized, error: null }
+}
+
+/**
+ * 기사가 하나도 없을 때 문구. 고른 조건(검색어, 라벨, 소스)을 넣어 "왜 비었는지" 알 수 있게 한다.
+ * 조건이 없으면 undefined (목록의 기본 문구 "아직 수집한 기사가 없습니다.")
+ */
+export function emptyItemsMessage(conditions: {
+  search: string | null
+  label: string | null
+  sourceSelected: boolean
+}): string | undefined {
+  const { search, label, sourceSelected } = conditions
+  const where = [label ? `'${label}' 라벨` : null, sourceSelected ? '선택한 소스' : null]
+    .filter(Boolean)
+    .join('·')
+  if (search) return `${where ? `${where}에서 ` : ''}'${search}'에 맞는 기사가 없습니다.`
+  if (label) {
+    return sourceSelected
+      ? `선택한 소스에서 '${label}' 라벨로 찾은 기사가 없습니다.`
+      : `'${label}' 라벨이 붙은 소스의 기사가 없습니다.`
+  }
+  return undefined
+}

@@ -42,6 +42,21 @@ describe('ItemList', () => {
     expect(list.get('mark').text()).toBe('경제')
   })
 
+  it('기사마다 그 소스의 라벨을 카드에 넘긴다 (없는 소스는 라벨 없음)', () => {
+    const wrapper = mountList({
+      items: [
+        item(1, { source: { id: 1, name: '뉴스' } }),
+        item(2, { source: { id: 2, name: '블로그' } }),
+      ],
+      labelsBySource: new Map([[1, ['AI', '경제']]]),
+    })
+
+    expect(wrapper.findAllComponents(ItemCard).map((c) => c.props('labels'))).toEqual([
+      ['AI', '경제'],
+      [],
+    ])
+  })
+
   it('다음 페이지가 있으면 "더 보기" 버튼을 보여 주고, 누르면 loadMore를 알린다', async () => {
     const wrapper = mountList({ items: [item(1)], hasMore: true })
 
