@@ -27,12 +27,12 @@ const displayTime = computed(() => formatDateTime(props.item.displayAt))
 -->
 <template>
   <article class="item-card">
-    <h2 class="title">
+    <h3 class="title">
       <a v-if="href" :href="href" target="_blank" rel="noopener noreferrer">
         <HighlightedText :text="item.title" :words="highlight" />
       </a>
       <span v-else><HighlightedText :text="item.title" :words="highlight" /></span>
-    </h2>
+    </h3>
     <p class="meta">
       <span class="source">{{ item.source.name }}</span>
       <span v-if="labels.length > 0" class="labels">

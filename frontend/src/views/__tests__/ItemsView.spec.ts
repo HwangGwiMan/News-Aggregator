@@ -33,7 +33,7 @@ function stubNewsServer() {
 }
 
 const titles = (wrapper: Awaited<ReturnType<typeof mountApp>>['wrapper']) =>
-  wrapper.findAll('article h2').map((h) => h.text())
+  wrapper.findAll('article h3').map((h) => h.text())
 
 describe('ItemsView', () => {
   it('주소의 sourceId로 그 소스의 기사를 불러오고 필터에도 표시한다', async () => {
@@ -121,7 +121,7 @@ describe('ItemsView', () => {
       expect(router.currentRoute.value.query).toEqual({ sourceId: '1', q: '뉴스 기사' })
       expect(itemQueries(fetch)).toEqual([{ sourceId: '1' }, { sourceId: '1', q: '뉴스 기사' }])
       expect(titles(wrapper)).toEqual(['뉴스 기사'])
-      expect(wrapper.findAll('article h2 mark').map((m) => m.text())).toEqual(['뉴스', '기사'])
+      expect(wrapper.findAll('article h3 mark').map((m) => m.text())).toEqual(['뉴스', '기사'])
       expect(wrapper.get('.search-status').text()).toContain("'뉴스 기사' 검색 결과")
     })
 

@@ -97,7 +97,7 @@ function describedBy(field: 'username' | 'password'): string | undefined {
 
 <template>
   <section class="login" aria-labelledby="login-title">
-    <h2 id="login-title">로그인</h2>
+    <h2 id="login-title" tabindex="-1">로그인</h2>
     <form class="login-form" @submit.prevent="submit">
       <div v-if="message" class="form-error" role="alert">{{ message }}</div>
 

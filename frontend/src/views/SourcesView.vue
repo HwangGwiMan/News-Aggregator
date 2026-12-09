@@ -30,7 +30,7 @@ const errorMessage = computed(() => (error.value ? describeError(error.value) : 
 
 <template>
   <div class="toolbar">
-    <h2>소스 관리</h2>
+    <h2 tabindex="-1">소스 관리</h2>
     <div class="toolbar-actions">
       <RouterLink :to="{ name: 'source-new' }" class="add">소스 추가</RouterLink>
       <button type="button" :disabled="loading || actions.busy.value" @click="refresh">
@@ -88,10 +88,6 @@ const errorMessage = computed(() => (error.value ? describeError(error.value) : 
   color: var(--color-success);
   border: 1px solid currentColor;
   border-radius: 6px;
-}
-
-.flash:focus {
-  outline: none;
 }
 
 h2 {

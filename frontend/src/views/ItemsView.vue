@@ -123,6 +123,8 @@ const emptyMessage = computed(() =>
 </script>
 
 <template>
+  <!-- 보이는 제목은 없지만(상단 메뉴의 "기사"가 같은 뜻) 화면 낭독기의 제목 탐색과 화면 이동 포커스(App.vue)를 위해 둔다 -->
+  <h2 class="visually-hidden" tabindex="-1">기사 목록</h2>
   <div class="toolbar">
     <SearchBox :query="rawQuery" @search="setSearch" />
     <SourceFilter v-model="sourceId" :sources="sources" :unavailable="sourcesError !== null" />
