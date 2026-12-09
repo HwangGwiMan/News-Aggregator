@@ -52,7 +52,7 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 | #67 | 운영 로그: 로그인 기록과 로그 크기 제한 (#66) | 로그인 성공·실패는 주소만(입력값은 남기지 않음), 차단은 곳마다 창에 한 번. compose 모든 서비스에 json-file 10MB × 3 |
 | #69 | 첫 배포 준비: 메모리 한도와 DB 백업 (#68) | 앱에만 `mem_limit` 768MB, 힙은 한도의 50%(힙 밖이 약 240MB로 고정이라 75%는 작은 한도에서 OOM kill). 백업은 같은 postgres 이미지의 `pg_dump`를 하루 한 번 서버 디렉터리에 7개, 복원은 `pg_restore --clean --if-exists`(빈 볼륨에서도 확인) |
 | #90 | HTML 소스의 빈 링크·`#` 링크를 기사에서 빼기 (#83) | 걸러 내기는 Normalizer에서(기사 하나 실패 경로라 미리보기 `skipped`·수집 WARN이 그대로). 목록 페이지 주소는 Adapter가 `RawArticle.pageUrls`로 넘기고(받은 주소 + base 주소), 정규화한 URL끼리 비교 |
-| (이 PR) | 기사 즐겨찾기 API (#93) | `item`에 컬럼을 더하지 않고 별도 표 `item_bookmark`. 추가는 PUT·해제는 DELETE, 둘 다 멱등 204(없는 기사만 404), `insert ... select from item ... on conflict do nothing` 한 문장. 목록은 `bookmarked=true` 조건과 응답 `bookmarked`. "즐겨찾기만"은 즐겨찾기 표에 복사한 `display_at`의 인덱스 순서로 읽음(오래된 즐겨찾기가 많을 때 90ms → 0.1ms) |
+| #95 | 기사 즐겨찾기 API (#93) | `item`에 컬럼을 더하지 않고 별도 표 `item_bookmark`. 추가는 PUT·해제는 DELETE, 둘 다 멱등 204(없는 기사만 404), `insert ... select from item ... on conflict do nothing` 한 문장. 목록은 `bookmarked=true` 조건과 응답 `bookmarked`. "즐겨찾기만"은 즐겨찾기 표에 복사한 `display_at`의 인덱스 순서로 읽음(오래된 즐겨찾기가 많을 때 90ms → 0.1ms) |
 
 ## 프론트엔드
 
