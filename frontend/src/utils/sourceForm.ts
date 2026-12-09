@@ -14,6 +14,7 @@ import {
   type HtmlFormValues,
   type HtmlSelectorKey,
 } from './htmlSelectors'
+import { normalizeLabels, sameLabels } from './labels'
 
 /** 백엔드 Source의 제한과 같은 값 (Source.MAX_NAME_LENGTH, MIN/MAX/DEFAULT_FETCH_INTERVAL_MINUTES) */
 export const MAX_NAME_LENGTH = 100
@@ -30,12 +31,14 @@ export interface SourceFormValues {
   type: SourceType
   url: string
   fetchIntervalMinutes: number
+  /** 붙인 라벨 (붙인 순서). 유형과 상관없이 쓴다 */
+  labels: string[]
   html: HtmlFormValues
 }
 
 /** 오류를 붙일 수 있는 칸. 선택자 칸은 서버 errors의 필드 이름과 같은 `html.itemSelector` 모양 */
 export type SourceFormField =
-  'name' | 'type' | 'url' | 'fetchIntervalMinutes' | `html.${HtmlSelectorKey}`
+  'name' | 'type' | 'url' | 'fetchIntervalMinutes' | 'labels' | `html.${HtmlSelectorKey}`
 
 /** 폼 칸 순서. 서버 오류가 나면 이 순서로 첫 번째 틀린 칸에 포커스를 옮긴다 */
 export const SOURCE_FORM_FIELDS: readonly SourceFormField[] = [
@@ -43,6 +46,7 @@ export const SOURCE_FORM_FIELDS: readonly SourceFormField[] = [
   'type',
   'url',
   'fetchIntervalMinutes',
+  'labels',
   ...HTML_SELECTOR_FIELDS.map(({ key }) => `html.${key}` as const),
 ]
 
@@ -59,6 +63,7 @@ export function initialFormValues(source?: SourceResponse): SourceFormValues {
       type: 'RSS',
       url: '',
       fetchIntervalMinutes: DEFAULT_FETCH_INTERVAL,
+      labels: [],
       html: emptyHtmlFormValues(),
     }
   }
@@ -67,16 +72,23 @@ export function initialFormValues(source?: SourceResponse): SourceFormValues {
     type: source.type,
     url: source.url,
     fetchIntervalMinutes: source.fetchIntervalMinutes,
+    labels: [...source.labels],
     html: toHtmlFormValues(source.html),
   }
 }
 
 /**
- * 보내기 전 정리: 이름과 URL의 앞뒤 공백을 지운다.
+ * 보내기 전 정리: 이름과 URL의 앞뒤 공백을 지운다. 라벨은 서버와 같이 정리하고 같은 이름을 하나로.
  * 서버도 지우지만, URL 검증(@HttpUrl)은 공백을 지우기 전에 돌아서 " https://..."를 400으로 거절한다.
  */
 export function normalizeFormValues(values: SourceFormValues): SourceFormValues {
-  return { ...values, name: values.name.trim(), url: values.url.trim(), html: { ...values.html } }
+  return {
+    ...values,
+    name: values.name.trim(),
+    url: values.url.trim(),
+    labels: normalizeLabels(values.labels),
+    html: { ...values.html },
+  }
 }
 
 /** HTML 소스면 선택자 설정을 담고, 다른 유형이면 html을 보내지 않는다 (보내면 서버가 400) */
@@ -89,6 +101,8 @@ export function buildCreateRequest(values: SourceFormValues): SourceCreateReques
     fetchIntervalMinutes: v.fetchIntervalMinutes,
   }
   if (v.type === 'HTML') request.html = toHtmlSelectors(v.html)
+  // 라벨은 선택이다. 없으면 보내지 않는다 (생략 = 없음)
+  if (v.labels.length > 0) request.labels = v.labels
   return request
 }
 
@@ -118,6 +132,8 @@ export function buildSourcePatch(
   }
   // html은 일부만 보낼 수 없다(서버가 설정 전체를 바꿈). 바뀌었으면 칸 6개를 모두 보낸다.
   if (htmlChanged(original, v)) patch.html = toHtmlSelectors(v.html)
+  // labels도 보내면 전체를 바꾼다. 순서는 보지 않고(서버는 이름순) 바뀌었을 때만 목록 전체를, 모두 뺐으면 []를 보낸다.
+  if (!sameLabels(original.labels, v.labels)) patch.labels = v.labels
   return patch
 }
 

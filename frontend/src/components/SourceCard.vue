@@ -58,6 +58,18 @@ const selectorRows = computed(() => {
       <span class="status" :class="status">{{ statusLabel }}</span>
     </header>
 
+    <!-- 라벨을 누르면 그 라벨이 붙은 소스들의 기사 목록으로 간다 (소스 이름이 그 소스의 기사 목록 링크인 것과 같이) -->
+    <ul v-if="source.labels.length > 0" class="labels" aria-label="라벨">
+      <li v-for="label in source.labels" :key="label">
+        <RouterLink
+          class="label-chip"
+          :to="{ name: 'items', query: { label } }"
+          :aria-label="`${label} 라벨의 기사 보기`"
+          >{{ label }}</RouterLink
+        >
+      </li>
+    </ul>
+
     <dl>
       <dt>유형</dt>
       <dd>{{ source.type }}</dd>
@@ -212,6 +224,20 @@ dt {
 dd {
   margin: 0;
   min-width: 0;
+}
+
+.labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0 0 0.6rem;
+  padding: 0;
+  list-style: none;
+}
+
+.labels a:hover,
+.labels a:focus-visible {
+  border-color: var(--color-accent);
 }
 
 .url {

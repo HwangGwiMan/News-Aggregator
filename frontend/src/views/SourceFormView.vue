@@ -5,6 +5,7 @@ import { ApiError, describeError, isAbortError } from '@/api/client'
 import { createSource, fetchSource, updateSource } from '@/api/sources'
 import type { SourceResponse } from '@/api/types'
 import { setFlash } from '@/composables/flash'
+import { useLabels } from '@/composables/useLabels'
 import SourceForm from '@/components/SourceForm.vue'
 import { parsePositiveInt } from '@/utils/query'
 import {
@@ -67,6 +68,13 @@ const loadErrorMessage = computed(() =>
 
 const initial = computed(() => initialFormValues(source.value ?? undefined))
 
+// 이미 있는 라벨은 입력 제안에만 쓴다. 불러오지 못해도 라벨을 새로 쓸 수 있으므로 오류는 보여 주지 않는다.
+// 폼을 그릴 때 처음 불러온다(수정 화면은 소스 불러오기와 함께). 찾을 수 없는 소스면 요청하지 않는다.
+const { labels: existingLabels, load: loadLabels } = useLabels({ immediate: false })
+const labelSuggestions = computed(() => existingLabels.value.map((label) => label.name))
+const formWanted = computed(() => mode.value === 'create' || (id.value !== null && !notFound.value))
+watch(formWanted, (wanted) => wanted && void loadLabels(), { immediate: true })
+
 // 저장
 const errors = ref<SourceFormErrors>(NO_FORM_ERRORS)
 const submitting = ref(false)
@@ -127,6 +135,7 @@ async function save(values: SourceFormValues): Promise<void> {
     :initial="initial"
     :errors="errors"
     :submitting="submitting"
+    :label-suggestions="labelSuggestions"
     @submit="save"
   />
 </template>

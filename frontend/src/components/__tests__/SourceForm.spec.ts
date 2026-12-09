@@ -73,6 +73,7 @@ describe('SourceForm', () => {
             type: 'RSS',
             url: 'https://a.example/rss',
             fetchIntervalMinutes: 90,
+            labels: [],
             html: emptyHtmlFormValues(),
           },
         ],

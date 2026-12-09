@@ -2,9 +2,11 @@
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import type { SourceType } from '@/api/types'
 import HtmlPreviewResult from '@/components/HtmlPreviewResult.vue'
+import LabelInput from '@/components/LabelInput.vue'
 import { useHtmlPreview } from '@/composables/useHtmlPreview'
 import { formatInterval } from '@/utils/formatInterval'
 import { previewSummary, samePreviewRequest, toPreviewRequest } from '@/utils/htmlPreview'
+import { sameLabels } from '@/utils/labels'
 import {
   HTML_SELECTOR_FIELDS,
   MAX_SELECTOR_LENGTH,
@@ -31,13 +33,18 @@ import { safeHttpUrl } from '@/utils/url'
  * 소스 등록/수정 폼. 입력과 표시만 맡고, 저장(API)과 이동은 화면(SourceFormView)이 한다.
  * 수정 모드에서는 유형을 바꿀 수 없다 (수정 API에 유형이 없음).
  */
-const props = defineProps<{
-  mode: 'create' | 'edit'
-  initial: SourceFormValues
-  /** 서버가 돌려준 오류 (칸별 + 위쪽 문구) */
-  errors: SourceFormErrors
-  submitting: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    mode: 'create' | 'edit'
+    initial: SourceFormValues
+    /** 서버가 돌려준 오류 (칸별 + 위쪽 문구) */
+    errors: SourceFormErrors
+    submitting: boolean
+    /** 이미 있는 라벨 이름 (입력 제안). 불러오지 못했으면 빈 목록 */
+    labelSuggestions?: readonly string[]
+  }>(),
+  { labelSuggestions: () => [] },
+)
 
 const emit = defineEmits<{ submit: [values: SourceFormValues] }>()
 
@@ -56,16 +63,23 @@ const values = reactive<
   Omit<SourceFormValues, 'fetchIntervalMinutes'> & {
     fetchIntervalMinutes: number | ''
   }
->({ ...props.initial, html: { ...props.initial.html } })
+>({ ...props.initial, labels: [...props.initial.labels], html: { ...props.initial.html } })
 
 /** 선택자 칸은 HTML 소스일 때만 보인다. 숨긴 칸은 검증(required)도 하지 않는다 */
 const showHtml = computed(() => values.type === 'HTML')
 
 const formEl = ref<HTMLFormElement>()
-const fieldEls: Partial<Record<SourceFormField, HTMLElement | null>> = {}
+/** 포커스를 옮길 수 있는 칸. 대부분 input이고, 라벨 칸은 focus()를 내보내는 LabelInput 컴포넌트다 */
+interface Focusable {
+  focus(): void
+}
+const fieldEls: Partial<Record<SourceFormField, Focusable | null>> = {}
 function bindField(field: SourceFormField) {
   return (el: unknown) => {
-    fieldEls[field] = el instanceof HTMLElement ? el : null
+    const focusable =
+      el instanceof HTMLElement ||
+      (typeof el === 'object' && el !== null && typeof (el as Focusable).focus === 'function')
+    fieldEls[field] = focusable ? (el as Focusable) : null
   }
 }
 
@@ -159,6 +173,7 @@ const changed = computed(() => {
     now.name !== before.name ||
     now.url !== before.url ||
     now.fetchIntervalMinutes !== before.fetchIntervalMinutes ||
+    !sameLabels(now.labels, before.labels) ||
     htmlChanged.value
   )
 })
@@ -332,6 +347,18 @@ function onSubmit() {
       >
         {{ fieldErrors.fetchIntervalMinutes }}
       </p>
+    </div>
+
+    <div class="field">
+      <label for="source-labels">라벨</label>
+      <LabelInput
+        id="source-labels"
+        :ref="bindField('labels')"
+        v-model="values.labels"
+        :suggestions="labelSuggestions"
+        :server-error="fieldErrors.labels"
+        @edit="clearError('labels')"
+      />
     </div>
 
     <fieldset v-if="showHtml" class="html-selectors" aria-describedby="source-html-hint">

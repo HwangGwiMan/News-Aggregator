@@ -17,6 +17,14 @@ describe('normalizeSearchQuery', () => {
 })
 
 describe('searchQueryError', () => {
+  it('제어 문자(NUL 등)가 든 단어는 거절하고, 탭·줄 바꿈은 단어 구분자로 받는다', () => {
+    expect(searchQueryError('경제\u0000')).toBe(
+      '검색어에 제어 문자(보이지 않는 글자)를 쓸 수 없습니다.',
+    )
+    expect(searchQueryError('a\u0007 b')).not.toBeNull()
+    expect(searchQueryError('경제\t금리\n물가')).toBeNull()
+  })
+
   it('5단어까지는 괜찮고 6단어부터 거절한다 (같은 단어는 한 번으로 센다)', () => {
     expect(searchQueryError('a b c d e')).toBeNull()
     expect(searchQueryError('a b c d e a')).toBeNull()

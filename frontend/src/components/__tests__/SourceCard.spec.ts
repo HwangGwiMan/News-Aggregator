@@ -189,3 +189,22 @@ describe('SourceCard', () => {
     })
   })
 })
+
+describe('SourceCard 라벨', () => {
+  it('라벨을 칩으로 보여 주고, 누르면 그 라벨의 기사 목록으로 간다', () => {
+    const wrapper = mountCard(1, '경향', true, { labels: ['AI', '<b>경제</b>'] })
+    const links = wrapper.findAll('.labels a')
+    expect(links.map((a) => a.text())).toEqual(['AI', '<b>경제</b>'])
+    expect(wrapper.find('.labels b').exists()).toBe(false)
+    expect(links[0]!.attributes('aria-label')).toBe('AI 라벨의 기사 보기')
+    const stubs = wrapper.findAllComponents(RouterLinkStub)
+    expect(stubs.map((link) => link.props('to'))).toContainEqual({
+      name: 'items',
+      query: { label: 'AI' },
+    })
+  })
+
+  it('라벨이 없으면 라벨 줄을 그리지 않는다', () => {
+    expect(mountCard(1, '경향').find('.labels').exists()).toBe(false)
+  })
+})
