@@ -31,12 +31,14 @@ public class ItemQueryService {
      *
      * @param sourceId 이 소스의 기사만. null이면 전체. 없는 소스면 빈 목록
      * @param label    이 라벨이 붙은 소스의 기사만(정리된 값). null이면 전체. 없는 라벨이면 빈 목록
+     * @param bookmarkedOnly true면 즐겨찾기한 기사만
      * @param search   이 단어들이 모두 제목이나 요약에 들어 있는 기사만. null이면 검색하지 않음
      * @param after    앞 페이지가 준 커서. null이면 첫 페이지
      * @param size     1~{@value #MAX_PAGE_SIZE}. 요청 값 검사는 dto.ItemListRequest가 하고, 여기서는 잘못된 호출만 막는다
      */
     @Transactional(readOnly = true)
-    public ItemPageResponse list(Long sourceId, String label, SearchTerms search, ItemCursor after, int size) {
+    public ItemPageResponse list(
+            Long sourceId, String label, boolean bookmarkedOnly, SearchTerms search, ItemCursor after, int size) {
         if (size < 1 || size > MAX_PAGE_SIZE) {
             throw new IllegalArgumentException("size는 1~" + MAX_PAGE_SIZE + "이어야 함: " + size);
         }
@@ -53,7 +55,7 @@ public class ItemQueryService {
                 return new ItemPageResponse(List.of(), null);
             }
         }
-        List<ItemListRow> rows = itemRepository.findPage(sourceId, labelSources, search, after, size + 1);
+        List<ItemListRow> rows = itemRepository.findPage(sourceId, labelSources, bookmarkedOnly, search, after, size + 1);
         boolean hasNext = rows.size() > size;
         List<ItemListRow> page = hasNext ? rows.subList(0, size) : rows;
 

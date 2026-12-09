@@ -27,7 +27,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 각 단계는 인터페이스로 분리해서 독립적으로 테스트할 수 있게 유지한다.
 
 ## 현재 상태
-- 동작하는 것: 수집 파이프라인 전 단계(RSS/Atom·HTML 수집, 자동 수집, 조건부 요청, robots.txt 확인, 외부 요청 주소 제한), 기사 목록·검색 API(라벨 필터 포함), 소스 관리 API(HTML 선택자 미리보기, 라벨 포함), API 인증(한 명이 쓰는 세션 로그인), 배포 이미지·운영 compose(아래 "배포"). 기능별 규칙과 결정은 아래 "도메인 결정 사항", 코드 위치는 "구조"
+- 동작하는 것: 수집 파이프라인 전 단계(RSS/Atom·HTML 수집, 자동 수집, 조건부 요청, robots.txt 확인, 외부 요청 주소 제한), 기사 목록·검색 API(라벨 필터, 즐겨찾기 포함), 소스 관리 API(HTML 선택자 미리보기, 라벨 포함), API 인증(한 명이 쓰는 세션 로그인), 배포 이미지·운영 compose(아래 "배포"). 기능별 규칙과 결정은 아래 "도메인 결정 사항", 코드 위치는 "구조"
 - 이력(언제 무엇을 왜 바꿨나)은 git 커밋과 PR이 원본이다 (`git log --oneline`, squash merge라 기능 하나 = 커밋 하나)
 - 작업 요약과 배운 점: **`docs/worklog.md`**
 - 다음 작업은 **GitHub Issues**로 관리 (라벨 `backend`/`frontend`, 계획은 이슈 본문). 백엔드 쪽 현재 순서:
@@ -72,6 +72,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
     - 기사 수로 정하지 않는 이유: 같은 20만 건이 측정 환경에 따라 약 70ms(#17)와 약 210ms(4코어 컨테이너, 요약 150자)로 갈렸다. 기사 수가 아니라 그 환경에서 잰 시간으로 본다
     - 크기 참고: 20만 건(제목 25자, 요약 150자)에 표 142MB + 인덱스 208MB(trigram GIN이 표보다 큼)
     - 확인 SQL: `select count(*), pg_size_pretty(pg_total_relation_size('item')), min(created_at) from item;` / 결과가 거의 없는 2글자로 `explain analyze select id from item where title ilike '%쀍쀍%' or summary ilike '%쀍쀍%' order by display_at desc, id desc limit 21;` (흔한 말은 일찍 20개를 채워 빨라 보이므로 결과가 없는 말로 재야 최악이 나옴)
+  - 지울 때는 **즐겨찾기한 기사(`item_bookmark`에 있는 기사)를 빼고** 지운다 (아래 "기사 즐겨찾기")
   - 지울 때의 함정: 피드가 아직 내보내는 기사를 지우면 다음 수집에서 중복 판별을 통과해 **다시 저장**된다(`published_at`이 없으면 새 기사처럼 목록 맨 위에). 지운 기사의 `dedup_key`를 따로 남겨 저장할 때 함께 확인해야 한다 — 설계 메모는 #34 댓글
 - 수집 흐름 (`SourceCollector.collect(source)`): (HTML이면 robots.txt 확인) → Fetcher → Adapter(소스 유형별, `adapt(source, fetched)`) → Normalizer → ArticleStore → `CollectResult(fetched, skipped, inserted, duplicates)`
   - 전체에 트랜잭션을 걸지 않음. HTTP를 기다리는 동안 DB 연결을 붙잡지 않도록 트랜잭션은 저장 단계에서만
@@ -206,7 +207,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
     - 본문(ProblemDetail)이 있는 502라 화면은 Vite 프록시의 "서버 연결 불가" 502와 Content-Type으로 구분할 수 있음
   - 요청 안에서 외부 HTTP를 기다림(robots.txt + 페이지, 각각 최대 연결 5초 + 읽기 10초). DB를 쓰지 않으므로 트랜잭션 없음. 저장하지 않으므로 "한 소스는 한 곳에서만 수집"과 충돌하지 않음
   - 로그인한 주인만 부를 수 있다. 주소 제한·크기 제한·원문 미반환은 계정·세션이 새는 경우를 위해 그대로 둔다. 미리보기의 속도 제한은 두지 않음(부르는 사람이 주인뿐)
-- 기사 목록 조회 (`GET /api/items?sourceId=&label=&q=&cursor=&size=`, `ItemController` → `ItemQueryService` → `ItemRepository.findPage`):
+- 기사 목록 조회 (`GET /api/items?sourceId=&label=&bookmarked=&q=&cursor=&size=`, `ItemController` → `ItemQueryService` → `ItemRepository.findPage`):
   - 정렬: **표시 시각(`item.display_at`) 내림차순, 같으면 `id` 내림차순**. 한 수집분은 `created_at`이 같아 동률이 흔하므로 `id`가 필수
   - 표시 시각 = `coalesce(published_at, created_at)`. DB 생성 컬럼(Flyway V4, `STORED`)으로 규칙을 한 곳에 둔다. 엔티티에서는 `@Generated` 읽기 전용
     - PostgreSQL 18은 생성 컬럼 기본이 `VIRTUAL`이고 VIRTUAL에는 인덱스를 못 건다. 그래서 `STORED`를 명시
@@ -236,8 +237,24 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
       - id를 넘기면 소스별 통계로 고른다: 기사가 적은 소스는 `(source_id, display_at, id)` 인덱스 + 정렬(0.1ms), 많으면 최신순 인덱스(0.1ms). 쿼리가 하나 늘지만 `source_label` 인덱스 조회라 무시할 만함
       - 라벨 + 결과 없는 2글자 검색은 약 70ms (2글자 검색의 기존 한계와 같음)
     - 응답 `ItemResponse`에는 라벨을 싣지 않는다: 화면이 불러오는 소스 목록으로 소스 id → 라벨을 잇는다(기사마다 라벨을 싣지 않음)
+  - 즐겨찾기 `bookmarked`: `true`면 즐겨찾기한 기사만(아래 "기사 즐겨찾기"). 다른 조건과 AND, 정렬·keyset·응답 형식은 목록과 같다(즐겨찾기한 순서가 아님)
+    - `false`·없음·빈 값은 조건 없음("즐겨찾기 안 한 것만"은 쓸 일이 없다). 스프링이 boolean으로 읽는 표기(`yes`/`on`/`1` 등)도 받고, 그 밖의 값은 형식 오류 400(`errors`에 `bookmarked`)
   - 화면 규칙: `summary`/`title`은 일반 텍스트이므로 Vue에서 `{{ }}`로만 출력하고 `v-html`은 쓰지 않는다. 원문 링크는 `rel="noopener noreferrer"`
-- API 인증 (`config/SecurityConfig`, `controller/AuthController`, `config/AuthProperties`, `service/auth/LoginAttemptLimiter`): 쓰는 사람은 한 명, 세션 로그인 (결정은 #28 댓글)
+- 기사 즐겨찾기 (`ItemBookmarkService`, Flyway V8 `item_bookmark`): 나중에 다시 볼 기사 표시. 쓰는 사람이 한 명이라 사용자 열이 없다
+  - 저장: 표 `item_bookmark(item_id 기본 키·item 외래 키 on delete cascade, display_at, created_at)`. **`item`에 컬럼을 더하지 않는다**: 수집 파이프라인의 저장(`insertIfAbsent`)이 즐겨찾기와 얽히지 않고, 기사를 지울 때 "즐겨찾기 표에 있는가"로 남길 기사를 가린다(라벨을 기사에 저장하지 않은 것과 같은 이유)
+    - 엔티티 `domain/ItemBookmark`는 `Item`과 연관관계 없이 id만 둔다. 목록 JPQL에서 엔티티 join(`left join ItemBookmark b on b.itemId = i.id`)으로 쓰기 위한 것이고, 추가·해제에 엔티티를 저장하지 않는다
+  - API: `PUT /api/items/{id}/bookmark`(추가), `DELETE /api/items/{id}/bookmark`(해제), 둘 다 `204`. **멱등**: 이미 즐겨찾기여도, 즐겨찾기가 아니어도 `204`(화면에서 두 번 누르거나 다시 보내도 오류가 아님). 없는 기사는 둘 다 `404`
+    - 추가를 POST가 아니라 PUT으로 두는 이유: "즐겨찾기 상태로 만든다"는 뜻이라 두 번째 요청을 409로 할지 정할 필요가 없다
+  - 추가는 `insert into item_bookmark select id, display_at, :now from item where id = ? on conflict do nothing` 한 문장: 기사가 있는지 확인과 저장이 한 번이라, 없는 기사가 외래 키 오류(500)가 되지 않고 동시 요청도 하나만 저장된다(`insertIfAbsent`와 같은 이유). 해제는 `delete`
+    - 바뀐 행이 0개일 때만 기사가 있는지 따로 확인해 "이미 그 상태"(204)와 "없는 기사"(404)를 가린다. 흔한 경우는 쿼리 한 번
+    - `created_at`은 `Clock` 시각을 직접 넣는다(네이티브 쿼리는 Auditing을 거치지 않음). API는 내보내지 않는다(쓸 곳이 생기면 그때)
+  - 목록: 응답 `ItemResponse.bookmarked`(기사마다 다른 값이라 라벨과 달리 싣는다). 목록 쿼리가 늘 `item_bookmark`를 left join하고(기본 키라 행이 늘지 않음), `bookmarked=true`면 inner join. 기사마다 쿼리하지 않는다
+  - **`display_at`을 즐겨찾기 표에 복사한다** (추가할 때 기사의 값, 인덱스 `(display_at desc, item_id desc)`). "즐겨찾기만" 목록은 정렬·keyset을 이 값(`b.displayAt`, `b.itemId`)으로 한다. 기사와 같은 값이라 순서와 커서가 똑같다
+    - 이유 (20만 건 측정): 기사 쪽 값으로 정렬하면, 즐겨찾기가 1000~5000개이고 **모두 오래된 기사**일 때 플래너가 최신순 인덱스를 따라 기사 거의 전체를 읽는다(80~94ms). 오래 쓰면 즐겨찾기는 자연히 새 기사보다 오래된 기사가 되므로 실제로 생기는 모양이다. 즐겨찾기 표의 인덱스로 읽으면 0.1ms
+    - 쓰지 않은 방법: 즐겨찾기 표에서 시작하도록 강제(materialized CTE, 정렬식 바꾸기)는 흔한 경우를 20~40ms로 늦춘다. 라벨처럼 id를 먼저 읽는 방식은 즐겨찾기 수천 개가 `in (...)`이 된다
+    - 결과: 첫 페이지·다음 페이지 0.1ms, + 소스(그 소스에 즐겨찾기 없음) 1~5ms, + 3글자 검색 0.2ms, + 결과 없는 2글자 검색 약 75ms(2글자 검색의 기존 한계와 같음)
+    - 값이 어긋나지 않는 근거: 기사는 저장한 뒤 바뀌지 않는다(중복이면 기존 행을 그대로 둠). **기사의 `published_at`·`created_at`을 바꾸는 기능을 만들면 `item_bookmark.display_at`도 함께 고쳐야 한다**
+ `controller/AuthController`, `config/AuthProperties`, `service/auth/LoginAttemptLimiter`): 쓰는 사람은 한 명, 세션 로그인 (결정은 #28 댓글)
   - 계정은 사용자 표 없이 설정 `auth.username`/`auth.password-hash`(환경변수 `AUTH_USERNAME`/`AUTH_PASSWORDHASH`). **기본값 없음**: 없거나 해시 형식이 틀리면 시작하지 않는다(기본 계정이 운영에 딸려 가지 않게). 로컬 `bootRun`만 `build.gradle.kts`가 `dev`/`dev-password`를 넣고(환경변수가 있으면 그것), 테스트는 시스템 속성 `tester`/`test-password`
     - 해시는 bcrypt(`$2a$`/`$2b$`/`$2y$`). 만들기: `docker run --rm -it caddy:2-alpine caddy hash-password` (비용 14, 로그인 한 번에 약 1.2초 — 4코어 측정)
     - 형식 검사를 바인딩 검증(`@Pattern`)으로 하지 않는다: 실패하면 Boot가 시작 실패 로그에 값을 그대로 찍어, 해시 자리에 비밀번호를 넣는 실수를 하면 비밀번호가 로그에 남는다. `AuthProperties.requireBcryptHash()`가 값 없이 알린다
@@ -376,7 +393,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - 기본 패키지: `io.github.hwanggwiman.newsaggregator`
 - **계층별 패키지 구조** (기본 패키지 아래):
   - `controller`: HTTP 요청/응답 처리 (`SourceController`, `ItemController`, `LabelController`, 로그인 `AuthController`, 공통 오류 처리 `ApiExceptionHandler`)
-  - `service`: 비즈니스 로직, 트랜잭션 경계 (루트: 기사 조회 `ItemQueryService`)
+  - `service`: 비즈니스 로직, 트랜잭션 경계 (루트: 기사 조회 `ItemQueryService`, 즐겨찾기 `ItemBookmarkService`, `ItemNotFoundException`)
     - `service/source`: 소스 관리 (`SourceService`, 서비스 예외)
     - `service/auth`: 로그인 시도 제한 (`LoginAttemptLimiter`, `LoginRateLimitedException`)
     - `service/collector`: 수집 파이프라인. 단계별 하위 패키지로 나눈다
@@ -388,7 +405,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
       - 루트: 단계를 잇는 `SourceCollector`, `CollectResult`, 저장 없이 단계를 거치는 선택자 미리보기 `HtmlPreviewService`
       - `dispatcher`: Dispatcher 단계 (`Dispatcher`, `SourceScheduleService`, `DispatchResult`)
   - `repository`: Spring Data JPA 리포지토리. 쿼리를 직접 조립해야 하면 조각 인터페이스 + `~Impl` 구현 (`ItemListQuery`/`ItemListQueryImpl`)
-  - `domain`: JPA 엔티티와 엔티티가 쓰는 값 record (`HtmlSelectors`, `CollectSettings`), 요청 검증과 엔티티가 함께 쓰는 규칙(`SourceLabels`, 제어 문자 `ControlCharacters`)
+  - `domain`: JPA 엔티티(`Source`, `Item`, 즐겨찾기 `ItemBookmark`)와 엔티티가 쓰는 값 record (`HtmlSelectors`, `CollectSettings`), 요청 검증과 엔티티가 함께 쓰는 규칙(`SourceLabels`, 제어 문자 `ControlCharacters`)
   - `dto`: 요청/응답 등 계층 간 전달 객체 (값 객체 `ItemCursor`, `SearchTerms` 포함). `dto/validation`: 직접 만든 검증 어노테이션(`@HttpUrl`, `@ItemCursorFormat`, `@SearchQueryFormat`, `@CssSelector`, `@TimeZoneId`, `@SourceLabelsFormat`, `@LabelFormat`, `@NoControlCharacters`, 클래스 수준 `@HtmlSelectorsMatchType`. 입력이 섞인 메시지는 `MessageTemplates.literal`)
   - `config`: 설정 클래스. 설정값은 `@ConfigurationProperties` record로 두고 `@ConfigurationPropertiesScan`이 등록. 화면 파일·SPA fallback은 `SpaResourceConfig`, 인증은 `SecurityConfig`(계정 `AuthProperties`)
 - 마이그레이션: `src/main/resources/db/migration/V{번호}__{설명}.sql`

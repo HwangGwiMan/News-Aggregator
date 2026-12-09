@@ -8,6 +8,8 @@ import java.time.Instant;
  * <p>엔티티 대신 필요한 값만 담은 record로 받으면, 소스 이름까지 join 한 번으로 가져오고
  * 지연 로딩(트랜잭션 밖에서 실패하거나 기사마다 쿼리가 더 나가는 N+1)을 신경 쓰지 않아도 된다.
  * `select new`는 중첩 객체를 만들 수 없어서 평평한 모양이고, API 응답 모양으로는 서비스가 바꾼다.
+ *
+ * @param bookmarkedAt 즐겨찾기한 시각. 즐겨찾기가 아니면 null (item_bookmark를 left join)
  */
 public record ItemListRow(
         Long id,
@@ -19,5 +21,6 @@ public record ItemListRow(
         Instant createdAt,
         Instant displayAt,
         Long sourceId,
-        String sourceName) {
+        String sourceName,
+        Instant bookmarkedAt) {
 }

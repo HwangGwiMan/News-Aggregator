@@ -1,6 +1,7 @@
 package io.github.hwanggwiman.newsaggregator.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 import io.github.hwanggwiman.newsaggregator.TestcontainersConfiguration;
 import io.github.hwanggwiman.newsaggregator.config.JpaAuditingConfig;
@@ -10,6 +11,7 @@ import io.github.hwanggwiman.newsaggregator.dto.ItemCursor;
 import io.github.hwanggwiman.newsaggregator.dto.ItemPageResponse;
 import io.github.hwanggwiman.newsaggregator.dto.ItemResponse;
 import io.github.hwanggwiman.newsaggregator.dto.SearchTerms;
+import io.github.hwanggwiman.newsaggregator.repository.ItemBookmarkRepository;
 import io.github.hwanggwiman.newsaggregator.repository.ItemRepository;
 import io.github.hwanggwiman.newsaggregator.repository.SourceRepository;
 import java.time.Instant;
@@ -21,7 +23,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.context.annotation.Import;
 
-/** 실제 PostgreSQL에서 정렬·keyset 페이지 나누기·소스 필터·검색을 확인한다. */
+/** 실제 PostgreSQL에서 정렬·keyset 페이지 나누기·소스 필터·검색·라벨·즐겨찾기를 확인한다. */
 @DataJpaTest
 @Import({TestcontainersConfiguration.class, JpaAuditingConfig.class, ItemQueryService.class})
 class ItemQueryServiceTest {
@@ -36,6 +38,9 @@ class ItemQueryServiceTest {
 
     @Autowired
     SourceRepository sourceRepository;
+
+    @Autowired
+    ItemBookmarkRepository bookmarkRepository;
 
     Source news;
     Source blog;
@@ -54,7 +59,7 @@ class ItemQueryServiceTest {
         long noPublishedAt = insert(news, "발행 시각 없음", null, T0.plusSeconds(60));
         long latest = insert(news, "최신 기사", T0.plusSeconds(120), T0.plusSeconds(180));
 
-        ItemPageResponse page = service.list(null, null, null, null, 20);
+        ItemPageResponse page = service.list(null, null, false, null, null, 20);
 
         assertThat(page.items()).extracting(ItemResponse::id).containsExactly(latest, noPublishedAt, oldButCollectedLate);
         ItemResponse fallback = page.items().get(1);
@@ -70,7 +75,7 @@ class ItemQueryServiceTest {
         long second = insert(news, "b", null, T0);
         long third = insert(news, "c", null, T0);
 
-        assertThat(service.list(null, null, null, null, 20).items())
+        assertThat(service.list(null, null, false, null, null, 20).items())
                 .extracting(ItemResponse::id).containsExactly(third, second, first);
     }
 
@@ -78,7 +83,7 @@ class ItemQueryServiceTest {
     void returnsSourceIdAndName() {
         insert(blog, "블로그 글", T0, T0);
 
-        ItemResponse item = service.list(null, null, null, null, 20).items().getFirst();
+        ItemResponse item = service.list(null, null, false, null, null, 20).items().getFirst();
 
         assertThat(item.source()).isEqualTo(new ItemResponse.SourceRef(blog.getId(), "블로그"));
         assertThat(item.title()).isEqualTo("블로그 글");
@@ -96,7 +101,7 @@ class ItemQueryServiceTest {
         List<Long> seen = readAll(null, 2);
 
         assertThat(seen).containsExactlyInAnyOrderElementsOf(expected).doesNotHaveDuplicates();
-        assertThat(seen).isEqualTo(service.list(null, null, null, null, 100).items().stream().map(ItemResponse::id).toList());
+        assertThat(seen).isEqualTo(service.list(null, null, false, null, null, 100).items().stream().map(ItemResponse::id).toList());
     }
 
     @Test
@@ -105,7 +110,7 @@ class ItemQueryServiceTest {
         for (int i = 0; i < 5; i++) {
             existing.add(insert(news, "기사" + i, T0.plusSeconds(i * 60L), T0.plusSeconds(i * 60L)));
         }
-        ItemPageResponse first = service.list(null, null, null, null, 2);
+        ItemPageResponse first = service.list(null, null, false, null, null, 2);
 
         // 첫 페이지를 본 뒤 최신 기사가 들어온다. offset 방식이면 다음 페이지에 앞 페이지 기사가 또 나온다.
         insert(news, "새 기사", T0.plusSeconds(3600), T0.plusSeconds(3600));
@@ -114,7 +119,7 @@ class ItemQueryServiceTest {
         List<Long> seen = new ArrayList<>(first.items().stream().map(ItemResponse::id).toList());
         String cursor = first.nextCursor();
         while (cursor != null) {
-            ItemPageResponse page = service.list(null, null, null, ItemCursor.decode(cursor), 2);
+            ItemPageResponse page = service.list(null, null, false, null, ItemCursor.decode(cursor), 2);
             page.items().forEach(item -> seen.add(item.id()));
             cursor = page.nextCursor();
         }
@@ -137,7 +142,7 @@ class ItemQueryServiceTest {
     void unknownSourceGivesEmptyPage() {
         insert(news, "기사", T0, T0);
 
-        ItemPageResponse page = service.list(Long.MAX_VALUE, null, null, null, 20);
+        ItemPageResponse page = service.list(Long.MAX_VALUE, null, false, null, null, 20);
 
         assertThat(page.items()).isEmpty();
         assertThat(page.nextCursor()).isNull();
@@ -148,7 +153,7 @@ class ItemQueryServiceTest {
         insert(news, "a", T0, T0);
         insert(news, "b", T0.plusSeconds(1), T0);
 
-        ItemPageResponse page = service.list(null, null, null, null, 2);
+        ItemPageResponse page = service.list(null, null, false, null, null, 2);
 
         // 하나 더 읽어 봐서 없으면 끝이다. 빈 다음 페이지를 한 번 더 요청하게 만들지 않는다.
         assertThat(page.items()).hasSize(2);
@@ -159,7 +164,7 @@ class ItemQueryServiceTest {
 
     /** 검색 결과의 제목들 (한 페이지에 다 들어오게). */
     private List<String> searchTitles(String query) {
-        return service.list(null, null, SearchTerms.parse(query), null, 100).items().stream().map(ItemResponse::title).toList();
+        return service.list(null, null, false, SearchTerms.parse(query), null, 100).items().stream().map(ItemResponse::title).toList();
     }
 
     @Test
@@ -253,7 +258,7 @@ class ItemQueryServiceTest {
         labeled("경제 신문", "https://economy.example.com/rss", "경제");
         insert(news, "기사", T0, T0);
 
-        assertThat(service.list(null, "없는 라벨", null, null, 20).items()).isEmpty();
+        assertThat(service.list(null, "없는 라벨", false, null, null, 20).items()).isEmpty();
     }
 
     @Test
@@ -304,6 +309,81 @@ class ItemQueryServiceTest {
         assertThat(readAll(null, "IT", null, 20)).isEmpty();
     }
 
+    // ---- 즐겨찾기 ----
+
+    private void bookmark(long itemId) {
+        bookmarkRepository.insertIfAbsent(itemId, T0);
+    }
+
+    private List<Long> readBookmarked(Long sourceId, String label, SearchTerms search, int size) {
+        return readAll(sourceId, label, true, search, size);
+    }
+
+    @Test
+    void marksBookmarkedItems() {
+        long plain = insert(news, "그냥 기사", T0, T0);
+        long saved = insert(news, "즐겨찾기한 기사", T0.plusSeconds(60), T0);
+        bookmark(saved);
+
+        List<ItemResponse> items = service.list(null, null, false, null, null, 20).items();
+
+        // 전체 목록에는 둘 다 나오고, 즐겨찾기 여부만 다르다 (left join이 행을 늘리거나 줄이지 않음)
+        assertThat(items).extracting(ItemResponse::id, ItemResponse::bookmarked)
+                .containsExactly(tuple(saved, true), tuple(plain, false));
+    }
+
+    @Test
+    void bookmarkedOnlyPagesThroughBookmarksInDisplayOrder() {
+        List<Long> expected = new ArrayList<>();
+        for (int i = 0; i < 7; i++) {
+            // 같은 시각 둘씩: 페이지 경계가 동률 한가운데에 걸리게 한다
+            Instant at = T0.plusSeconds(i / 2 * 60L);
+            long id = insert(news, "기사" + i, at, at);
+            if (i % 3 != 1) {
+                bookmark(id);
+                expected.add(id);
+            }
+        }
+
+        List<Long> seen = readBookmarked(null, null, null, 2);
+
+        // 즐겨찾기한 순서가 아니라 목록과 같은 표시 시각 순서
+        assertThat(seen).containsExactlyElementsOf(
+                service.list(null, null, false, null, null, 100).items().stream()
+                        .map(ItemResponse::id).filter(expected::contains).toList());
+        assertThat(seen).containsExactlyInAnyOrderElementsOf(expected);
+        assertThat(service.list(null, null, true, null, null, 100).items())
+                .allSatisfy(item -> assertThat(item.bookmarked()).isTrue());
+    }
+
+    @Test
+    void bookmarkedOnlyCombinesWithSourceLabelAndSearch() {
+        Source economy = labeled("경제 신문", "https://economy.example.com/rss", "경제");
+        long wanted = insert(economy, "금리 인상 소식", null);
+        long otherWord = insert(economy, "환율 소식", null);
+        long otherSource = insert(blog, "금리 전망", null);
+        insert(economy, "금리 동결", null);                  // 즐겨찾기하지 않음
+        bookmark(wanted);
+        bookmark(otherWord);
+        bookmark(otherSource);
+
+        SearchTerms rate = SearchTerms.parse("금리");
+        assertThat(readBookmarked(economy.getId(), null, rate, 20)).containsExactly(wanted);
+        assertThat(readBookmarked(null, "경제", rate, 20)).containsExactly(wanted);
+        assertThat(readBookmarked(null, null, rate, 20)).containsExactly(otherSource, wanted);
+        assertThat(readBookmarked(news.getId(), null, null, 20)).isEmpty();
+    }
+
+    @Test
+    void bookmarkedOnlyWithoutBookmarksIsEmpty() {
+        insert(news, "기사", T0, T0);
+
+        ItemPageResponse page = service.list(null, null, true, null, null, 20);
+
+        assertThat(page.items()).isEmpty();
+        assertThat(page.nextCursor()).isNull();
+    }
+
     private List<Long> readAll(Long sourceId, int size) {
         return readAll(sourceId, null, size);
     }
@@ -313,10 +393,14 @@ class ItemQueryServiceTest {
     }
 
     private List<Long> readAll(Long sourceId, String label, SearchTerms search, int size) {
+        return readAll(sourceId, label, false, search, size);
+    }
+
+    private List<Long> readAll(Long sourceId, String label, boolean bookmarkedOnly, SearchTerms search, int size) {
         List<Long> seen = new ArrayList<>();
         ItemCursor cursor = null;
         do {
-            ItemPageResponse page = service.list(sourceId, label, search, cursor, size);
+            ItemPageResponse page = service.list(sourceId, label, bookmarkedOnly, search, cursor, size);
             assertThat(page.items()).hasSizeLessThanOrEqualTo(size);
             page.items().forEach(item -> seen.add(item.id()));
             cursor = page.nextCursor() == null ? null : ItemCursor.decode(page.nextCursor());
