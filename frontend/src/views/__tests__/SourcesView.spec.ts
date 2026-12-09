@@ -140,7 +140,7 @@ describe('SourcesView', () => {
       await flushPromises()
 
       const row = card(wrapper, '한겨레')
-      expect(row.get('.result').text()).toBe('1분 안에 수집됩니다.')
+      expect(row.get('.result').text()).toBe('1분 안에 수집됩니다. 결과를 자동으로 확인합니다.')
       expect(row.text()).toContain('곧 수집 (1분 안)')
     })
 
@@ -163,7 +163,9 @@ describe('SourcesView', () => {
       await button(wrapper, '경향 지금 수집').trigger('click')
       requests[1]!.respond(jsonResponse(source(1, '경향'), 202))
       await flushPromises()
-      expect(card(wrapper, '경향').get('.result').text()).toBe('1분 안에 수집됩니다.')
+      expect(card(wrapper, '경향').get('.result').text()).toBe(
+        '1분 안에 수집됩니다. 결과를 자동으로 확인합니다.',
+      )
 
       await refreshButton(wrapper).trigger('click')
 
@@ -173,6 +175,153 @@ describe('SourcesView', () => {
       requests[2]!.respond(jsonResponse([source(1, '경향'), source(2, '한겨레')]))
       await flushPromises()
       expect(button(wrapper, '경향 끄기').attributes('disabled')).toBeUndefined()
+    })
+  })
+
+  describe('수집 결과 자동 확인', () => {
+    type Wrapper = Awaited<ReturnType<typeof mountApp>>['wrapper']
+    const NOW = '2026-12-04T01:30:00Z'
+    const button = (wrapper: Wrapper, label: string) =>
+      wrapper.findAll('button').find((b) => b.attributes('aria-label') === label)!
+    const card = (wrapper: Wrapper, name: string) =>
+      wrapper.findAll('article').find((a) => a.get('h3').text() === name)!
+    const refreshButton = (wrapper: Wrapper) => wrapper.get('.toolbar button')
+    const sourcesRequests = (requests: { url: string; method: string }[]) =>
+      requests.filter((r) => r.url === '/api/sources' && r.method === 'GET')
+
+    beforeEach(() => {
+      vi.useFakeTimers({ now: new Date(NOW), toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    })
+
+    async function setup(list = [source(1, '경향'), source(2, '한겨레')]) {
+      const { fetch, requests } = controllableFetch()
+      vi.stubGlobal('fetch', fetch)
+      const mounted = mountApp('/sources')
+      await flushPromises()
+      requests[0]!.respond(jsonResponse(list))
+      const { wrapper } = await mounted
+      await flushPromises()
+      return { wrapper, requests }
+    }
+
+    async function respond(request: { respond: (r: Response) => void } | undefined, body: unknown) {
+      request!.respond(jsonResponse(body))
+      await flushPromises()
+    }
+
+    it('지금 수집 뒤 결과가 기록될 때까지 목록을 다시 받고, 결과를 그 행에 알린다', async () => {
+      const { wrapper, requests } = await setup()
+      await button(wrapper, '한겨레 지금 수집').trigger('click')
+      await respond(requests[1], source(2, '한겨레', true, { nextFetchAt: NOW }))
+
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(sourcesRequests(requests)).toHaveLength(2)
+      // 조용히 받는 중에는 버튼을 막지 않는다
+      expect(button(wrapper, '경향 끄기').attributes('disabled')).toBeUndefined()
+      expect(refreshButton(wrapper).text()).toBe('새로 고침')
+
+      // 수집기가 가져갔지만 결과는 아직
+      await respond(requests[2], [
+        source(1, '경향'),
+        source(2, '한겨레', true, { nextFetchAt: '2026-12-04T02:00:00Z' }),
+      ])
+      expect(card(wrapper, '한겨레').get('.result').text()).toBe(
+        '1분 안에 수집됩니다. 결과를 자동으로 확인합니다.',
+      )
+
+      await vi.advanceTimersByTimeAsync(15_000)
+      await respond(requests[3], [
+        source(1, '경향'),
+        source(2, '한겨레', true, {
+          nextFetchAt: '2026-12-04T02:00:00Z',
+          lastFetchedAt: '2026-12-04T01:30:40Z',
+        }),
+      ])
+      const row = card(wrapper, '한겨레')
+      expect(row.get('.status').text()).toBe('정상')
+      expect(row.get('.result').text()).toBe('수집했습니다.')
+
+      await vi.advanceTimersByTimeAsync(15_000 * 4)
+      expect(sourcesRequests(requests)).toHaveLength(3)
+    })
+
+    it('수집이 실패로 기록되면 실패를 알리고 오류를 보여 준다', async () => {
+      const { wrapper, requests } = await setup([source(1, '경향', true, { nextFetchAt: NOW })])
+      await vi.advanceTimersByTimeAsync(15_000)
+      await respond(requests[1], [
+        source(1, '경향', true, {
+          nextFetchAt: '2026-12-04T02:00:00Z',
+          lastFetchedAt: '2026-12-04T01:30:10Z',
+          consecutiveFailures: 1,
+          lastError: '가져오기 실패 [https://source1.example.com/rss]: HTTP 404',
+        }),
+      ])
+      const row = card(wrapper, '경향')
+      expect(row.get('.result').text()).toBe('수집하지 못했습니다.')
+      expect(row.text()).toContain('HTTP 404')
+    })
+
+    it('확인 중에 행 버튼을 누르면 그 확인을 버리고, 버튼 응답으로 바꾼 행을 덮지 않는다', async () => {
+      const { wrapper, requests } = await setup([
+        source(1, '경향', true, { nextFetchAt: NOW }),
+        source(2, '한겨레'),
+      ])
+      await vi.advanceTimersByTimeAsync(15_000)
+      const check = requests[1]!
+
+      await button(wrapper, '한겨레 끄기').trigger('click')
+      await flushPromises()
+      expect(check.signal?.aborted).toBe(true)
+      await respond(requests[2], source(2, '한겨레', false))
+      expect(card(wrapper, '한겨레').get('.status').text()).toBe('꺼짐')
+
+      // 버튼 처리가 끝나면 한 주기 뒤 다시 확인한다
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(sourcesRequests(requests)).toHaveLength(3)
+    })
+
+    it('새로 고치는 동안에는 확인하지 않는다', async () => {
+      const { wrapper, requests } = await setup([source(1, '경향', true, { nextFetchAt: NOW })])
+      await refreshButton(wrapper).trigger('click')
+      await vi.advanceTimersByTimeAsync(15_000 * 3)
+      expect(sourcesRequests(requests)).toHaveLength(2)
+
+      await respond(requests[1], [source(1, '경향', true, { nextFetchAt: NOW })])
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(sourcesRequests(requests)).toHaveLength(3)
+    })
+
+    /** 결과가 오지 않는 채로 5분 한도를 넘겨 확인이 멈춘 상태로 만든다 */
+    async function stuckPastLimit() {
+      const stuck = source(1, '경향', true, { nextFetchAt: '2026-12-04T02:00:00Z' })
+      const { wrapper, requests } = await setup([source(1, '경향', true, { nextFetchAt: NOW })])
+      for (let i = 0; i < 20; i++) {
+        await vi.advanceTimersByTimeAsync(15_000)
+        const last = requests[requests.length - 1]!
+        if (last.url === '/api/sources' && !last.signal?.aborted) await respond(last, [stuck])
+      }
+      const count = sourcesRequests(requests).length
+      await vi.advanceTimersByTimeAsync(15_000 * 3)
+      expect(sourcesRequests(requests)).toHaveLength(count)
+      return { wrapper, requests, count }
+    }
+
+    it('5분이 지나 멈춘 소스도 "지금 수집"을 누르면 다시 확인한다', async () => {
+      const { wrapper, requests, count } = await stuckPastLimit()
+      await button(wrapper, '경향 지금 수집').trigger('click')
+      await respond(requests[requests.length - 1], source(1, '경향', true, { nextFetchAt: NOW }))
+
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(sourcesRequests(requests)).toHaveLength(count + 1)
+    })
+
+    it('5분이 지나 멈춘 소스도 새로 고침하면 다시 확인한다', async () => {
+      const { wrapper, requests, count } = await stuckPastLimit()
+      await refreshButton(wrapper).trigger('click')
+      await respond(requests[requests.length - 1], [source(1, '경향', true, { nextFetchAt: NOW })])
+
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(sourcesRequests(requests)).toHaveLength(count + 2)
     })
   })
 })
