@@ -224,7 +224,7 @@ frontend/
 ├── package.json, package-lock.json, vite.config.ts, vitest.config.ts, playwright.config.ts, tsconfig*.json(e2e는 tsconfig.e2e.json)
 ├── eslint.config.ts, .oxlintrc.json, .prettierrc.json, .gitignore
 ├── index.html
-├── e2e/                          # 실제 브라우저 테스트 (*.spec.ts). support/: fakeApi.ts(가짜 백엔드), fixtures.ts(테스트마다 api), data.ts(예시 데이터)
+├── e2e/                          # 실제 브라우저 테스트 (화면·흐름별 *.spec.ts: login, items, sourceForm, labels, htmlPreview). support/: fakeApi.ts(가짜 백엔드), fixtures.ts(테스트마다 api), data.ts(예시 데이터)
 └── src/
     ├── main.ts, App.vue          # App: 상단 메뉴 + RouterView
     ├── router/index.ts           # routes, createAppRouter(history) (테스트는 메모리 history로 만든다)
@@ -262,13 +262,20 @@ frontend/
   - 실제 백엔드로 되풀이하면 데이터가 꼬인다(기사 중복 판별이 전역, 같은 URL 소스는 409)
   - 계약(루트 `CLAUDE.md` "API 규칙", "API 인증")을 화면에 필요한 만큼만 흉내 낸다: 로그인 안 하면 401, CSRF 쿠키·헤더 검사(쿠키가 없으면 응답에 내려 줌, 로그인·로그아웃하면 새 토큰), ProblemDetail. 서버의 판단(검색 규칙, 정렬)은 흉내 내지 않는다(넣은 순서대로). 서버 규칙은 백엔드 테스트 몫
   - 가짜 데이터는 `src/api/types.ts`의 타입을 쓴다. 응답 타입이 바뀌면 가짜도 타입 검사에서 걸린다
-  - 테스트별 응답(오류, 느린 응답)은 `api.on(method, path, handler)`. 받은 요청은 `api.requests`/`requestsTo`로 확인
+  - 흉내 내는 API: 로그인·로그아웃·`me`, 기사 목록(소스·라벨·검색어로 거름, 커서는 위치), 소스 목록·하나·등록(같은 URL 409)·수정, 라벨 목록. 입력 검증(400)·미리보기처럼 서버가 판단하는 응답은 테스트가 정한다
+  - 테스트별 응답(오류, 느린 응답)은 `api.on(method, path, handler)`. 느린 응답은 handler가 테스트가 푸는 약속(`Promise.withResolvers`)을 기다리게 한다. 받은 요청은 `api.requests`/`requestsTo`로 확인
   - 가로채는 요청은 경로가 `/api/`로 시작하는 것만 고른다. 주소에 `/api/`가 들었는지로 고르면 개발 서버의 모듈 `/src/api/items.ts`도 걸린다
 - 테스트마다 새 가짜 API가 붙는다(`e2e/support/fixtures.ts`의 `api`). 기본은 `tester`로 로그인한 상태. 데이터·로그인 상태를 정한 뒤 `page.goto`
+  - `api`를 받지 않는 테스트에도 붙는다(`auto: true`). fixture는 받는 테스트에서만 만들어져서, 없으면 그 테스트의 요청이 `vite preview` 프록시로 실제 백엔드에 나간다
 - **빌드 결과로 돌린다**: Playwright가 `npm run e2e:serve`(빌드 → `vite preview`, 포트 4174)를 띄운다. 배포될 모습에 가깝고 개발 서버 전용 도구(Vue DevTools)가 없다. 손으로 띄운 옛 빌드를 테스트하지 않도록 떠 있는 서버를 쓰지 않는다(포트가 차 있으면 실패)
 - 요소는 **역할과 이름**으로 찾는다(`getByRole`, `getByLabel`). 사용자와 화면 낭독기가 보는 방식이라, 접근성 이름이 깨지면 테스트가 알려 준다. CSS 클래스·id는 다른 방법이 없을 때만
 - 기다릴 때 시간(`waitForTimeout`)을 쓰지 않는다. `expect(...)`가 조건이 맞을 때까지 기다린다
 - "요청이 나가지 않았다"는 그 뒤에 나간 요청과 함께 확인한다(예: 막힌 뒤 고쳐서 보낸 요청이 첫 요청인지). 시간으로 기다려서 없음을 확인하지 않는다
+- 한글 조합(IME)은 Chromium의 CDP로 만든다(`labels.spec.ts`): 확정한 글자는 `Input.insertText`, 조합 중인 글자는 `Input.imeSetComposition`, IME가 처리한 Enter는 `Input.dispatchKeyEvent`(`rawKeyDown`, 키 코드 229, 글자 없음)
+  - `keyboard.press('Enter')`는 글자를 함께 보내 폼이 제출된다(실제 IME의 Enter는 제출하지 않음)
+  - 앞 글자는 확정하고 마지막 글자만 조합 중으로 둔다. v-model은 조합 중 값을 옮기지 않아, 조합만 있으면 조합 중 Enter 처리를 빼도 아무것도 붙지 않아 테스트가 통과해 버린다
+- `datalist`가 띄우는 제안 창은 페이지 밖이라 볼 수 없다. 입력 칸에 연결된 목록(`input.list.options`)의 값을 확인한다
+- 새 테스트는 지키려는 코드를 잠깐 망가뜨려 실패하는지 확인한다(처음부터 통과하는 브라우저 테스트는 정말 잡는지 알 수 없다)
 - Chromium만 쓴다(혼자 쓰는 앱). 실패한 테스트를 다시 돌리지 않는다(`retries: 0`, 가끔 실패하는 테스트가 가려지므로). trace는 끄고 실패 스크린샷만 남긴다(`test-results/`)
 - 시간대·언어는 `Asia/Seoul`, `ko-KR`로 고정한다(시각 표시가 브라우저를 따름)
 
@@ -311,7 +318,7 @@ frontend/
   - 로그인 (#62): 로그인 화면, 401이면 로그인으로(돌아올 주소 유지), CSRF 헤더, 로그아웃
   - HTML 선택자 미리보기 (#26): 등록·수정 폼에서 저장 전에 저장될 기사·건너뛸 기사 확인, 리다이렉트되면 최종 주소로 바꾸기
   - 소스 라벨 (#54): 폼의 라벨 입력, 소스 카드·기사 카드의 라벨, 기사 목록의 라벨 필터(`?label=`)
-  - 실제 브라우저 테스트 1단계 (#33): Playwright + 가짜 API 기반, 로그인·기사 목록 흐름. 소스 폼·라벨·미리보기는 다음 단계
+  - 실제 브라우저 테스트 (#33): Playwright + 가짜 API. 로그인, 기사 목록, 소스 등록/수정 폼, 라벨 입력, 선택자 미리보기
 - 배포: 화면은 백엔드 이미지 하나에 함께 들어간다(Dockerfile 다단계 빌드에서 `npm ci` + `npm run build`, Node `lts`). 화면 빌드에 필요한 Node 버전이 바뀌면 `Dockerfile`도 확인 (루트 `CLAUDE.md` "배포")
-- 다음 작업은 GitHub Issues (라벨 `frontend`): #31 탭 제목·포커스, #36 한글 도메인 표시, #32 새 기사 알림, #33 Playwright
+- 다음 작업은 GitHub Issues (라벨 `frontend`): #31 탭 제목·포커스, #36 한글 도메인 표시, #32 새 기사 알림
   - 검색 결과 개수는 API에 없다. keyset 방식이라 개수를 세려면 쿼리가 하나 더 든다. 필요해지면 백엔드 세션에 요청

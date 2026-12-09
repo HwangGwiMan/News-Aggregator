@@ -3,8 +3,11 @@ import type {
   ItemPageResponse,
   ItemResponse,
   LabelResponse,
+  SourceCreateRequest,
   SourceResponse,
+  SourceUpdateRequest,
 } from '../../src/api/types'
+import { source } from './data'
 
 /**
  * 브라우저의 /api 요청에 답하는 가짜 백엔드. 테스트마다 새로 만들고(fixtures.ts), 상태는 메모리에만 있다.
@@ -13,7 +16,9 @@ import type {
  * - 로그인 안 했으면 로그인·로그아웃·`me` 말고 모든 API가 401 ProblemDetail
  * - CSRF: 쿠키 `XSRF-TOKEN`이 없으면 응답에 새로 내려 주고, 바꾸는 요청은 쿠키와 헤더 `X-XSRF-TOKEN`이 같아야 한다(아니면 403)
  * - 로그인·로그아웃하면 토큰을 새로 내려 준다
- * 흉내 내지 않는 것: 검색의 형태소·정렬 규칙 등 서버의 판단. 기사는 넣은 순서(최신순으로 넣는다)대로 돌려준다.
+ * - 소스 등록·수정: 같은 URL이면 409, 없는 소스는 404. 라벨은 이름순으로 돌려준다
+ * 흉내 내지 않는 것: 검색의 형태소·정렬 규칙, 입력 검증(400) 등 서버의 판단. 기사는 넣은 순서(최신순으로 넣는다)대로 돌려준다.
+ * 400·422·502 같은 응답이 필요한 테스트는 on()으로 정한다.
  * 실제 백엔드와 어긋날 수 있으므로 화면 테스트에 필요한 것만 둔다. 서버 규칙 자체는 백엔드 테스트의 몫이다.
  */
 export class FakeApi {
@@ -113,6 +118,14 @@ export class FakeApi {
     if (key === 'GET /api/items') return { status: 200, body: this.itemPage(call.query) }
     if (key === 'GET /api/sources') return { status: 200, body: this.sources }
     if (key === 'GET /api/labels') return { status: 200, body: this.labels() }
+    if (key === 'POST /api/sources') return this.createSource(call.body as SourceCreateRequest)
+    const sourcePath = /^\/api\/sources\/(\d+)$/u.exec(call.path)
+    if (sourcePath) {
+      const found = this.sources.find((s) => s.id === Number(sourcePath[1]))
+      if (!found) return problem(404, `소스를 찾을 수 없습니다: ${sourcePath[1]}`)
+      if (call.method === 'GET') return { status: 200, body: found }
+      if (call.method === 'PATCH') return this.updateSource(found, call.body as SourceUpdateRequest)
+    }
     return problem(404, `가짜 API에 없는 요청: ${key}`)
   }
 
@@ -131,6 +144,31 @@ export class FakeApi {
     }
     this.user = this.account.username
     return { status: 204, rotateCsrf: true }
+  }
+
+  private createSource(body: SourceCreateRequest): FakeResponse {
+    if (this.sources.some((s) => s.url === body.url)) {
+      return problem(409, `이미 등록된 URL: ${body.url}`)
+    }
+    const created = source(Math.max(0, ...this.sources.map((s) => s.id)) + 1, body.name, {
+      type: body.type,
+      url: body.url,
+      fetchIntervalMinutes: body.fetchIntervalMinutes ?? 30,
+      html: body.html ?? null,
+      labels: sortedLabels(body.labels ?? []),
+      lastFetchedAt: null,
+    })
+    this.sources.push(created)
+    return { status: 201, body: created, headers: { location: `/api/sources/${created.id}` } }
+  }
+
+  private updateSource(target: SourceResponse, patch: SourceUpdateRequest): FakeResponse {
+    if (patch.url !== undefined && this.sources.some((s) => s !== target && s.url === patch.url)) {
+      return problem(409, `이미 등록된 URL: ${patch.url}`)
+    }
+    const { labels, ...rest } = patch
+    Object.assign(target, rest, labels === undefined ? {} : { labels: sortedLabels(labels) })
+    return { status: 200, body: target }
   }
 
   /** 조건(소스, 라벨, 검색어)으로 거르고 넣은 순서대로 나눈다. 커서는 다음 시작 위치(화면은 열어 보지 않는다) */
@@ -201,6 +239,11 @@ interface Override {
 /** ProblemDetail 응답 (서버의 ApiExceptionHandler와 같은 모양) */
 export function problem(status: number, detail: string, extra: object = {}): FakeResponse {
   return { status, body: { type: 'about:blank', title: 'Error', status, detail, ...extra } }
+}
+
+/** 서버처럼 같은 이름을 하나로 치고 이름순으로 (정리 규칙은 흉내 내지 않는다) */
+function sortedLabels(labels: readonly string[]): string[] {
+  return [...new Set(labels)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
 }
 
 function readCookie(header: string | undefined, name: string): string | null {
