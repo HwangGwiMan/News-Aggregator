@@ -351,5 +351,5 @@ frontend/
   - 화면 이동 시 탭 제목과 포커스, 본문으로 건너뛰기 (#31)
   - 기사 목록의 새 기사 알림 (#32)
 - 배포: 화면은 백엔드 이미지 하나에 함께 들어간다(Dockerfile 다단계 빌드에서 `npm ci` + `npm run build`, Node `lts`). 화면 빌드에 필요한 Node 버전이 바뀌면 `Dockerfile`도 확인 (루트 `CLAUDE.md` "배포")
-- 다음 작업은 GitHub Issues (라벨 `frontend`): #36 한글 도메인 표시
+- 다음 작업은 GitHub Issues (라벨 `frontend`): #36 한글 도메인 표시, #89 소스 관리 화면 자동 갱신
   - 검색 결과 개수는 API에 없다. keyset 방식이라 개수를 세려면 쿼리가 하나 더 든다. 필요해지면 백엔드 세션에 요청
