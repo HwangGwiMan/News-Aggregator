@@ -15,7 +15,7 @@
 ## 기술 스택
 - Vue 3 (Composition API, `<script setup>`) + Vite. 프로젝트는 `create-vue`로 만든다
 - TypeScript: API 응답 타입을 백엔드 dto와 맞춰 두면, 필드 이름을 틀리거나 null 처리를 빠뜨린 것을 컴파일 단계에서 잡는다
-- 테스트: Vitest + Vue Test Utils (jsdom)
+- 테스트: Vitest + Vue Test Utils (jsdom), 실제 브라우저 테스트는 Playwright (`e2e/`, #33. 나누는 기준은 아래 "테스트")
 - 코드 검사: ESLint + Prettier (`create-vue` 기본 설정)
 - 라우터: Vue Router (`createWebHistory`, 주소에 `#`이 없는 방식). 화면이 기사 목록과 소스 관리 둘이 되어 도입
   - 이 방식은 `/sources`를 새로 고치면 서버가 그 경로로 `index.html`을 돌려줘야 한다(SPA fallback). 개발 서버(Vite)는 자동으로 하고, 배포 이미지에서는 Spring이 한다(루트 `CLAUDE.md` "배포", `SpaResourceConfig`)
@@ -221,9 +221,10 @@
 ```
 frontend/
 ├── CLAUDE.md
-├── package.json, package-lock.json, vite.config.ts, vitest.config.ts, tsconfig*.json
+├── package.json, package-lock.json, vite.config.ts, vitest.config.ts, playwright.config.ts, tsconfig*.json(e2e는 tsconfig.e2e.json)
 ├── eslint.config.ts, .oxlintrc.json, .prettierrc.json, .gitignore
 ├── index.html
+├── e2e/                          # 실제 브라우저 테스트 (*.spec.ts). support/: fakeApi.ts(가짜 백엔드), fixtures.ts(테스트마다 api), data.ts(예시 데이터)
 └── src/
     ├── main.ts, App.vue          # App: 상단 메뉴 + RouterView
     ├── router/index.ts           # routes, createAppRouter(history) (테스트는 메모리 history로 만든다)
@@ -254,6 +255,23 @@ frontend/
   - 링크만 그리는 작은 컴포넌트(`SourceCard`)는 `RouterLinkStub`으로 충분하다
 - 보안 규칙도 테스트로 남긴다: `<script>`가 든 제목이 글자 그대로 보이는지, 링크에 `rel="noopener noreferrer"`가 있는지
 
+### 실제 브라우저 테스트 (Playwright, `e2e/`, #33)
+- **나누는 기준**: 규칙과 상태(주소 정리, 요청 내용, 오류 나누기, 보이는 문구)는 Vitest로. Playwright는 **jsdom이 흉내 내지 못하는 것만**: 브라우저가 보내기를 막는 것(`required`, `setCustomValidity`), 실제 주소창·뒤로 가기·새로 고침, 실제 쿠키(CSRF), 새 탭(`window.opener`·`referrer`), 포커스, `datalist`, 한글 입력(IME). 같은 것을 두 곳에서 테스트하지 않는다
+  - 이유: 브라우저 테스트는 느리고(빌드 + 브라우저) 실패 원인을 찾기 어렵다. 규칙은 빠른 쪽에서 촘촘히, 브라우저는 "실제로 그렇게 동작하는지"만
+- **가짜 API로 돌린다** (`e2e/support/fakeApi.ts`): 브라우저의 `/api` 요청을 `page.route`로 가로채 메모리 상태로 답한다. 백엔드·DB 없이 빠르고 결과가 늘 같다
+  - 실제 백엔드로 되풀이하면 데이터가 꼬인다(기사 중복 판별이 전역, 같은 URL 소스는 409)
+  - 계약(루트 `CLAUDE.md` "API 규칙", "API 인증")을 화면에 필요한 만큼만 흉내 낸다: 로그인 안 하면 401, CSRF 쿠키·헤더 검사(쿠키가 없으면 응답에 내려 줌, 로그인·로그아웃하면 새 토큰), ProblemDetail. 서버의 판단(검색 규칙, 정렬)은 흉내 내지 않는다(넣은 순서대로). 서버 규칙은 백엔드 테스트 몫
+  - 가짜 데이터는 `src/api/types.ts`의 타입을 쓴다. 응답 타입이 바뀌면 가짜도 타입 검사에서 걸린다
+  - 테스트별 응답(오류, 느린 응답)은 `api.on(method, path, handler)`. 받은 요청은 `api.requests`/`requestsTo`로 확인
+  - 가로채는 요청은 경로가 `/api/`로 시작하는 것만 고른다. 주소에 `/api/`가 들었는지로 고르면 개발 서버의 모듈 `/src/api/items.ts`도 걸린다
+- 테스트마다 새 가짜 API가 붙는다(`e2e/support/fixtures.ts`의 `api`). 기본은 `tester`로 로그인한 상태. 데이터·로그인 상태를 정한 뒤 `page.goto`
+- **빌드 결과로 돌린다**: Playwright가 `npm run e2e:serve`(빌드 → `vite preview`, 포트 4174)를 띄운다. 배포될 모습에 가깝고 개발 서버 전용 도구(Vue DevTools)가 없다. 손으로 띄운 옛 빌드를 테스트하지 않도록 떠 있는 서버를 쓰지 않는다(포트가 차 있으면 실패)
+- 요소는 **역할과 이름**으로 찾는다(`getByRole`, `getByLabel`). 사용자와 화면 낭독기가 보는 방식이라, 접근성 이름이 깨지면 테스트가 알려 준다. CSS 클래스·id는 다른 방법이 없을 때만
+- 기다릴 때 시간(`waitForTimeout`)을 쓰지 않는다. `expect(...)`가 조건이 맞을 때까지 기다린다
+- "요청이 나가지 않았다"는 그 뒤에 나간 요청과 함께 확인한다(예: 막힌 뒤 고쳐서 보낸 요청이 첫 요청인지). 시간으로 기다려서 없음을 확인하지 않는다
+- Chromium만 쓴다(혼자 쓰는 앱). 실패한 테스트를 다시 돌리지 않는다(`retries: 0`, 가끔 실패하는 테스트가 가려지므로). trace는 끄고 실패 스크린샷만 남긴다(`test-results/`)
+- 시간대·언어는 `Asia/Seoul`, `ko-KR`로 고정한다(시각 표시가 브라우저를 따름)
+
 ## 실행 방법
 - 처음 한 번: `cd frontend` → `npm ci`
 - 개발 서버: 백엔드를 먼저 띄운 뒤(`docker compose up -d`, `gradlew.bat bootRun`) `npm run dev`
@@ -263,12 +281,17 @@ frontend/
   1. `npm run format`: Prettier로 서식 정리 (파일을 고친다)
   2. `npm run lint`: oxlint → ESLint (고칠 수 있는 것은 고친다)
   3. `npm run test:unit -- --run`: 테스트 한 번 실행 (`--run` 없이는 감시 모드로 계속 돈다)
-  4. `npm run build`: 타입 검사(`vue-tsc`)와 빌드를 함께 한다
+  4. `npm run build`: 타입 검사(`vue-tsc`, `e2e/` 포함)와 빌드를 함께 한다
+  5. `npm run test:e2e`: 실제 브라우저 테스트. 빌드한 화면을 띄워 돌리므로 수십 초 걸린다
+     - 처음 한 번 브라우저를 받는다: `npx playwright install chromium` (Linux에서 OS 패키지까지는 `--with-deps`)
+     - 브라우저를 따로 설치해 둔 환경(버전이 다른 Playwright가 미리 받아 둔 Chromium 등)은 환경변수 `PLAYWRIGHT_CHROMIUM_PATH`에 실행 파일 경로를 준다
+     - 실패 원인을 볼 때: `npm run test:e2e -- --trace on` 뒤 `npx playwright show-report`
 - CI 검사 (#30, 루트 `.github/workflows/ci.yml`의 frontend job): `npm run check:format` → `npm run check:lint` → 테스트 → 빌드
   - `check:*`는 위 1·2와 같은 대상·설정에서 `--write`/`--fix`만 뺀 것이다. 파일을 고치지 않고 틀리면 실패한다. 고치는 스크립트(`format`/`lint`)를 CI에서 돌리면 고친 뒤 통과해 버려 잡지 못한다
     - `check:format`: `prettier --check` / `check:lint`: `oxlint .` → `eslint .` (`run-s`로 차례로. 앞이 실패하면 멈춤)
   - 하위 스크립트 이름은 `check-lint:oxlint`, `check-lint:eslint` (`check:lint:*`가 아님): `lint`가 `run-s "lint:*"`이듯 나중에 `check:*`를 한 번에 돌리는 스크립트를 만들면 `check:lint:*`도 그 패턴에 걸려 두 번 돈다
   - 위 1·2로 고친 뒤 커밋하면 CI 검사도 통과한다. 커밋 전에 고치지 않고 확인만 하려면 `check:*`를 직접 돌린다
+  - 실제 브라우저 테스트는 따로 `e2e` job(#33): `npm ci` → `npx playwright install --with-deps chromium` → `npm run test:e2e`. frontend job과 나란히 돈다. 실패하면 보고서와 스크린샷을 artifact `e2e-report`(7일)로
 - 브라우저로 확인할 때 화면 아래의 둥근 버튼은 개발 서버에서만 보이는 Vue DevTools다 (`vite-plugin-vue-devtools`, 빌드 결과에는 없음)
 
 ## 커밋/PR 규칙 (루트 규칙에 더해)
@@ -288,6 +311,7 @@ frontend/
   - 로그인 (#62): 로그인 화면, 401이면 로그인으로(돌아올 주소 유지), CSRF 헤더, 로그아웃
   - HTML 선택자 미리보기 (#26): 등록·수정 폼에서 저장 전에 저장될 기사·건너뛸 기사 확인, 리다이렉트되면 최종 주소로 바꾸기
   - 소스 라벨 (#54): 폼의 라벨 입력, 소스 카드·기사 카드의 라벨, 기사 목록의 라벨 필터(`?label=`)
+  - 실제 브라우저 테스트 1단계 (#33): Playwright + 가짜 API 기반, 로그인·기사 목록 흐름. 소스 폼·라벨·미리보기는 다음 단계
 - 배포: 화면은 백엔드 이미지 하나에 함께 들어간다(Dockerfile 다단계 빌드에서 `npm ci` + `npm run build`, Node `lts`). 화면 빌드에 필요한 Node 버전이 바뀌면 `Dockerfile`도 확인 (루트 `CLAUDE.md` "배포")
 - 다음 작업은 GitHub Issues (라벨 `frontend`): #31 탭 제목·포커스, #36 한글 도메인 표시, #32 새 기사 알림, #33 Playwright
   - 검색 결과 개수는 API에 없다. keyset 방식이라 개수를 세려면 쿼리가 하나 더 든다. 필요해지면 백엔드 세션에 요청

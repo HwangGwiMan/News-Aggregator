@@ -66,6 +66,36 @@ jobs:
       # 타입 검사(vue-tsc)와 빌드를 함께 한다
       - run: npm run build
 
+  # 실제 브라우저 테스트(frontend/e2e, Playwright). 백엔드 없이 가짜 API로 빌드 결과(vite preview)를 확인한다.
+  # frontend job과 나란히 돌아 CI 전체 시간을 늘리지 않는다. 이유는 frontend/CLAUDE.md "테스트"
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      # @playwright/test 버전에 맞는 Chromium과 실행에 필요한 OS 패키지(--with-deps)를 받는다
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - name: 테스트 보고서 올리기 (실패했을 때만)
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-report
+          # 보고서(HTML)와 실패 스크린샷
+          path: |
+            frontend/playwright-report/
+            frontend/test-results/
+          retention-days: 7
+
   # 배포 이미지를 빌드하고 운영 compose(deploy/compose.yaml) 그대로 띄워 실제로 요청해 본다. 레지스트리에는 올리지 않는다.
   # 테스트가 다 통과해도 이미지가 뜨지 않는 경우(Dockerfile·.dockerignore·compose 실수, 환경변수 이름 오타)를
   # 첫 배포 날 서버가 아니라 PR에서 알기 위해. 레이어 캐시를 쓰지 않는 이유는 CLAUDE.md "CI"
