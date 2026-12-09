@@ -208,6 +208,18 @@
     - 주소(`?saved=`)나 `history.state`에 넣지 않는다: 새로 고침·뒤로 가기 때 다시 뜬다. 모듈 변수는 페이지를 새로 읽으면 사라진다
     - 안내로 포커스를 옮긴다 (SPA는 화면이 바뀌어도 포커스가 그대로라 화면 낭독기가 결과를 놓친다)
   - 넣지 않은 것: 삭제 버튼(API 없음, 끄기로 대신), 저장하지 않고 떠날 때 확인창(칸이 적은 폼. 필요하면 `onBeforeRouteLeave`)
+- 화면 이동 (#31, `App.vue`, 라우트 `meta.title`, `utils/pageTitle.ts`). SPA는 화면이 바뀌어도 페이지를 새로 읽지 않으므로 탭 제목과 포커스를 직접 바꾼다
+  - 탭 제목: "화면 · News Aggregator". 라우트마다 `meta.title`(글자, 또는 라우트를 받는 함수)을 두고 `App.vue` 한 곳(`watchEffect`)에서 바꾼다. 화면이 따로 바꾸지 않는다(라우터와 화면이 번갈아 덮으면, 예를 들어 소스만 바꿨는데 검색어 제목이 지워진다)
+    - 기사 목록은 주소의 검색어·라벨을 넣는다: "'경제' 검색 · 'AI' 라벨 · 기사". 서버와 같이 정리하고, 제어 문자는 빼고, 30자(코드 포인트)를 넘으면 자른다. `document.title`은 HTML로 해석되지 않는다
+    - API로 받아야 아는 값(소스 이름)은 넣지 않는다. 받기 전과 후에 제목이 바뀌지 않게
+  - 포커스: 다른 화면(경로)으로 옮기면 새 화면의 제목(`h2`, `tabindex="-1"`)으로. 화면 낭독기가 화면 이름을 읽는다. `main` 전체로 옮기면 본문을 통째로 읽을 수 있어 제목으로
+    - 판단은 `router.afterEach`에서: 실패한 이동, 첫 이동(`from === START_LOCATION`), 경로가 같은 이동(쿼리만 바뀜: 검색, 필터, 메뉴 "기사"로 조건 풀기)은 옮기지 않는다
+    - 앱은 그린 뒤에 첫 이동이 끝나므로(`main.ts`) "경로가 바뀌었는지"만 보면 첫 진입에도 옮긴다. `START_LOCATION`으로 따로 거른다
+    - 새 화면이 그려질 때 스스로 포커스를 옮겼으면(로그인 아이디 칸, 저장 안내) 그대로 둔다: `nextTick` 뒤에 포커스가 이미 `main` 안에 있으면 건드리지 않는다. 화면마다 규칙을 따로 두지 않아도 된다
+    - 화면마다 `h2` 제목이 하나 있어야 한다. 보이는 제목이 없는 기사 목록은 `.visually-hidden` 제목("기사 목록"). 없으면 `main`으로
+  - 제목 단계: `h1` 앱 이름(헤더), `h2` 화면, `h3` 카드(기사, 소스)
+  - "본문으로 건너뛰기": 헤더 맨 앞의 링크. 평소에는 화면 밖에 두고 포커스를 받으면 보인다. 누르면 `main`(`tabindex="-1"`)으로 포커스만 옮기고 기본 동작은 막는다(`#main`이 주소에 붙으면 공유하는 주소에 남고 라우터가 이동으로 볼 수 있다). 로그인 화면은 메뉴가 없어 두지 않는다
+  - 스크립트로만 포커스를 받는 요소(`tabindex="-1"`: 화면 제목, 본문, 저장 안내)는 포커스 테두리를 그리지 않는다(`assets/main.css`). 누를 수 있는 것이 아니라 읽기 시작할 위치라서
 - 같은 글자의 버튼이 여러 행에 있으면 `aria-label`에 대상 이름을 넣는다 ("경향 끄기"). 스크린 리더로 버튼만 훑어도 구분된다
 - 결과 안내 영역(`aria-live="polite"`)은 늘 두고 내용만 바꾼다. 영역이 내용과 함께 생기면 스크린 리더가 읽지 않을 수 있다. 오류는 `role="alert"`
 
@@ -224,7 +236,7 @@ frontend/
 ├── package.json, package-lock.json, vite.config.ts, vitest.config.ts, playwright.config.ts, tsconfig*.json(e2e는 tsconfig.e2e.json)
 ├── eslint.config.ts, .oxlintrc.json, .prettierrc.json, .gitignore
 ├── index.html
-├── e2e/                          # 실제 브라우저 테스트 (화면·흐름별 *.spec.ts: login, items, sourceForm, labels, htmlPreview). support/: fakeApi.ts(가짜 백엔드), fixtures.ts(테스트마다 api), data.ts(예시 데이터)
+├── e2e/                          # 실제 브라우저 테스트 (화면·흐름별 *.spec.ts: login, items, sourceForm, labels, htmlPreview, navigation). support/: fakeApi.ts(가짜 백엔드), fixtures.ts(테스트마다 api), data.ts(예시 데이터)
 └── src/
     ├── main.ts, App.vue          # App: 상단 메뉴 + RouterView
     ├── router/index.ts           # routes, createAppRouter(history) (테스트는 메모리 history로 만든다)
@@ -233,7 +245,7 @@ frontend/
     ├── api/                      # client.ts(getJson, sendJson, ApiError, NetworkError, CSRF, 401 처리), auth.ts, items.ts, sources.ts, labels.ts, types.ts
     ├── components/               # ItemList.vue(상태별 화면), ItemCard.vue(기사 하나), HighlightedText.vue(검색어 강조), SearchBox.vue, SourceFilter.vue, SourceCard.vue(소스 하나), SourceForm.vue(등록/수정 폼), HtmlPreviewResult.vue(선택자 미리보기 결과), LabelInput.vue(폼의 라벨 칩 입력), LabelFilter.vue(기사 목록의 라벨 칩 필터)
     ├── composables/              # useItems.ts(기사 목록, 페이지, 요청 취소), useSources.ts(소스 목록), useSourceActions.ts(행별 켜기/끄기·지금 수집), useHtmlPreview.ts(선택자 미리보기 요청·취소), useLabels.ts(라벨 목록), flash.ts(다음 화면에 한 번 보여 줄 안내), auth.ts(로그인 상태)
-    ├── utils/                    # formatTime, formatInterval, sourceStatus, sourceForm(폼 값·PATCH 계산·오류 나누기), htmlSelectors(선택자 칸 정의·정리·비교), htmlPreview(미리보기 요청 만들기·비교·오류 나누기·요약), searchQuery(검색어 나누기·한도), labels(라벨 정리·규칙·비교, 주소의 라벨, 빈 목록 문구), highlight(강조 조각), query, url, redirect(로그인 뒤 돌아갈 주소), formatWait (순수 함수)
+    ├── utils/                    # formatTime, formatInterval, sourceStatus, sourceForm(폼 값·PATCH 계산·오류 나누기), htmlSelectors(선택자 칸 정의·정리·비교), htmlPreview(미리보기 요청 만들기·비교·오류 나누기·요약), searchQuery(검색어 나누기·한도), labels(라벨 정리·규칙·비교, 주소의 라벨, 빈 목록 문구), highlight(강조 조각), query, url, redirect(로그인 뒤 돌아갈 주소), pageTitle(탭 제목), formatWait (순수 함수)
     └── __tests__/                # App.spec.ts(메뉴 이동), support.ts(테스트 도우미: 가짜 fetch·서버, 예시 데이터, mountApp)
 ```
 - 테스트 파일은 대상 폴더의 `__tests__/`에 둔다 (`components/__tests__/ItemCard.spec.ts`)
@@ -251,6 +263,7 @@ frontend/
 - 화면(`views/`)과 주소 동작은 `support.ts`의 `mountApp(path)`로 실제 라우터(메모리 history)와 App 전체를 띄워 확인한다. 라우터를 가짜로 바꾸지 않는다
   - 기본은 `tester`로 로그인한 상태에서 시작한다(로그인 확인 요청 없음). 로그인 흐름은 `loggedInAs: null`로 "확인 전"에서 시작해 가짜 서버가 `GET /api/auth/me`에 답하게 한다
   - 포커스를 확인하려면 `attachToDocument: true`(문서에 붙임)로 띄우고 테스트 끝에 `unmount`
+  - `mountApp`은 주소로 옮긴 **뒤** 그린다. 실제 앱(`main.ts`)은 그린 뒤 첫 이동이 끝나므로, 첫 이동에 따라 달라지는 동작(화면 이동 포커스)은 순서를 맞춘 테스트를 따로 둔다(`App.spec.ts`)
   - 화면을 옮기기 전 확인(`beforeEach`)은 비동기라, 첫 요청은 `router.push` 뒤에 나간다. `controllableFetch`로 첫 요청에 답하려면 먼저 `flushPromises()`
   - 링크만 그리는 작은 컴포넌트(`SourceCard`)는 `RouterLinkStub`으로 충분하다
 - 보안 규칙도 테스트로 남긴다: `<script>`가 든 제목이 글자 그대로 보이는지, 링크에 `rel="noopener noreferrer"`가 있는지
@@ -318,7 +331,8 @@ frontend/
   - 로그인 (#62): 로그인 화면, 401이면 로그인으로(돌아올 주소 유지), CSRF 헤더, 로그아웃
   - HTML 선택자 미리보기 (#26): 등록·수정 폼에서 저장 전에 저장될 기사·건너뛸 기사 확인, 리다이렉트되면 최종 주소로 바꾸기
   - 소스 라벨 (#54): 폼의 라벨 입력, 소스 카드·기사 카드의 라벨, 기사 목록의 라벨 필터(`?label=`)
-  - 실제 브라우저 테스트 (#33): Playwright + 가짜 API. 로그인, 기사 목록, 소스 등록/수정 폼, 라벨 입력, 선택자 미리보기
+  - 실제 브라우저 테스트 (#33): Playwright + 가짜 API. 로그인, 기사 목록, 소스 등록/수정 폼, 라벨 입력, 선택자 미리보기, 화면 이동
+  - 화면 이동 시 탭 제목과 포커스, 본문으로 건너뛰기 (#31)
 - 배포: 화면은 백엔드 이미지 하나에 함께 들어간다(Dockerfile 다단계 빌드에서 `npm ci` + `npm run build`, Node `lts`). 화면 빌드에 필요한 Node 버전이 바뀌면 `Dockerfile`도 확인 (루트 `CLAUDE.md` "배포")
-- 다음 작업은 GitHub Issues (라벨 `frontend`): #31 탭 제목·포커스, #36 한글 도메인 표시, #32 새 기사 알림
+- 다음 작업은 GitHub Issues (라벨 `frontend`): #36 한글 도메인 표시, #32 새 기사 알림
   - 검색 결과 개수는 API에 없다. keyset 방식이라 개수를 세려면 쿼리가 하나 더 든다. 필요해지면 백엔드 세션에 요청

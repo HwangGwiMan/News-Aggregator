@@ -115,7 +115,7 @@ async function save(values: SourceFormValues): Promise<void> {
 
 <template>
   <div class="toolbar">
-    <h2>{{ mode === 'create' ? '소스 추가' : '소스 수정' }}</h2>
+    <h2 tabindex="-1">{{ mode === 'create' ? '소스 추가' : '소스 수정' }}</h2>
     <RouterLink :to="{ name: 'sources' }">소스 목록으로</RouterLink>
   </div>
 

@@ -8,7 +8,7 @@ describe('ItemCard', () => {
   it('제목은 원문을 새 탭으로 여는 링크이고, 열린 페이지가 이 화면에 접근하지 못하게 한다', () => {
     const wrapper = mount(ItemCard, { props: { item: item(1) } })
 
-    const link = wrapper.get('h2 a')
+    const link = wrapper.get('h3 a')
     expect(link.text()).toBe('기사 1')
     expect(link.attributes('href')).toBe('https://news.example.com/1')
     expect(link.attributes('target')).toBe('_blank')
@@ -23,8 +23,8 @@ describe('ItemCard', () => {
       },
     })
 
-    expect(wrapper.get('h2 a').text()).toBe('한국경제와 금리')
-    expect(wrapper.findAll('h2 mark').map((m) => m.text())).toEqual(['경제', '금리'])
+    expect(wrapper.get('h3 a').text()).toBe('한국경제와 금리')
+    expect(wrapper.findAll('h3 mark').map((m) => m.text())).toEqual(['경제', '금리'])
     // 요약에 섞인 HTML도 강조할 때 태그가 되지 않는다.
     expect(wrapper.get('.summary').text()).toBe('<b>경제</b> 전망')
     expect(wrapper.findAll('.summary mark').map((m) => m.text())).toEqual(['경제'])
@@ -50,7 +50,7 @@ describe('ItemCard', () => {
       },
     })
 
-    expect(wrapper.get('h2').text()).toBe(`제목 ${script}`)
+    expect(wrapper.get('h3').text()).toBe(`제목 ${script}`)
     expect(wrapper.get('.summary').text()).toBe('<img src=x onerror=alert(1)>요약')
     expect(wrapper.get('.author').text()).toBe('<b>기자</b>')
     expect(wrapper.get('.source').text()).toBe('<i>소스</i>')
@@ -64,7 +64,7 @@ describe('ItemCard', () => {
     const wrapper = mount(ItemCard, { props: { item: item(1, { url: 'javascript:alert(1)' }) } })
 
     expect(wrapper.find('a').exists()).toBe(false)
-    expect(wrapper.get('h2').text()).toBe('기사 1')
+    expect(wrapper.get('h3').text()).toBe('기사 1')
   })
 
   it('표시 시각을 브라우저 시간대로 보여 주고, 기계가 읽을 원래 값도 남긴다', () => {

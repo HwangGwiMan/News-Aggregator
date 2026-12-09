@@ -1,6 +1,13 @@
-import { createRouter, createWebHistory, type RouterHistory, type RouteRecordRaw } from 'vue-router'
+import {
+  createRouter,
+  createWebHistory,
+  type RouteLocationNormalizedLoaded,
+  type RouterHistory,
+  type RouteRecordRaw,
+} from 'vue-router'
 import { setUnauthorizedHandler } from '@/api/client'
 import { ensureAuthChecked, setLoggedOut } from '@/composables/auth'
+import { itemsTitle } from '@/utils/pageTitle'
 import { loginQuery, safeRedirect } from '@/utils/redirect'
 import ItemsView from '@/views/ItemsView.vue'
 import SourcesView from '@/views/SourcesView.vue'
@@ -12,24 +19,54 @@ declare module 'vue-router' {
   interface RouteMeta {
     /** 로그인하지 않아도 여는 화면 (로그인 화면) */
     public?: boolean
+    /**
+     * 탭 제목의 화면 이름("소스 관리" → "소스 관리 · News Aggregator", App.vue가 바꾼다).
+     * 주소(쿼리)에 따라 바뀌면 함수로. 화면이 따로 제목을 바꾸지 않는다(라우터와 화면이 번갈아 덮지 않게).
+     */
+    title?: string | ((route: RouteLocationNormalizedLoaded) => string)
   }
 }
 
 export const routes: RouteRecordRaw[] = [
   // 기사 목록. 선택한 소스는 주소에 남긴다: /?sourceId=3
-  { path: '/', name: 'items', component: ItemsView },
+  {
+    path: '/',
+    name: 'items',
+    component: ItemsView,
+    meta: { title: (route) => itemsTitle(route.query) },
+  },
   // 소스 화면들을 /sources 아래에 묶는다. 등록/수정 화면에서도 상단 메뉴의 "소스 관리"가 활성으로 보인다.
   {
     path: '/sources',
     children: [
-      { path: '', name: 'sources', component: SourcesView },
-      { path: 'new', name: 'source-new', component: SourceFormView },
-      { path: ':id/edit', name: 'source-edit', component: SourceFormView },
+      { path: '', name: 'sources', component: SourcesView, meta: { title: '소스 관리' } },
+      {
+        path: 'new',
+        name: 'source-new',
+        component: SourceFormView,
+        meta: { title: '소스 추가' },
+      },
+      {
+        path: ':id/edit',
+        name: 'source-edit',
+        component: SourceFormView,
+        meta: { title: '소스 수정' },
+      },
     ],
   },
   // 로그인한 뒤 돌아갈 주소는 ?redirect= (없으면 기사 목록)
-  { path: '/login', name: 'login', component: LoginView, meta: { public: true } },
-  { path: '/:pathMatch(.*)*', name: 'not-found', component: NotFoundView },
+  {
+    path: '/login',
+    name: 'login',
+    component: LoginView,
+    meta: { public: true, title: '로그인' },
+  },
+  {
+    path: '/:pathMatch(.*)*',
+    name: 'not-found',
+    component: NotFoundView,
+    meta: { title: '페이지를 찾을 수 없음' },
+  },
 ]
 
 /**
