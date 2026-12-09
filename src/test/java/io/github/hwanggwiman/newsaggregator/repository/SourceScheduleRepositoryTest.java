@@ -35,17 +35,27 @@ class SourceScheduleRepositoryTest {
     JdbcTemplate jdbcTemplate;
 
     private Source save(String name) {
-        return sourceRepository.save(new Source(name, SourceType.RSS, "https://example.com/" + name));
+        return sourceRepository.save(new Source(name, SourceType.RSS, "https://example.com/" + name, Instant.now()));
     }
 
     @Test
-    void newSourceIsDueImmediatelyUsingDbDefault() {
-        Instant before = Instant.now().minusSeconds(60);
+    void newSourceIsDueAtTheTimeItWasCreated() {
+        // 첫 수집 시각은 앱이 정한 값 그대로 저장된다 (DB now()가 아니라. #96)
+        Instant createdAt = Instant.parse("2026-12-09T08:00:00.123456Z");
+        Long id = sourceRepository.saveAndFlush(
+                new Source("new", SourceType.RSS, "https://example.com/new", createdAt)).getId();
+        em.clear();
 
-        Source source = save("new");
+        assertThat(sourceRepository.findById(id).orElseThrow().getNextFetchAt()).isEqualTo(createdAt);
+    }
 
-        // INSERT에서 빠진 next_fetch_at을 DB 기본값 now()로 채우고, Hibernate가 다시 읽어 왔다.
-        assertThat(source.getNextFetchAt()).isAfter(before).isBefore(Instant.now().plusSeconds(60));
+    @Test
+    void dbHasNoDefaultForNextFetchAt() {
+        // V9: 값을 빠뜨린 INSERT가 조용히 DB 시계로 채워지지 않고 바로 실패한다
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "insert into source (name, type, url) values ('x', 'RSS', 'https://example.com/no-default')"))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("next_fetch_at");
     }
 
     @Test

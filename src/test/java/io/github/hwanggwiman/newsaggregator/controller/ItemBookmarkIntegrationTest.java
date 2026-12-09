@@ -55,7 +55,7 @@ class ItemBookmarkIntegrationTest {
         // 이 테스트 클래스는 DB를 다른 통합 테스트와 나눠 쓰므로 URL과 dedup_key를 겹치지 않게 만든다
         String unique = Long.toString(System.nanoTime());
         Source source = sourceRepository.save(
-                new Source("즐겨찾기 테스트", SourceType.RSS, "https://bookmark-" + unique + ".example.com/rss"));
+                new Source("즐겨찾기 테스트", SourceType.RSS, "https://bookmark-" + unique + ".example.com/rss", Instant.now()));
         sourceId = source.getId();
         String dedupKey = "%064d".formatted(Long.parseLong(unique));
         tx.executeWithoutResult(status -> itemRepository.insertIfAbsent(

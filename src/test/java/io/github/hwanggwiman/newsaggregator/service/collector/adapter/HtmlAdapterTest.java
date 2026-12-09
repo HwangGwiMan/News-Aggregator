@@ -31,7 +31,7 @@ class HtmlAdapterTest {
     }
 
     private List<RawArticle> adapt(HtmlSelectors selectors, byte[] body, String contentType) {
-        Source source = new Source("HTML 소스", SourceType.HTML, PAGE_URL, selectors);
+        Source source = new Source("HTML 소스", SourceType.HTML, PAGE_URL, selectors, Instant.now());
         return adapter.adapt(source, new FetchResult(body, contentType));
     }
 
@@ -142,7 +142,7 @@ class HtmlAdapterTest {
     @Test
     void relativeLinksUseFinalUrlAfterRedirect() {
         // 소스 URL(PAGE_URL)이 다른 호스트·경로로 리다이렉트됐다. 브라우저처럼 실제로 받은 페이지 주소를 기준으로 푼다.
-        Source source = new Source("HTML 소스", SourceType.HTML, PAGE_URL, FULL);
+        Source source = new Source("HTML 소스", SourceType.HTML, PAGE_URL, FULL, Instant.now());
         FetchResult fetched = new FetchResult(TestHttpServer.readResource("/pages/news-list.html"), null,
                 CacheValidators.NONE, "https://www.news.example.com/v2/list/today");
 
@@ -159,7 +159,7 @@ class HtmlAdapterTest {
 
     @Test
     void baseHrefWinsOverFinalUrl() {
-        Source source = new Source("HTML 소스", SourceType.HTML, PAGE_URL, itemOnly("div.item"));
+        Source source = new Source("HTML 소스", SourceType.HTML, PAGE_URL, itemOnly("div.item"), Instant.now());
         FetchResult fetched = new FetchResult(TestHttpServer.readResource("/pages/base-href.html"), null,
                 CacheValidators.NONE, "https://www.news.example.com/v2/list/today");
 

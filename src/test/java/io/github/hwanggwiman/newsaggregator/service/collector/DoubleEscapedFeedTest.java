@@ -12,6 +12,7 @@ import io.github.hwanggwiman.newsaggregator.service.collector.normalizer.Default
 import io.github.hwanggwiman.newsaggregator.service.collector.normalizer.UrlNormalizer;
 import io.github.hwanggwiman.newsaggregator.support.TestHttpServer;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -30,7 +31,7 @@ class DoubleEscapedFeedTest {
         FetchResult fetched = new FetchResult(TestHttpServer.readResource("/feeds/double-escaped.xml"),
                 "application/rss+xml; charset=UTF-8");
 
-        List<String> summaries = adapter.adapt(new Source("피드", SourceType.RSS, "https://escaped.example.com/rss"),
+        List<String> summaries = adapter.adapt(new Source("피드", SourceType.RSS, "https://escaped.example.com/rss", Instant.now()),
                 fetched).stream().map(normalizer::normalize).map(NormalizedArticle::summary).toList();
 
         assertThat(summaries).containsExactly(

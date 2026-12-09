@@ -11,6 +11,7 @@ import io.github.hwanggwiman.newsaggregator.domain.SourceType;
 import io.github.hwanggwiman.newsaggregator.repository.ItemRepository;
 import io.github.hwanggwiman.newsaggregator.repository.SourceRepository;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -56,8 +57,8 @@ class DefaultArticleStoreConcurrencyTest {
 
     @Test
     void concurrentInsertOfSameArticleSavesOnceWithoutError() throws Exception {
-        Source rss = sourceRepository.save(new Source("RSS 소스", SourceType.RSS, "https://example.com/rss"));
-        Source api = sourceRepository.save(new Source("API 소스", SourceType.API, "https://example.com/api"));
+        Source rss = sourceRepository.save(new Source("RSS 소스", SourceType.RSS, "https://example.com/rss", Instant.now()));
+        Source api = sourceRepository.save(new Source("API 소스", SourceType.API, "https://example.com/api", Instant.now()));
         CountDownLatch firstInserted = new CountDownLatch(1);
 
         // 수집기 1: 저장한 뒤 커밋하지 않고 잠시 붙잡고 있는다.

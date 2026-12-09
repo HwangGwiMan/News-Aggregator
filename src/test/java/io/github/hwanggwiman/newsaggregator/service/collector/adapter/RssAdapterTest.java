@@ -17,7 +17,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 /** 테스트용 피드 파일은 src/test/resources/feeds/ 에 있다. (실제 기사가 아닌 가짜 내용) */
 class RssAdapterTest {
 
-    private static final Source SOURCE = new Source("피드", SourceType.RSS, "https://example.com/rss");
+    private static final Source SOURCE = new Source("피드", SourceType.RSS, "https://example.com/rss", Instant.now());
 
     private final RssAdapter adapter = new RssAdapter();
 

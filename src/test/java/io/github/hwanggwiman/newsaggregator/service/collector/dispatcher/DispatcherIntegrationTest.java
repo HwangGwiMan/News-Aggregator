@@ -73,7 +73,7 @@ class DispatcherIntegrationTest {
     }
 
     private Source save(String name, SourceType type, String url) {
-        return sourceRepository.save(new Source(name, type, url));
+        return sourceRepository.save(new Source(name, type, url, Instant.now()));
     }
 
     @Test
@@ -165,7 +165,7 @@ class DispatcherIntegrationTest {
 
     @Test
     void storedValidatorsAreClearedWhenServerStopsSendingThem() {
-        Source source = new Source("정상", SourceType.RSS, server.url("/feed.xml"));
+        Source source = new Source("정상", SourceType.RSS, server.url("/feed.xml"), Instant.now());
         source.updateCacheValidators("\"stale\"", "Mon, 01 Jan 2024 00:00:00 GMT");
         Long id = sourceRepository.save(source).getId();
 
@@ -179,7 +179,7 @@ class DispatcherIntegrationTest {
 
     @Test
     void failureKeepsStoredValidators() {
-        Source source = new Source("404", SourceType.RSS, server.url("/gone.xml"));
+        Source source = new Source("404", SourceType.RSS, server.url("/gone.xml"), Instant.now());
         source.updateCacheValidators("\"v1\"", null);
         Long id = sourceRepository.save(source).getId();
 
@@ -239,7 +239,7 @@ class DispatcherIntegrationTest {
     @Test
     void collectsHtmlSource() {
         Long id = sourceRepository.save(
-                new Source("HTML", SourceType.HTML, server.url("/list/today"), SELECTORS)).getId();
+                new Source("HTML", SourceType.HTML, server.url("/list/today"), SELECTORS, Instant.now())).getId();
 
         assertThat(dispatcher.dispatchDue()).isEqualTo(new DispatchResult(1, 1, 0));
 
@@ -263,7 +263,7 @@ class DispatcherIntegrationTest {
             TestHttpServer.send(exchange, 301, null, new byte[0]);
         });
         sourceRepository.save(new Source("HTML", SourceType.HTML,
-                server.url("/old/home").replace("127.0.0.1", "localhost"), SELECTORS));
+                server.url("/old/home").replace("127.0.0.1", "localhost"), SELECTORS, Instant.now()));
 
         assertThat(dispatcher.dispatchDue()).isEqualTo(new DispatchResult(1, 1, 0));
 
@@ -277,7 +277,7 @@ class DispatcherIntegrationTest {
     @Test
     void noMatchingItemsIsRecordedAsFailure() {
         HtmlSelectors wrong = new HtmlSelectors("div.article-list > article", null, null, null, null, null);
-        Long id = sourceRepository.save(new Source("HTML", SourceType.HTML, server.url("/list/today"), wrong)).getId();
+        Long id = sourceRepository.save(new Source("HTML", SourceType.HTML, server.url("/list/today"), wrong, Instant.now())).getId();
 
         assertThat(dispatcher.dispatchDue()).isEqualTo(new DispatchResult(1, 0, 1));
 
@@ -301,7 +301,7 @@ class DispatcherIntegrationTest {
             TestHttpServer.send(exchange, 200, "text/html", TestHttpServer.readResource("/pages/news-list.html"));
         });
         id.set(sourceRepository.save(
-                new Source("HTML", SourceType.HTML, server.url("/changing.html"), SELECTORS)).getId());
+                new Source("HTML", SourceType.HTML, server.url("/changing.html"), SELECTORS, Instant.now())).getId());
         Instant before = Instant.now();
 
         dispatcher.dispatchDue();
@@ -362,7 +362,7 @@ class DispatcherIntegrationTest {
         AtomicInteger targetRequests = countingPage(server, "/private/list");
         redirect(server, "/list/start", "/private/list");
         Long id = sourceRepository.save(
-                new Source("HTML", SourceType.HTML, server.url("/list/start"), SELECTORS)).getId();
+                new Source("HTML", SourceType.HTML, server.url("/list/start"), SELECTORS, Instant.now())).getId();
 
         assertThat(dispatcher.dispatchDue()).isEqualTo(new DispatchResult(1, 0, 1));
 
@@ -383,7 +383,7 @@ class DispatcherIntegrationTest {
             AtomicInteger targetRequests = countingPage(other, "/list/today");
             redirect(server, "/moved", other.url("/list/today"));
             Long id = sourceRepository.save(
-                    new Source("HTML", SourceType.HTML, server.url("/moved"), SELECTORS)).getId();
+                    new Source("HTML", SourceType.HTML, server.url("/moved"), SELECTORS, Instant.now())).getId();
 
             assertThat(dispatcher.dispatchDue()).isEqualTo(new DispatchResult(1, 0, 1));
 
@@ -402,7 +402,7 @@ class DispatcherIntegrationTest {
                     "User-agent: *\nDisallow: /private/\n".getBytes(StandardCharsets.UTF_8));
             countingPage(other, "/list/today");
             redirect(server, "/moved", other.url("/list/today"));
-            sourceRepository.save(new Source("HTML", SourceType.HTML, server.url("/moved"), SELECTORS));
+            sourceRepository.save(new Source("HTML", SourceType.HTML, server.url("/moved"), SELECTORS, Instant.now()));
 
             assertThat(dispatcher.dispatchDue()).isEqualTo(new DispatchResult(1, 1, 0));
             assertThat(itemRepository.count()).isEqualTo(3);
@@ -426,7 +426,7 @@ class DispatcherIntegrationTest {
                 "User-agent: *\nDisallow: /private/\n".getBytes(StandardCharsets.UTF_8));
         AtomicInteger targetRequests = countingPage(server, "/private/list");
         redirect(server, "/list/start", "/private/list");
-        sourceRepository.save(new Source("HTML", SourceType.HTML, server.url("/list/start"), SELECTORS));
+        sourceRepository.save(new Source("HTML", SourceType.HTML, server.url("/list/start"), SELECTORS, Instant.now()));
 
         assertThat(dispatcher.dispatchDue()).isEqualTo(new DispatchResult(1, 0, 1));
         // 옮겨 간 robots.txt의 규칙이 적용된다
@@ -442,7 +442,7 @@ class DispatcherIntegrationTest {
             TestHttpServer.send(exchange, 200, "text/html", TestHttpServer.readResource("/pages/news-list.html"));
         });
         Long id = sourceRepository.save(
-                new Source("HTML", SourceType.HTML, server.url("/list/blocked"), SELECTORS)).getId();
+                new Source("HTML", SourceType.HTML, server.url("/list/blocked"), SELECTORS, Instant.now())).getId();
 
         assertThat(dispatcher.dispatchDue()).isEqualTo(new DispatchResult(1, 0, 1));
 
@@ -460,7 +460,7 @@ class DispatcherIntegrationTest {
     @Test
     void htmlPageAllowedByRobotsTxtIsCollected() {
         robotsTxt("User-agent: *\nDisallow: /admin/\n");
-        sourceRepository.save(new Source("HTML", SourceType.HTML, server.url("/list/today"), SELECTORS));
+        sourceRepository.save(new Source("HTML", SourceType.HTML, server.url("/list/today"), SELECTORS, Instant.now()));
 
         assertThat(dispatcher.dispatchDue()).isEqualTo(new DispatchResult(1, 1, 0));
         assertThat(itemRepository.count()).isEqualTo(3);
