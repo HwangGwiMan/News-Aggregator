@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter, type LocationQuery } from 'vue-router'
 import { useItems, type ItemFilter } from '@/composables/useItems'
 import { useLabels } from '@/composables/useLabels'
+import { useNewItemsCheck } from '@/composables/useNewItemsCheck'
 import { useSources } from '@/composables/useSources'
 import { emptyItemsMessage, readLabelQuery } from '@/utils/labels'
 import { parsePositiveInt } from '@/utils/query'
@@ -98,7 +99,20 @@ const filter = computed<ItemFilter | null>(() =>
     ? null
     : { sourceId: sourceId.value, q: search.value, label: label.value },
 )
-const { items, loading, error, loaded, hasMore, loadMore, retry } = useItems(filter)
+const { items, loading, error, loaded, hasMore, loadMore, retry, reload } = useItems(filter)
+// 열어 둔 동안 새 기사가 들어왔는지 확인한다. 목록은 저절로 바꾸지 않는다(읽던 위치가 밀리지 않게)
+const { hasNew } = useNewItemsCheck(filter, items, loaded)
+const heading = ref<HTMLElement>()
+
+/**
+ * 새 기사 보기: 첫 페이지부터 다시 불러오고 맨 위로 올린다. 누른 버튼이 사라지므로 포커스는 목록 제목으로 옮긴다
+ * (화면 낭독기가 목록 처음부터 읽게)
+ */
+function showNewItems(): void {
+  void reload()
+  window.scrollTo({ top: 0 })
+  heading.value?.focus({ preventScroll: true })
+}
 // 소스 목록은 필터에만 쓴다. 불러오지 못해도 기사 목록은 그대로 볼 수 있다.
 const { sources, error: sourcesError } = useSources()
 // 라벨 목록도 필터에만 쓴다. 불러오지 못해도 주소의 라벨로 거른 목록은 그대로 볼 수 있다.
@@ -124,7 +138,7 @@ const emptyMessage = computed(() =>
 
 <template>
   <!-- 보이는 제목은 없지만(상단 메뉴의 "기사"가 같은 뜻) 화면 낭독기의 제목 탐색과 화면 이동 포커스(App.vue)를 위해 둔다 -->
-  <h2 class="visually-hidden" tabindex="-1">기사 목록</h2>
+  <h2 ref="heading" class="visually-hidden" tabindex="-1">기사 목록</h2>
   <div class="toolbar">
     <SearchBox :query="rawQuery" @search="setSearch" />
     <SourceFilter v-model="sourceId" :sources="sources" :unavailable="sourcesError !== null" />
@@ -139,6 +153,11 @@ const emptyMessage = computed(() =>
   <div class="search-status" :class="{ active: search }">
     <p aria-live="polite">{{ search ? `'${search}' 검색 결과` : '' }}</p>
     <button v-if="search" type="button" @click="setSearch(null)">검색 지우기</button>
+  </div>
+  <!-- 새 기사 안내. 화면 낭독기가 읽도록 영역은 늘 두고 글만 바꾼다. 버튼은 스크롤해도 보이게 위에 붙어 있다 -->
+  <div class="new-items">
+    <p class="visually-hidden" aria-live="polite">{{ hasNew ? '새 기사가 있습니다.' : '' }}</p>
+    <button v-if="hasNew" type="button" @click="showNewItems">새 기사가 있습니다 · 보기</button>
   </div>
   <p v-if="searchInvalid" class="status">검색어를 고친 뒤 다시 검색해 주세요.</p>
   <div v-else-if="labelInvalid" class="status">
@@ -196,6 +215,33 @@ const emptyMessage = computed(() =>
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: 6px;
+  cursor: pointer;
+}
+
+.new-items {
+  position: sticky;
+  top: 0.5rem;
+  z-index: 1;
+  display: flex;
+  /* 높이 0인 줄에 붙여 두고 버튼만 목록 위에 띄운다(버튼이 생기고 사라질 때 목록이 밀리지 않게).
+     위로 맞춰야 버튼이 줄 높이(0)로 줄어들지 않는다 */
+  align-items: flex-start;
+  justify-content: center;
+  height: 0;
+  overflow: visible;
+}
+
+.new-items button {
+  margin-top: 0.5rem;
+  padding: 0.35rem 1rem;
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--color-accent);
+  background: var(--color-surface);
+  border: 1px solid var(--color-accent);
+  border-radius: 999px;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.25);
   cursor: pointer;
 }
 

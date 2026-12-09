@@ -238,4 +238,20 @@ describe('useItems', () => {
 
     expect(requests[0]!.signal?.aborted).toBe(true)
   })
+
+  it('reload는 이어 붙인 목록을 비우고 첫 페이지부터 커서 없이 다시 불러온다', async () => {
+    const { state, requests } = setup()
+    await respond(requests[0], jsonResponse(page([5, 4], 'C1')))
+    void state.loadMore()
+    await respond(requests[1], jsonResponse(page([3, 2], 'C2')))
+
+    void state.reload()
+    expect(state.items.value).toEqual([])
+    expect(state.loaded.value).toBe(false)
+    expect(queryOf(requests[2]!.url)).toEqual({ size: '2' })
+
+    await respond(requests[2], jsonResponse(page([6, 5], 'C3')))
+    expect(state.items.value.map((i) => i.id)).toEqual([6, 5])
+    expect(state.loaded.value).toBe(true)
+  })
 })

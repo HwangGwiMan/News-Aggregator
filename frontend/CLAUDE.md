@@ -49,6 +49,8 @@
   - 필터를 바꾸면 진행 중인 요청을 취소하고 첫 페이지부터 다시 불러온다. 늦게 도착한 이전 응답은 버린다 (`useItems`)
     - 조건은 `ItemFilter { sourceId, q, label }` 하나로 받고 **값이 같으면** 다시 불러오지 않는다 (조건 객체는 주소가 바뀔 때마다 새로 만들어지므로)
     - 조건이 `null`이면 요청하지 않고 목록을 비운다 (화면이 "보내 봐야 실패"라고 판단한 경우. 예: 한도를 넘은 검색어)
+  - 새 기사 확인(#32)은 같은 조건에 `size=1`로 맨 위 한 건만 받는다. 정렬은 서버 순서(표시 시각 최신순, 같으면 `id` 큰 것 먼저)를 `utils/itemOrder.ts`의 `compareItemOrder`로 비교한다
+    - 시각은 **마이크로초까지** 비교한다: 서버 시각은 마이크로초 단위인데 `Date`는 밀리초까지만 읽어 1ms 안의 두 시각을 같다고 본다. 소수 자릿수가 달라도(Java `Instant`는 끝의 0을 줄임) 같은 값으로 읽는다
 - 검색 `q` (#17): 검색은 "조건이 하나 더 붙은 목록"이라 정렬·keyset·응답 형식이 같다 (관련도순 아님, 전체 개수 없음)
   - 서버는 유니코드 공백으로 단어를 나누고 중복을 뺀 뒤, 모든 단어가 제목이나 요약에 든 기사를 찾는다 (부분 일치, 대소문자 무시 `ilike`)
   - 한도: 공백을 하나로 줄인 뒤 100자(문자 수), 5단어. 넘으면 400(`errors`에 `q`). 화면은 같은 규칙(`utils/searchQuery.ts`)으로 **보내기 전에** 막는다
@@ -220,6 +222,16 @@
   - 제목 단계: `h1` 앱 이름(헤더), `h2` 화면, `h3` 카드(기사, 소스)
   - "본문으로 건너뛰기": 헤더 맨 앞의 링크. 평소에는 화면 밖에 두고 포커스를 받으면 보인다. 누르면 `main`(`tabindex="-1"`)으로 포커스만 옮기고 기본 동작은 막는다(`#main`이 주소에 붙으면 공유하는 주소에 남고 라우터가 이동으로 볼 수 있다). 로그인 화면은 메뉴가 없어 두지 않는다
   - 스크립트로만 포커스를 받는 요소(`tabindex="-1"`: 화면 제목, 본문, 저장 안내)는 포커스 테두리를 그리지 않는다(`assets/main.css`). 누를 수 있는 것이 아니라 읽기 시작할 위치라서
+- 새 기사 알림 (#32, `useNewItemsCheck`, 주기 실행은 `usePolling`): 기사 목록을 열어 둔 동안 1분마다(서버 수집 주기) 새 기사가 들어왔는지 확인한다
+  - **목록은 저절로 바꾸지 않는다**: 읽던 위치가 밀리거나 "더 보기"로 받은 기사가 사라지지 않게. 목록 위에 "새 기사가 있습니다 · 보기" 버튼만 띄운다
+    - 버튼은 높이 0인 줄에 `position: sticky`로 붙여, 아래로 읽는 중에도 화면 위에 보이고 생기고 사라질 때 목록이 밀리지 않는다. 그 줄은 `align-items: flex-start`여야 버튼이 줄 높이(0)로 찌그러지지 않는다
+    - 누르면 첫 페이지부터 다시 불러오고(`useItems.reload`) 맨 위로 스크롤하고 목록 제목(`h2` "기사 목록")으로 포커스(누른 버튼이 사라지므로, 화면 낭독기가 처음부터 읽게)
+    - 화면 낭독기에는 늘 있는 `.visually-hidden` 안내 영역(`aria-live`)으로 "새 기사가 있습니다."
+  - 판단: 받은 맨 위 기사가 지금 맨 위 기사보다 앞이면 새 기사. 목록이 비어 있었으면 한 건이라도 오면. 개수는 알 수 없어("있음"만) 찾으면 누를 때까지 더 확인하지 않는다
+  - 확인하는 때: 첫 페이지를 받은 뒤부터(`loaded`), 조건이 있을 때(검색어·라벨이 잘못돼 목록을 요청하지 않으면 확인도 안 함), **탭이 보일 때만**. 조건이 바뀌거나 다시 불러오면 알림을 내리고 한 주기부터 다시 센다
+  - 주기 실행 (`usePolling`, 다른 화면의 자동 갱신에도 쓸 수 있게 따로 둠): 다음 실행은 앞 실행이 **끝난 뒤** 예약(`setTimeout`을 이어 걸기, 응답이 늦어도 겹치지 않음). 탭이 가려지면(`visibilitychange`) 예약을 지우고 진행 중인 요청을 취소한다. 다시 보이면 마지막 확인에서 한 주기가 지났으면 바로, 아니면 남은 시간만 기다린다(탭을 자주 오가도 요청이 몰리지 않게)
+  - 실패는 알리지 않고 다음 주기에 다시. 401이면 다른 요청처럼 로그인 화면으로 간다(서버를 다시 시작하면 세션이 끝나므로, 돌아왔을 때 바로 로그인하는 편이 낫다)
+  - 받아들인 한계: 발행 시각이 오래된 기사가 늦게 수집되면 목록 중간에 들어가 알리지 못한다(맨 위만 비교). 탭을 보이게 열어 두면 확인 요청이 세션을 계속 살려 7일 만료가 오지 않는다(혼자 쓰는 앱)
 - 같은 글자의 버튼이 여러 행에 있으면 `aria-label`에 대상 이름을 넣는다 ("경향 끄기"). 스크린 리더로 버튼만 훑어도 구분된다
 - 결과 안내 영역(`aria-live="polite"`)은 늘 두고 내용만 바꾼다. 영역이 내용과 함께 생기면 스크린 리더가 읽지 않을 수 있다. 오류는 `role="alert"`
 
@@ -236,7 +248,7 @@ frontend/
 ├── package.json, package-lock.json, vite.config.ts, vitest.config.ts, playwright.config.ts, tsconfig*.json(e2e는 tsconfig.e2e.json)
 ├── eslint.config.ts, .oxlintrc.json, .prettierrc.json, .gitignore
 ├── index.html
-├── e2e/                          # 실제 브라우저 테스트 (화면·흐름별 *.spec.ts: login, items, sourceForm, labels, htmlPreview, navigation). support/: fakeApi.ts(가짜 백엔드), fixtures.ts(테스트마다 api), data.ts(예시 데이터)
+├── e2e/                          # 실제 브라우저 테스트 (화면·흐름별 *.spec.ts: login, items, newItems, sourceForm, labels, htmlPreview, navigation). support/: fakeApi.ts(가짜 백엔드), fixtures.ts(테스트마다 api), data.ts(예시 데이터)
 └── src/
     ├── main.ts, App.vue          # App: 상단 메뉴 + RouterView
     ├── router/index.ts           # routes, createAppRouter(history) (테스트는 메모리 history로 만든다)
@@ -244,8 +256,8 @@ frontend/
     ├── assets/main.css           # 색 변수, 기본 글꼴, 전역 클래스(.visually-hidden, .label-chip)
     ├── api/                      # client.ts(getJson, sendJson, ApiError, NetworkError, CSRF, 401 처리), auth.ts, items.ts, sources.ts, labels.ts, types.ts
     ├── components/               # ItemList.vue(상태별 화면), ItemCard.vue(기사 하나), HighlightedText.vue(검색어 강조), SearchBox.vue, SourceFilter.vue, SourceCard.vue(소스 하나), SourceForm.vue(등록/수정 폼), HtmlPreviewResult.vue(선택자 미리보기 결과), LabelInput.vue(폼의 라벨 칩 입력), LabelFilter.vue(기사 목록의 라벨 칩 필터)
-    ├── composables/              # useItems.ts(기사 목록, 페이지, 요청 취소), useSources.ts(소스 목록), useSourceActions.ts(행별 켜기/끄기·지금 수집), useHtmlPreview.ts(선택자 미리보기 요청·취소), useLabels.ts(라벨 목록), flash.ts(다음 화면에 한 번 보여 줄 안내), auth.ts(로그인 상태)
-    ├── utils/                    # formatTime, formatInterval, sourceStatus, sourceForm(폼 값·PATCH 계산·오류 나누기), htmlSelectors(선택자 칸 정의·정리·비교), htmlPreview(미리보기 요청 만들기·비교·오류 나누기·요약), searchQuery(검색어 나누기·한도), labels(라벨 정리·규칙·비교, 주소의 라벨, 빈 목록 문구), highlight(강조 조각), query, url, redirect(로그인 뒤 돌아갈 주소), pageTitle(탭 제목), formatWait (순수 함수)
+    ├── composables/              # useItems.ts(기사 목록, 페이지, 요청 취소), useNewItemsCheck.ts(새 기사 확인), usePolling.ts(탭이 보일 때만 주기 실행), useSources.ts(소스 목록), useSourceActions.ts(행별 켜기/끄기·지금 수집), useHtmlPreview.ts(선택자 미리보기 요청·취소), useLabels.ts(라벨 목록), flash.ts(다음 화면에 한 번 보여 줄 안내), auth.ts(로그인 상태)
+    ├── utils/                    # formatTime, formatInterval, sourceStatus, sourceForm(폼 값·PATCH 계산·오류 나누기), htmlSelectors(선택자 칸 정의·정리·비교), htmlPreview(미리보기 요청 만들기·비교·오류 나누기·요약), searchQuery(검색어 나누기·한도), labels(라벨 정리·규칙·비교, 주소의 라벨, 빈 목록 문구), highlight(강조 조각), query, url, redirect(로그인 뒤 돌아갈 주소), pageTitle(탭 제목), itemOrder(기사 정렬 순서 비교), formatWait (순수 함수)
     └── __tests__/                # App.spec.ts(메뉴 이동), support.ts(테스트 도우미: 가짜 fetch·서버, 예시 데이터, mountApp)
 ```
 - 테스트 파일은 대상 폴더의 `__tests__/`에 둔다 (`components/__tests__/ItemCard.spec.ts`)
@@ -259,6 +271,9 @@ frontend/
   - 같은 경로에 GET·POST·PATCH가 섞이는 화면(등록/수정)은 `stubApi(handler)`로 메서드·경로를 보고 응답하고, 받은 요청(`calls`)을 확인한다
   - 라벨 목록(`GET /api/labels`)은 화면이 덤으로 부르는 요청이라 `stubApi`·`stubServer`가 기본으로 빈 목록을 답한다. 라벨이 필요한 테스트만 `labels` 응답을 정한다
 - 현재 시각에 따라 표시가 바뀌는 테스트는 `vi.useFakeTimers({ now, toFake: ['Date'] })`로 `Date`만 고정한다 (타이머까지 바꾸면 `flushPromises` 등이 멈출 수 있다)
+- 주기 실행(`usePolling`, 새 기사 알림)은 `vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })` + `vi.advanceTimersByTimeAsync`로 시간을 넘긴다. `Date`도 바꿔야 "마지막 확인에서 지난 시간"이 함께 흐르고, `setImmediate`(`flushPromises`가 씀)는 그대로 둔다
+  - 탭 가림은 `vi.spyOn(document, 'visibilityState', 'get')`으로 값을 바꾸고 `visibilitychange`를 직접 보낸다(jsdom은 늘 `visible`)
+  - jsdom은 `window.scrollTo`를 구현하지 않는다(부르면 오류를 찍음) → `vi.spyOn(window, 'scrollTo')`로 막고 부른 값을 확인
 - `<select>`에서 `:value="null"` 옵션은 `value` 속성이 없어서 `setValue('')`로 고를 수 없다. 테스트에서는 `selectedIndex`를 바꾸고 `change`를 보낸다
 - 화면(`views/`)과 주소 동작은 `support.ts`의 `mountApp(path)`로 실제 라우터(메모리 history)와 App 전체를 띄워 확인한다. 라우터를 가짜로 바꾸지 않는다
   - 기본은 `tester`로 로그인한 상태에서 시작한다(로그인 확인 요청 없음). 로그인 흐름은 `loggedInAs: null`로 "확인 전"에서 시작해 가짜 서버가 `GET /api/auth/me`에 답하게 한다
@@ -282,6 +297,7 @@ frontend/
   - `api`를 받지 않는 테스트에도 붙는다(`auto: true`). fixture는 받는 테스트에서만 만들어져서, 없으면 그 테스트의 요청이 `vite preview` 프록시로 실제 백엔드에 나간다
 - **빌드 결과로 돌린다**: Playwright가 `npm run e2e:serve`(빌드 → `vite preview`, 포트 4174)를 띄운다. 배포될 모습에 가깝고 개발 서버 전용 도구(Vue DevTools)가 없다. 손으로 띄운 옛 빌드를 테스트하지 않도록 떠 있는 서버를 쓰지 않는다(포트가 차 있으면 실패)
 - 요소는 **역할과 이름**으로 찾는다(`getByRole`, `getByLabel`). 사용자와 화면 낭독기가 보는 방식이라, 접근성 이름이 깨지면 테스트가 알려 준다. CSS 클래스·id는 다른 방법이 없을 때만
+- 주기 실행은 `page.clock.install()`(`page.goto` 전에)로 시계를 바꾸고 `page.clock.runFor(ms)`로 넘긴다. 기다리지 않아도 1분 뒤를 볼 수 있다
 - 기다릴 때 시간(`waitForTimeout`)을 쓰지 않는다. `expect(...)`가 조건이 맞을 때까지 기다린다
 - "요청이 나가지 않았다"는 그 뒤에 나간 요청과 함께 확인한다(예: 막힌 뒤 고쳐서 보낸 요청이 첫 요청인지). 시간으로 기다려서 없음을 확인하지 않는다
 - 한글 조합(IME)은 Chromium의 CDP로 만든다(`labels.spec.ts`): 확정한 글자는 `Input.insertText`, 조합 중인 글자는 `Input.imeSetComposition`, IME가 처리한 Enter는 `Input.dispatchKeyEvent`(`rawKeyDown`, 키 코드 229, 글자 없음)
@@ -333,6 +349,7 @@ frontend/
   - 소스 라벨 (#54): 폼의 라벨 입력, 소스 카드·기사 카드의 라벨, 기사 목록의 라벨 필터(`?label=`)
   - 실제 브라우저 테스트 (#33): Playwright + 가짜 API. 로그인, 기사 목록, 소스 등록/수정 폼, 라벨 입력, 선택자 미리보기, 화면 이동
   - 화면 이동 시 탭 제목과 포커스, 본문으로 건너뛰기 (#31)
+  - 기사 목록의 새 기사 알림 (#32)
 - 배포: 화면은 백엔드 이미지 하나에 함께 들어간다(Dockerfile 다단계 빌드에서 `npm ci` + `npm run build`, Node `lts`). 화면 빌드에 필요한 Node 버전이 바뀌면 `Dockerfile`도 확인 (루트 `CLAUDE.md` "배포")
-- 다음 작업은 GitHub Issues (라벨 `frontend`): #36 한글 도메인 표시, #32 새 기사 알림
+- 다음 작업은 GitHub Issues (라벨 `frontend`): #36 한글 도메인 표시, #89 소스 관리 화면 자동 갱신
   - 검색 결과 개수는 API에 없다. keyset 방식이라 개수를 세려면 쿼리가 하나 더 든다. 필요해지면 백엔드 세션에 요청
