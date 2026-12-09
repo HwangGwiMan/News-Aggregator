@@ -134,6 +134,12 @@
   - 원문 링크는 `target="_blank" rel="noopener noreferrer"`. 열린 페이지가 `window.opener`로 이 화면을 조작하지 못하게 한다
   - 링크 주소는 `item.url`(원본)을 쓴다. `canonical_url`은 중복 판별용이라 응답에 없다
   - http/https가 아닌 주소(`javascript:` 등)는 링크로 만들지 않는다 (`utils/url.ts`의 `safeHttpUrl`). Vue는 `:href` 값을 걸러 주지 않는다
+- 한글 도메인 표시 (#36, `utils/displayUrl.ts`의 `toDisplayUrl`, 디코딩은 `utils/punycode.ts`): 서버는 한글 도메인 소스 URL의 호스트를 punycode(`xn--…`)로 저장하고 응답한다. 사용자가 입력한 적 없는 값이라 **보이는 글자만** 한글로 바꾼다
+  - 쓰는 곳: 소스 카드의 주소(링크 `href`는 저장된 값 그대로), 수정 폼 주소 칸의 처음 값, 미리보기의 이동한 주소(`finalUrl`, "이 주소로 바꾸기"도 한글로 넣어 주소 칸과 모양을 맞춤). 기사 주소(`item.url`, 미리보기의 기사 주소)는 수집한 원본 그대로라 바꾸지 않는다
+  - **한글 라벨만 바꾼다**: 풀어서 한글 음절(가~힣)과 영문 소문자·숫자·하이픈뿐이고 한글이 하나 이상인 라벨만. 다른 문자 체계(키릴 `аррӏе` = `xn--80ak6aa92e` 같은 비슷한 글자 위장), 풀면 ASCII뿐인 라벨(`xn--abc-`는 `abc`와 다른 도메인), 깨진 punycode는 `xn--…` 그대로. 한글은 라틴 문자와 닮은 글자가 없어 이것만으로 위장에 쓰일 수 없으므로 원래 punycode를 함께 보여 주지 않는다
+  - punycode → 유니코드 변환은 브라우저에 API가 없어(`new URL()`은 반대 방향만) RFC 3492 디코딩을 직접 구현했다. 필요한 것은 디코딩뿐이고 명세에 테스트 예시가 있어서. 32비트 넘침 검사 대신 `Number.isSafeInteger`와 U+10FFFF 검사(이유는 파일 주석)
+  - URL을 `new URL()`로 나누지 않는다(호스트를 다시 punycode로 바꾸고 경로까지 정리함). 서버 `Source.toAsciiHost`처럼 `scheme://authority`를 정규식으로 떼어 호스트만 바꾸고, 사용자 정보·포트·경로·쿼리는 글자 그대로
+  - 수정 폼: 바뀐 필드만 보낼 때 원래 주소도 `toDisplayUrl`로 바꿔 비교한다(`buildSourcePatch`). 아니면 손대지 않은 주소가 바뀐 것으로 잡힌다. 한글로 고쳐 보내도 서버가 같은 punycode로 바꾼다. 사용자가 일부러 punycode로 바꿔 넣으면 "바뀜"으로 보내지만 서버는 같은 URL이라 아무것도 바꾸지 않으므로 막지 않는다
 - 기사 검색 (`SearchBox`, `ItemsView`)
   - 입력할 때마다가 아니라 Enter·"검색" 버튼으로 보낸다: 글자마다 요청이 나가지 않고, 뒤로 가기 기록이 검색 단위로 남는다
   - `<form role="search">` + `<input type="search">`(브라우저 지우기 버튼). 비우고 보내면 검색을 지운다
@@ -265,7 +271,7 @@ frontend/
     ├── api/                      # client.ts(getJson, sendJson, ApiError, NetworkError, CSRF, 401 처리), auth.ts, items.ts, sources.ts, labels.ts, types.ts
     ├── components/               # ItemList.vue(상태별 화면), ItemCard.vue(기사 하나), HighlightedText.vue(검색어 강조), SearchBox.vue, SourceFilter.vue, SourceCard.vue(소스 하나), SourceForm.vue(등록/수정 폼), HtmlPreviewResult.vue(선택자 미리보기 결과), LabelInput.vue(폼의 라벨 칩 입력), LabelFilter.vue(기사 목록의 라벨 칩 필터)
     ├── composables/              # useItems.ts(기사 목록, 페이지, 요청 취소), useNewItemsCheck.ts(새 기사 확인), usePolling.ts(탭이 보일 때만 주기 실행), useCollectionWatch.ts(소스 관리의 수집 결과 자동 확인), useSources.ts(소스 목록), useSourceActions.ts(행별 켜기/끄기·지금 수집), useHtmlPreview.ts(선택자 미리보기 요청·취소), useLabels.ts(라벨 목록), flash.ts(다음 화면에 한 번 보여 줄 안내), auth.ts(로그인 상태)
-    ├── utils/                    # formatTime, formatInterval, sourceStatus, sourceForm(폼 값·PATCH 계산·오류 나누기), htmlSelectors(선택자 칸 정의·정리·비교), htmlPreview(미리보기 요청 만들기·비교·오류 나누기·요약), searchQuery(검색어 나누기·한도), labels(라벨 정리·규칙·비교, 주소의 라벨, 빈 목록 문구), highlight(강조 조각), query, url, redirect(로그인 뒤 돌아갈 주소), pageTitle(탭 제목), itemOrder(기사 정렬 순서 비교), formatWait (순수 함수)
+    ├── utils/                    # formatTime, formatInterval, sourceStatus, sourceForm(폼 값·PATCH 계산·오류 나누기), htmlSelectors(선택자 칸 정의·정리·비교), htmlPreview(미리보기 요청 만들기·비교·오류 나누기·요약), searchQuery(검색어 나누기·한도), labels(라벨 정리·규칙·비교, 주소의 라벨, 빈 목록 문구), highlight(강조 조각), query, url, redirect(로그인 뒤 돌아갈 주소), pageTitle(탭 제목), itemOrder(기사 정렬 순서 비교), displayUrl(한글 도메인 표시), punycode(RFC 3492 디코딩), formatWait (순수 함수)
     └── __tests__/                # App.spec.ts(메뉴 이동), support.ts(테스트 도우미: 가짜 fetch·서버, 예시 데이터, mountApp)
 ```
 - 테스트 파일은 대상 폴더의 `__tests__/`에 둔다 (`components/__tests__/ItemCard.spec.ts`)
@@ -359,6 +365,7 @@ frontend/
   - 화면 이동 시 탭 제목과 포커스, 본문으로 건너뛰기 (#31)
   - 기사 목록의 새 기사 알림 (#32)
   - 소스 관리의 수집 결과 자동 확인 (#89)
+  - 소스 URL의 한글 도메인을 한글로 표시 (#36)
 - 배포: 화면은 백엔드 이미지 하나에 함께 들어간다(Dockerfile 다단계 빌드에서 `npm ci` + `npm run build`, Node `lts`). 화면 빌드에 필요한 Node 버전이 바뀌면 `Dockerfile`도 확인 (루트 `CLAUDE.md` "배포")
-- 다음 작업은 GitHub Issues (라벨 `frontend`): #36 한글 도메인 표시
+- 다음 작업은 GitHub Issues (라벨 `frontend`). 지금은 프론트엔드만의 열린 이슈가 없다(#28 첫 배포는 사용자 몫)
   - 검색 결과 개수는 API에 없다. keyset 방식이라 개수를 세려면 쿼리가 하나 더 든다. 필요해지면 백엔드 세션에 요청

@@ -39,6 +39,26 @@ describe('initialFormValues', () => {
   })
 })
 
+describe('한글 도메인 주소 (수정 폼은 한글로 보여 준다)', () => {
+  const korean = source(1, '한글', true, { url: 'https://xn--bj0bj06e.kr/rss' })
+
+  it('처음 값의 주소는 한글로', () => {
+    expect(initialFormValues(korean).url).toBe('https://한글.kr/rss')
+  })
+
+  it('주소에 손대지 않으면 PATCH에 넣지 않는다 (원래 주소도 한글로 바꿔 비교)', () => {
+    expect(buildSourcePatch(korean, { ...initialFormValues(korean), name: '한글 뉴스' })).toEqual({
+      name: '한글 뉴스',
+    })
+  })
+
+  it('주소를 바꾸면 고친 그대로 보낸다 (서버가 punycode로 바꿈)', () => {
+    expect(
+      buildSourcePatch(korean, { ...initialFormValues(korean), url: 'https://한글.kr/feed' }),
+    ).toEqual({ url: 'https://한글.kr/feed' })
+  })
+})
+
 describe('buildCreateRequest', () => {
   it('이름과 URL의 앞뒤 공백을 지운다', () => {
     expect(

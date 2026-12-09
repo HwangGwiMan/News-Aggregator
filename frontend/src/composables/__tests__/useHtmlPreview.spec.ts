@@ -136,4 +136,14 @@ describe('useHtmlPreview', () => {
     // 한 번 바꾸면 더 바꿀 것이 없다
     expect(preview.adoptFinalUrl()).toBeNull()
   })
+
+  it('adoptFinalUrl: 한글 도메인은 주소 칸에 넣을 모양(한글)으로 돌려주고 요청 기록도 같게', async () => {
+    const { preview, requests } = setup()
+    void preview.run(request('http://한글.kr'))
+    requests[0]!.respond(jsonResponse(result({ finalUrl: 'https://xn--bj0bj06e.kr/news' })))
+    await flushPromises()
+
+    expect(preview.adoptFinalUrl()).toBe('https://한글.kr/news')
+    expect(preview.request.value?.url).toBe('https://한글.kr/news')
+  })
 })

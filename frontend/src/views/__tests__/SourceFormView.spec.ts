@@ -586,6 +586,29 @@ describe('SourceFormView', () => {
       expect(wrapper.get('.flash').text()).toBe("'경향신문' 소스를 저장했습니다.")
     })
 
+    it('한글 도메인 주소는 한글로 채우고, 손대지 않으면 바뀐 것으로 보지 않는다', async () => {
+      const korean = source(4, '한글', true, { url: 'https://xn--bj0bj06e.kr/rss' })
+      const calls = stubApi(({ method, path }) => {
+        if (method === 'GET' && path === '/api/sources/4') return jsonResponse(korean)
+        if (method === 'PATCH') return jsonResponse({ ...korean, name: '한글 뉴스' })
+        return jsonResponse([korean])
+      })
+      const { wrapper } = await mountApp('/sources/4/edit')
+      expect((wrapper.get('#source-url').element as HTMLInputElement).value).toBe(
+        'https://한글.kr/rss',
+      )
+      // 바뀐 것이 없으니 "수집 기록 초기화" 안내도 없고 저장할 수도 없다
+      expect(wrapper.find('#source-url-warning').exists()).toBe(false)
+      expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+
+      await fill(wrapper, { name: '한글 뉴스' })
+      await submit(wrapper)
+
+      expect(writes(calls)).toEqual([
+        { method: 'PATCH', path: '/api/sources/4', body: { name: '한글 뉴스' } },
+      ])
+    })
+
     it.each(['/sources/abc/edit', '/sources/0/edit'])(
       '주소의 id가 잘못되면(%s) 요청 없이 "찾을 수 없습니다"',
       async (path) => {

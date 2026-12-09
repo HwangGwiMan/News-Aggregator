@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { SourceResponse } from '@/api/types'
 import type { SourceRowState } from '@/composables/useSourceActions'
+import { toDisplayUrl } from '@/utils/displayUrl'
 import { formatDateTime } from '@/utils/formatTime'
 import { formatInterval } from '@/utils/formatInterval'
 import { HTML_SELECTOR_FIELDS } from '@/utils/htmlSelectors'
@@ -24,6 +25,8 @@ const emit = defineEmits<{ 'toggle-enabled': []; 'fetch-now': [] }>()
 const status = computed(() => sourceStatus(props.source))
 const statusLabel = computed(() => sourceStatusLabel(props.source))
 const feedHref = computed(() => safeHttpUrl(props.source.url))
+// 한글 도메인은 서버가 punycode로 주므로 보이는 글자만 한글로. 링크는 저장된 주소 그대로
+const displayUrl = computed(() => toDisplayUrl(props.source.url))
 // 계산 시점의 현재 시각으로 판단한다. 소스가 바뀔 때(응답, 새로 고침) 다시 계산된다.
 const fetchDue = computed(() => isFetchDue(props.source))
 
@@ -76,9 +79,9 @@ const selectorRows = computed(() => {
       <dt>주소</dt>
       <dd class="url">
         <a v-if="feedHref" :href="feedHref" target="_blank" rel="noopener noreferrer">{{
-          source.url
+          displayUrl
         }}</a>
-        <template v-else>{{ source.url }}</template>
+        <template v-else>{{ displayUrl }}</template>
       </dd>
       <dt>수집 주기</dt>
       <dd>{{ formatInterval(source.fetchIntervalMinutes) }}</dd>
