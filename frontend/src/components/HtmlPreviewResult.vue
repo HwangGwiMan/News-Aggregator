@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { HtmlPreviewResponse } from '@/api/types'
+import { toDisplayUrl } from '@/utils/displayUrl'
 import { formatDateTime } from '@/utils/formatTime'
 import { safeHttpUrl } from '@/utils/url'
 
@@ -16,14 +17,18 @@ const emit = defineEmits<{ useFinalUrl: [] }>()
 const overLimit = computed(() => props.result.matchedCount > props.result.maxItems)
 const moreArticles = computed(() => props.result.articleCount > props.result.articles.length)
 const moreSkipped = computed(() => props.result.skippedCount > props.result.skipped.length)
+/** 이동한 주소. 주소 칸과 같이 한글 도메인은 한글로 ("이 주소로 바꾸기"도 이 모양으로 넣는다) */
+const finalUrl = computed(() =>
+  props.result.finalUrl ? toDisplayUrl(props.result.finalUrl) : null,
+)
 </script>
 
 <template>
   <div class="preview-result">
-    <div v-if="result.finalUrl" class="note">
+    <div v-if="finalUrl" class="note">
       <p>
-        입력한 주소는 <span class="url">{{ result.finalUrl }}</span>(으)로 이동합니다. 아래 결과는
-        이동한 주소에서 받은 페이지입니다.
+        입력한 주소는 <span class="url">{{ finalUrl }}</span>(으)로 이동합니다. 아래 결과는 이동한
+        주소에서 받은 페이지입니다.
       </p>
       <p>등록한 주소는 이동해도 바뀌지 않아, 수집할 때마다 한 번 더 요청하게 됩니다.</p>
       <button type="button" @click="emit('useFinalUrl')">이 주소로 바꾸기</button>

@@ -2,6 +2,7 @@ import { onScopeDispose, ref, shallowRef, type Ref } from 'vue'
 import { isAbortError } from '@/api/client'
 import { previewHtml } from '@/api/sources'
 import type { HtmlPreviewRequest, HtmlPreviewResponse } from '@/api/types'
+import { toDisplayUrl } from '@/utils/displayUrl'
 import { toPreviewFailure, type PreviewFailure } from '@/utils/htmlPreview'
 
 /**
@@ -48,13 +49,16 @@ export function useHtmlPreview() {
    * 사용자가 리다이렉트된 최종 주소(finalUrl)를 주소 칸에 넣었을 때 부른다.
    * 결과는 이미 그 주소에서 받은 페이지의 것이므로, 결과를 지우지 않고 "그 주소로 미리본 결과"로 바꿔 둔다.
    * finalUrl은 지운다: 이제 입력한 주소가 곧 최종 주소다.
+   * 돌려주는 주소는 주소 칸에 넣을 모양(한글 도메인은 한글, `toDisplayUrl`)이다. 요청 기록도 같은 모양이라야
+   * "미리본 뒤 주소를 고쳤는지" 비교가 맞는다.
    */
   function adoptFinalUrl(): string | null {
     const current = result.value
     if (!current?.finalUrl || !request.value) return null
-    request.value = { ...request.value, url: current.finalUrl }
+    const url = toDisplayUrl(current.finalUrl)
+    request.value = { ...request.value, url }
     result.value = { ...current, finalUrl: null }
-    return current.finalUrl
+    return url
   }
 
   onScopeDispose(() => {

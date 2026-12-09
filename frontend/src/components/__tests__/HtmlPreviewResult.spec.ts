@@ -142,4 +142,9 @@ describe('HtmlPreviewResult', () => {
     await wrapper.get('button').trigger('click')
     expect(wrapper.emitted('useFinalUrl')).toHaveLength(1)
   })
+
+  it('최종 주소의 한글 도메인은 한글로 알린다', () => {
+    const wrapper = mountResult(result({ finalUrl: 'https://xn--bj0bj06e.kr/news' }))
+    expect(wrapper.get('.note').text()).toContain('https://한글.kr/news(으)로 이동합니다')
+  })
 })

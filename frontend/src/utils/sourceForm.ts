@@ -5,6 +5,7 @@ import type {
   SourceType,
   SourceUpdateRequest,
 } from '@/api/types'
+import { toDisplayUrl } from './displayUrl'
 import {
   HTML_SELECTOR_FIELDS,
   emptyHtmlFormValues,
@@ -55,7 +56,10 @@ export function fieldId(field: SourceFormField): string {
   return `source-${field.replace('.', '-')}`
 }
 
-/** 폼의 처음 값: 등록이면 기본값, 수정이면 그 소스의 값 */
+/**
+ * 폼의 처음 값: 등록이면 기본값, 수정이면 그 소스의 값.
+ * 주소는 한글 도메인을 한글로 보여 준다(`toDisplayUrl`). 그대로 보내도 서버가 같은 punycode로 바꾼다.
+ */
 export function initialFormValues(source?: SourceResponse): SourceFormValues {
   if (!source) {
     return {
@@ -70,7 +74,7 @@ export function initialFormValues(source?: SourceResponse): SourceFormValues {
   return {
     name: source.name,
     type: source.type,
-    url: source.url,
+    url: toDisplayUrl(source.url),
     fetchIntervalMinutes: source.fetchIntervalMinutes,
     labels: [...source.labels],
     html: toHtmlFormValues(source.html),
@@ -126,7 +130,8 @@ export function buildSourcePatch(
   const v = normalizeFormValues(values)
   const patch: SourceUpdateRequest = {}
   if (v.name !== original.name) patch.name = v.name
-  if (v.url !== original.url) patch.url = v.url
+  // 폼은 주소를 한글로 보여 주므로 원래 주소도 같은 모양으로 바꿔 비교한다. 아니면 손대지 않은 한글 도메인 주소가 바뀐 것으로 잡힌다
+  if (v.url !== toDisplayUrl(original.url)) patch.url = v.url
   if (v.fetchIntervalMinutes !== original.fetchIntervalMinutes) {
     patch.fetchIntervalMinutes = v.fetchIntervalMinutes
   }

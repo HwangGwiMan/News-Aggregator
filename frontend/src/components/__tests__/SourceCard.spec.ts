@@ -68,6 +68,14 @@ describe('SourceCard', () => {
     expect(wrapper.get('.status').text()).toBe('정상')
   })
 
+  it('한글 도메인 주소는 글자만 한글로 보여 주고, 링크는 저장된 주소(punycode) 그대로 쓴다', () => {
+    const wrapper = mountCard(1, '한글', true, { url: 'https://xn--bj0bj06e.kr/rss' })
+
+    const link = field(wrapper, '주소').get('a')
+    expect(link.text()).toBe('https://한글.kr/rss')
+    expect(link.attributes('href')).toBe('https://xn--bj0bj06e.kr/rss')
+  })
+
   it('켜져 있고 다음 수집 시각이 지났으면 "곧 수집"으로 보여 준다', () => {
     const wrapper = mountCard(1, '뉴스', true, { nextFetchAt: '2026-12-04T01:29:00Z' })
 
