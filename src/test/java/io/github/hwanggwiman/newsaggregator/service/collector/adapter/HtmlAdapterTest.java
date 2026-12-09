@@ -48,11 +48,11 @@ class HtmlAdapterTest {
         // 제목과 요약은 내부 HTML 그대로(엔티티, 태그 포함). 정리는 Normalizer가 한다.
         assertThat(articles.getFirst()).isEqualTo(new RawArticle(
                 "첫 번째 &amp; 기사", "https://news.example.com/news/1", "첫 기사 <b>요약</b>", null,
-                Instant.parse("2026-12-04T01:00:00Z")));
+                Instant.parse("2026-12-04T01:00:00Z"), List.of(PAGE_URL)));
         // 절대 URL은 그대로, "날짜 시각"(공백 구분, 시간대 없음)은 설정한 시간대로
         assertThat(articles.get(1)).isEqualTo(new RawArticle(
                 "두 번째 기사", "https://other.example.org/story?id=2", null, null,
-                Instant.parse("2026-12-04T00:30:00Z")));
+                Instant.parse("2026-12-04T00:30:00Z"), List.of(PAGE_URL)));
         // 링크가 없으면 url(과 기본 제목)이 null → Normalizer가 이 기사만 건너뛴다
         assertThat(articles.get(2).url()).isNull();
         // 상대 경로는 페이지 주소 기준, "3시간 전"은 읽지 않는다
@@ -119,6 +119,24 @@ class HtmlAdapterTest {
         RawArticle article = adapt(itemOnly("div.item"), "base-href.html", null).getFirst();
 
         assertThat(article.url()).isEqualTo("https://cdn.example.com/archive/2026/12/a.html");
+        // 빈 href는 base 주소로 풀리므로 그 주소도 "페이지 자신"으로 넘긴다 (Normalizer가 비교)
+        assertThat(article.pageUrls()).containsExactly(PAGE_URL, "https://cdn.example.com/archive/");
+    }
+
+    @ParameterizedTest(name = "[{index}] href=\"{0}\"")
+    @CsvSource(textBlock = """
+            '',     https://news.example.com/list/today
+            '#',    https://news.example.com/list/today#
+            '#top', https://news.example.com/list/today#top
+            """)
+    void emptyAndFragmentOnlyLinksResolveToPageItself(String href, String expected) {
+        // jsoup은 브라우저처럼 빈 href와 "#"만 있는 href를 페이지 자신으로 푼다. 걸러 내는 것은 Normalizer(pageUrls와 비교)
+        byte[] page = ("<ul><li><a href=\"" + href + "\">기사</a></li></ul>").getBytes(StandardCharsets.UTF_8);
+
+        RawArticle article = adapt(itemOnly("li"), page, "text/html").getFirst();
+
+        assertThat(article.url()).isEqualTo(expected);
+        assertThat(article.pageUrls()).containsExactly(PAGE_URL);
     }
 
     @Test
@@ -135,6 +153,8 @@ class HtmlAdapterTest {
                 "https://other.example.org/story?id=2",               // 절대 링크는 그대로
                 null,                                                 // 링크 없는 기사
                 "https://www.news.example.com/v2/list/detail/4");     // 경로 기준 상대 링크: 경로도 바뀐다
+        // 링크가 "페이지 자신"인지도 실제로 받은 주소로 본다
+        assertThat(articles.getFirst().pageUrls()).containsExactly("https://www.news.example.com/v2/list/today");
     }
 
     @Test

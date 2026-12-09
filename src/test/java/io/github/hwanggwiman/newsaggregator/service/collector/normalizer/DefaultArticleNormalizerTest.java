@@ -8,6 +8,7 @@ import io.github.hwanggwiman.newsaggregator.service.collector.model.RawArticle;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -68,6 +69,55 @@ class DefaultArticleNormalizerTest {
                         assertThat(e.getReason()).isEqualTo("URL 오류 (http/https가 아님)");
                         assertThat(e.getUrl()).isEqualTo("ftp://example.com/a");
                     });
+        }
+    }
+
+    /** HTML 목록 페이지의 빈 href, "#" 링크는 페이지 자신으로 풀린다. 정규화한 주소가 같으면 기사가 아니다. */
+    @Nested
+    class ListPageLink {
+
+        private static final String PAGE = "https://news.example.com/list?x=1";
+
+        private NormalizedArticle normalizeOnPage(String url, String... pageUrls) {
+            return normalizer.normalize(new RawArticle("제목", url, null, null, null, List.of(pageUrls)));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {
+                "https://news.example.com/list?x=1",                     // href=""
+                "https://news.example.com/list?x=1#",                    // href="#"
+                "https://news.example.com/list?x=1#top",                 // href="#top"
+                "http://www.news.example.com/list/?x=1&utm_source=rss",  // 중복 판별 기준으로 같은 페이지
+        })
+        void linkToListPageItselfIsRejected(String url) {
+            assertThatThrownBy(() -> normalizeOnPage(url, PAGE))
+                    .isInstanceOfSatisfying(InvalidArticleException.class, e -> {
+                        assertThat(e.getReason()).isEqualTo("링크가 목록 페이지 자신을 가리킴");
+                        assertThat(e.getUrl()).isEqualTo(url);
+                    });
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {
+                "https://news.example.com/list?page=2",   // href="?page=2": 다른 쪽
+                "https://news.example.com/list?x=2",
+                "https://news.example.com/list/1",
+        })
+        void otherPagesAreKept(String url) {
+            assertThat(normalizeOnPage(url, PAGE).url()).isEqualTo(url);
+        }
+
+        @Test
+        void anyOfPageUrlsMatches() {
+            // 문서에 base href가 있으면 빈 href는 그 주소로 풀린다
+            assertThatThrownBy(() -> normalizeOnPage("https://cdn.example.com/archive/", PAGE,
+                    "https://cdn.example.com/archive/"))
+                    .isInstanceOf(InvalidArticleException.class);
+        }
+
+        @Test
+        void invalidPageUrlIsIgnored() {
+            assertThat(normalizeOnPage(URL, "not a url", "ftp://example.com/news/1").url()).isEqualTo(URL);
         }
     }
 

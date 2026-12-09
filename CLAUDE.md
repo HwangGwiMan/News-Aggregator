@@ -31,7 +31,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - 이력(언제 무엇을 왜 바꿨나)은 git 커밋과 PR이 원본이다 (`git log --oneline`, squash merge라 기능 하나 = 커밋 하나)
 - 작업 요약과 배운 점: **`docs/worklog.md`**
 - 다음 작업은 **GitHub Issues**로 관리 (라벨 `backend`/`frontend`, 계획은 이슈 본문). 백엔드 쪽 현재 순서:
-  - #28 운영 준비 (결정은 #28 댓글): #60 패키징 → #61 API 인증 → #62 로그인 화면 → **첫 배포**(사용자, 서버 2GB 이상). 백엔드 쪽 배포 준비(로그, 메모리 한도, 백업, CI 이미지 검사, 갱신 스크립트·의존성 업데이트)는 끝남
+  - #28 운영 준비 (결정은 #28 댓글): 패키징·API 인증·로그인 화면은 끝났고 **첫 배포**(사용자, 서버 2GB 이상)만 남음. 점검표는 #28 댓글
   - 소스 라벨 화면은 #54 (프론트엔드 세션)
 - 프론트엔드(Vue 3)는 별도 세션에서 진행 (아래 "프론트엔드 작업" 참고)
 
@@ -47,6 +47,8 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 정규화할 수 없는 URL은 `InvalidUrlException` → 파이프라인에서 해당 기사는 건너뛰고 기록
 - 기사 정리 규칙 (`DefaultArticleNormalizer`):
   - url: 원본은 앞뒤 공백만 제거, 정규화 URL과 `dedup_key` 생성
+  - 정규화 URL이 **기사를 꺼낸 목록 페이지 자신**(`RawArticle.pageUrls`, HTML만 채움)과 같으면 저장하지 않음 ("링크가 목록 페이지 자신을 가리킴"). 빈 `href`·`#`·`#top`은 브라우저처럼 페이지 자신으로 풀려, 그대로 두면 그런 기사가 모두 목록 페이지 주소 하나로 합쳐진다(중복 판별이 전역이라 처음 하나만 목록 페이지를 링크로 저장)
+    - 비교는 문자열이 아니라 정규화한 URL끼리(fragment·`www.`·끝 `/` 차이는 중복 판별과 같은 기준으로 같은 페이지). 정규화할 수 없는 페이지 주소는 비교에서 뺌
   - title: HTML 태그 제거(jsoup), 문자 엔티티 변환, 공백/줄바꿈/`&nbsp;` 정리. **비어 있으면 저장하지 않음**
   - HTML을 한 번 더 이스케이프한 피드(CDATA 안의 `&lt;p&gt;`, 또는 `&amp;lt;p&amp;gt;`)는 한 번 풀면 태그가 글자로 남는다. **원문에 진짜 태그(요소)가 없고, 한 번 푼 글에 HTML 태그 모양이 있을 때만** 한 번 더 푼다(최대 한 번, title·summary 모두)
     - 태그 모양 = 흔한 태그(`p`, `span`, `div`, `a`, `br` 등)의 **닫는 태그** 또는 **속성 있는 여는 태그**. 속성 없는 여는 태그(`<div>`)만으로는 보지 않음 ("`<div>` 레이아웃"처럼 태그를 글자로 설명하는 제목 보호)
@@ -118,6 +120,9 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
   - 인코딩: `Content-Type`의 charset → 없거나 JVM이 모르면 jsoup이 BOM·`<meta charset>`으로 판단 (HTML 명세 우선순위)
   - 발행 시각(`HtmlDateTimeParser`): `datetime` 속성 → `content` 속성 → 글자. ISO-8601만 읽음(날짜·시각 사이 공백 허용). 시간대 없는 값은 소스의 `timeZone`이 있을 때만, 없으면 null. "3시간 전", "2026.12.04" 등은 null (틀린 시각보다 없는 편이 낫다)
   - **`itemSelector`에 맞는 요소가 0개면 `AdapterException`(소스 실패)**: 사이트 구조가 바뀐 것을 `last_error`로 알 수 있게. 링크 없는 기사는 Normalizer가 그 기사만 건너뜀
+  - 페이지 자신의 주소(`RawArticle.pageUrls`): **본문을 받은 주소**와, 문서에 `<base href>`가 있으면 그 절대 주소(jsoup `Document.baseUri()`). 링크가 이것과 같은 기사는 Normalizer가 건너뜀(위 "기사 정리 규칙")
+    - base 주소도 넣는 이유: `<base href>`가 있으면 빈 `href`는 그 주소(보통 사이트 첫 페이지·폴더)로 풀리고, 그것도 기사가 아니다. base 주소가 진짜 기사인 페이지는 없다고 보고 받아들임
+    - 절대 주소로 목록 페이지 자신을 가리키는 링크(기사 요소 안의 "더보기" 등)도 같이 걸러진다. 쿼리만 다른 링크(`?page=2`)는 다른 페이지라 그대로
   - 한 페이지 최대 200개(`MAX_ITEMS`), 넘으면 앞의 200개 + WARN (선택자 실수로 페이지 전체를 긁는 것 방지)
   - 저장: `source.html_selectors jsonb`(Flyway V6) ↔ record `HtmlSelectors` (`@JdbcTypeCode(SqlTypes.JSON)`, Hibernate 7.4가 Jackson 3로 변환). HTML 소스에만 있고 다른 유형은 null — 엔티티 생성자와 DB `CHECK`가 같은 규칙
     - 선택자마다 컬럼을 두지 않은 이유: HTML 소스에서만 의미가 있고, 항목이 늘어도 마이그레이션이 필요 없음
