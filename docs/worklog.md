@@ -51,7 +51,7 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 | #65 | API 인증: 혼자 쓰는 세션 로그인 (#61) | 계정은 설정(bcrypt 해시, 기본값 없음), JSON 로그인 컨트롤러 + 메모리 세션 7일, 쿠키 CSRF(`spa()`), IP당 15분 5번 실패 제한(시도 전에 셈, 가득 차면 fail-open). `Secure`는 https 요청에서만 붙여 로컬 http 개발도 로그인 |
 | #67 | 운영 로그: 로그인 기록과 로그 크기 제한 (#66) | 로그인 성공·실패는 주소만(입력값은 남기지 않음), 차단은 곳마다 창에 한 번. compose 모든 서비스에 json-file 10MB × 3 |
 | #69 | 첫 배포 준비: 메모리 한도와 DB 백업 (#68) | 앱에만 `mem_limit` 768MB, 힙은 한도의 50%(힙 밖이 약 240MB로 고정이라 75%는 작은 한도에서 OOM kill). 백업은 같은 postgres 이미지의 `pg_dump`를 하루 한 번 서버 디렉터리에 7개, 복원은 `pg_restore --clean --if-exists`(빈 볼륨에서도 확인) |
-| (이 PR) | HTML 소스의 빈 링크·`#` 링크를 기사에서 빼기 (#83) | 걸러 내기는 Normalizer에서(기사 하나 실패 경로라 미리보기 `skipped`·수집 WARN이 그대로). 목록 페이지 주소는 Adapter가 `RawArticle.pageUrls`로 넘기고(받은 주소 + base 주소), 정규화한 URL끼리 비교 |
+| #90 | HTML 소스의 빈 링크·`#` 링크를 기사에서 빼기 (#83) | 걸러 내기는 Normalizer에서(기사 하나 실패 경로라 미리보기 `skipped`·수집 WARN이 그대로). 목록 페이지 주소는 Adapter가 `RawArticle.pageUrls`로 넘기고(받은 주소 + base 주소), 정규화한 URL끼리 비교 |
 
 ## 프론트엔드
 
