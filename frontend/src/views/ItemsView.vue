@@ -2,10 +2,13 @@
 import { computed, watch } from 'vue'
 import { useRoute, useRouter, type LocationQuery } from 'vue-router'
 import { useItems, type ItemFilter } from '@/composables/useItems'
+import { useLabels } from '@/composables/useLabels'
 import { useSources } from '@/composables/useSources'
+import { emptyItemsMessage, readLabelQuery } from '@/utils/labels'
 import { parsePositiveInt } from '@/utils/query'
 import { normalizeSearchQuery, queryText, searchQueryError, searchWords } from '@/utils/searchQuery'
 import ItemList from '@/components/ItemList.vue'
+import LabelFilter from '@/components/LabelFilter.vue'
 import SearchBox from '@/components/SearchBox.vue'
 import SourceFilter from '@/components/SourceFilter.vue'
 
@@ -13,7 +16,7 @@ const route = useRoute()
 const router = useRouter()
 
 /**
- * 목록 조건(선택한 소스 ?sourceId=, 검색어 ?q=)은 주소가 기준이다. 새로 고치거나 링크를 공유해도 같은 목록이 보이고,
+ * 목록 조건(선택한 소스 ?sourceId=, 검색어 ?q=, 라벨 ?label=)은 주소가 기준이다. 새로 고치거나 링크를 공유해도 같은 목록이 보이고,
  * 바꿀 때마다 주소가 바뀌므로(push) 브라우저 뒤로 가기로 이전 조건으로 돌아갈 수 있다.
  * 다른 쿼리 값은 건드리지 않고 그대로 둔다.
  */
@@ -38,11 +41,20 @@ function setSearch(query: string | null): void {
   pushQuery({ q: query ?? undefined })
 }
 
+/** 주소의 라벨 조건. 서버가 400으로 거절할 값(31자 이상, 제어 문자)이면 error가 있고 요청하지 않는다 */
+const labelQuery = computed(() => readLabelQuery(queryText(route.query.label)))
+const labelInvalid = computed(() => labelQuery.value.error !== null)
+const label = computed<string | null>({
+  get: () => labelQuery.value.label,
+  set: (value) => pushQuery({ label: value ?? undefined }),
+})
+
 /**
  * 주소를 정리한다. 뒤로 가기 기록은 남기지 않는다(replace).
  * - 잘못된 sourceId(?sourceId=abc)는 "전체"로 보고 지운다
  * - 검색어는 정리한 모양으로 바꾼다(?q=경제%20%20금리 → 경제 금리, 공백뿐이면 지움).
  *   한도를 넘은 검색어는 사용자가 고칠 수 있게 그대로 둔다
+ * - 라벨도 서버와 같이 정리한다(?label=%20AI%20 → AI, 공백뿐이면 지움). 쓸 수 없는 라벨은 그대로 둔다
  * 한 번에 고친다: 따로 replace하면 둘 다 같은 옛 주소에서 시작해 한쪽 수정이 덮인다.
  */
 function cleanQuery(query: LocationQuery): LocationQuery | null {
@@ -61,6 +73,14 @@ function cleanQuery(query: LocationQuery): LocationQuery | null {
       changed = true
     }
   }
+  if (query.label !== undefined) {
+    const { label: normalized, error } = readLabelQuery(queryText(query.label))
+    if (error === null && normalized !== query.label) {
+      if (normalized === null) delete cleaned.label
+      else cleaned.label = normalized
+      changed = true
+    }
+  }
   return changed ? cleaned : null
 }
 
@@ -74,23 +94,44 @@ watch(
 )
 
 const filter = computed<ItemFilter | null>(() =>
-  searchInvalid.value ? null : { sourceId: sourceId.value, q: search.value },
+  searchInvalid.value || labelInvalid.value
+    ? null
+    : { sourceId: sourceId.value, q: search.value, label: label.value },
 )
 const { items, loading, error, loaded, hasMore, loadMore, retry } = useItems(filter)
 // 소스 목록은 필터에만 쓴다. 불러오지 못해도 기사 목록은 그대로 볼 수 있다.
 const { sources, error: sourcesError } = useSources()
+// 라벨 목록도 필터에만 쓴다. 불러오지 못해도 주소의 라벨로 거른 목록은 그대로 볼 수 있다.
+const { labels, error: labelsError } = useLabels()
+const labelNames = computed(() => labels.value.map((l) => l.name))
 
-const emptyMessage = computed(() => {
-  if (!search.value) return undefined
-  const where = sourceId.value === null ? '' : '선택한 소스에서 '
-  return `${where}'${search.value}'에 맞는 기사가 없습니다.`
-})
+/**
+ * 기사 카드에 보여 줄 소스별 라벨. 기사 응답에는 라벨이 없어(소스를 따라감) 이미 불러온 소스 목록으로 잇는다.
+ * 소스 목록을 못 불러오면 라벨 없이 보인다
+ */
+const labelsBySource = computed(
+  () => new Map(sources.value.map((source) => [source.id, source.labels])),
+)
+
+const emptyMessage = computed(() =>
+  emptyItemsMessage({
+    search: search.value,
+    label: label.value,
+    sourceSelected: sourceId.value !== null,
+  }),
+)
 </script>
 
 <template>
   <div class="toolbar">
     <SearchBox :query="rawQuery" @search="setSearch" />
     <SourceFilter v-model="sourceId" :sources="sources" :unavailable="sourcesError !== null" />
+    <LabelFilter
+      v-model="label"
+      :labels="labelNames"
+      :unavailable="labelsError !== null"
+      :invalid="labelInvalid"
+    />
   </div>
   <!-- 검색 중임을 알리는 영역. 화면 낭독기가 바뀐 검색어를 읽도록 영역은 늘 두고 내용만 바꾼다. -->
   <div class="search-status" :class="{ active: search }">
@@ -98,6 +139,10 @@ const emptyMessage = computed(() => {
     <button v-if="search" type="button" @click="setSearch(null)">검색 지우기</button>
   </div>
   <p v-if="searchInvalid" class="status">검색어를 고친 뒤 다시 검색해 주세요.</p>
+  <div v-else-if="labelInvalid" class="status">
+    <p>주소의 라벨 조건을 쓸 수 없습니다. {{ labelQuery.error }}</p>
+    <button type="button" @click="label = null">라벨 조건 지우기</button>
+  </div>
   <ItemList
     v-else
     :items="items"
@@ -107,6 +152,7 @@ const emptyMessage = computed(() => {
     :has-more="hasMore"
     :highlight="words"
     :empty-message="emptyMessage"
+    :labels-by-source="labelsBySource"
     @load-more="loadMore"
     @retry="retry"
   />
@@ -155,5 +201,20 @@ const emptyMessage = computed(() => {
   padding: 1.25rem 0;
   text-align: center;
   color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+
+.status p {
+  margin: 0 0 0.5rem;
+}
+
+.status button {
+  padding: 0.3rem 0.9rem;
+  font: inherit;
+  color: inherit;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  cursor: pointer;
 }
 </style>

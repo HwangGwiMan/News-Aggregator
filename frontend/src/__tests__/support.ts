@@ -59,6 +59,7 @@ export function source(
     type: 'RSS',
     url: `https://source${id}.example.com/rss`,
     html: null,
+    labels: [],
     enabled,
     fetchIntervalMinutes: 30,
     nextFetchAt: '2026-12-04T02:00:00Z',
@@ -111,13 +112,18 @@ export function queryOf(url: string): Record<string, string> {
   return Object.fromEntries(new URL(url, 'http://localhost').searchParams)
 }
 
-/** 경로별로 응답하는 가짜 서버. 기사 요청은 쿼리를 받아 응답을 정한다 */
+/**
+ * 경로별로 응답하는 가짜 서버. 기사 요청은 쿼리를 받아 응답을 정한다.
+ * 라벨 목록은 labels가 없으면 빈 목록 (화면이 덤으로 부르는 요청이라)
+ */
 export function stubServer(handlers: {
   sources?: () => Response
   items?: (query: Record<string, string>) => Response
+  labels?: () => Response
 }) {
   const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
     const url = String(input)
+    if (url === '/api/labels') return handlers.labels ? handlers.labels() : jsonResponse([])
     if (url.startsWith('/api/sources') && handlers.sources) return handlers.sources()
     if (url.startsWith('/api/items') && handlers.items) return handlers.items(queryOf(url))
     throw new Error(`예상하지 못한 요청: ${url}`)
@@ -137,8 +143,14 @@ export interface ApiCall {
 /**
  * 메서드·경로를 보고 응답하는 가짜 서버. 등록/수정처럼 같은 경로에 GET·POST·PATCH가 섞일 때 쓴다.
  * 받은 요청은 calls에 순서대로 쌓인다.
+ *
+ * 라벨 목록(GET /api/labels)은 화면이 덤으로 부르는 요청이라 기본으로 빈 목록을 준다(handler까지 가지 않음).
+ * 라벨이 필요한 테스트는 options.labels로 응답을 정한다.
  */
-export function stubApi(handler: (call: ApiCall) => Response | Promise<Response>) {
+export function stubApi(
+  handler: (call: ApiCall) => Response | Promise<Response>,
+  options: { labels?: () => Response } = {},
+) {
   const calls: ApiCall[] = []
   const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
     const call: ApiCall = {
@@ -147,6 +159,9 @@ export function stubApi(handler: (call: ApiCall) => Response | Promise<Response>
       body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
     }
     calls.push(call)
+    if (call.method === 'GET' && call.path === '/api/labels') {
+      return options.labels ? options.labels() : jsonResponse([])
+    }
     return handler(call)
   })
   vi.stubGlobal('fetch', fetch)

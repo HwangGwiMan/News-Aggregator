@@ -41,19 +41,27 @@
   - 응답을 못 받으면(네트워크 끊김) `NetworkError`. 본문 없는 502/503/504도 앞단 프록시(개발 중에는 Vite)가 백엔드에 닿지 못한 것이므로 "서버에 연결할 수 없음"으로 안내한다
   - 예상하지 못한 오류(코드 버그 등)는 내부 메시지를 화면에 그대로 보여 주지 않는다
   - 취소한 요청(AbortController)은 오류가 아니므로 보여 주지 않는다
-- 기사 목록 (`GET /api/items?sourceId=&q=&cursor=&size=`):
+- 기사 목록 (`GET /api/items?sourceId=&q=&label=&cursor=&size=`):
   - `nextCursor`는 **열어 보지 않는 값**이다. 받은 그대로 다음 요청의 `cursor`로 보낸다. `null`이면 마지막 페이지
   - 정렬은 서버가 정한다 (표시 시각 최신순). 화면에서 다시 정렬하지 않는다
   - 같은 기사가 두 번 오지 않는 것이 keyset 페이지 나누기의 약속이지만, 화면은 `id`로 한 번 더 걸러 혹시 겹쳐도 깨지지 않게 한다
   - 다음 페이지는 **"더 보기" 버튼**으로 불러온다 (구현·테스트가 단순하고 키보드로도 쓸 수 있다. 스크롤 끝 자동 불러오기는 필요하면 버튼 위에 덧붙인다)
   - 필터를 바꾸면 진행 중인 요청을 취소하고 첫 페이지부터 다시 불러온다. 늦게 도착한 이전 응답은 버린다 (`useItems`)
-    - 조건은 `ItemFilter { sourceId, q }` 하나로 받고 **값이 같으면** 다시 불러오지 않는다 (조건 객체는 주소가 바뀔 때마다 새로 만들어지므로)
+    - 조건은 `ItemFilter { sourceId, q, label }` 하나로 받고 **값이 같으면** 다시 불러오지 않는다 (조건 객체는 주소가 바뀔 때마다 새로 만들어지므로)
     - 조건이 `null`이면 요청하지 않고 목록을 비운다 (화면이 "보내 봐야 실패"라고 판단한 경우. 예: 한도를 넘은 검색어)
 - 검색 `q` (#17): 검색은 "조건이 하나 더 붙은 목록"이라 정렬·keyset·응답 형식이 같다 (관련도순 아님, 전체 개수 없음)
   - 서버는 유니코드 공백으로 단어를 나누고 중복을 뺀 뒤, 모든 단어가 제목이나 요약에 든 기사를 찾는다 (부분 일치, 대소문자 무시 `ilike`)
   - 한도: 공백을 하나로 줄인 뒤 100자(문자 수), 5단어. 넘으면 400(`errors`에 `q`). 화면은 같은 규칙(`utils/searchQuery.ts`)으로 **보내기 전에** 막는다
     - 공백은 `/\p{White_Space}+/u`(Java `\p{IsWhite_Space}`와 같은 집합), 길이는 코드 포인트(`[...text].length`). `maxlength`·`length`는 UTF-16 단위라 이모지를 2로 센다
   - 2글자 이하 검색어는 서버가 인덱스를 못 쓰고 전체를 읽는다 (백엔드 메모). 그래서 입력할 때마다 검색하지 않는다
+  - 단어에 제어 문자(`\p{Cc}`)가 있으면 400. 화면도 같은 규칙으로 보내기 전에 막는다(주소로 들어온 `?q=%00` 등)
+- 소스 라벨 (#54, API는 루트 `CLAUDE.md` "소스 관리"의 라벨): 사용자가 소스에 붙이는 주제 이름. 기사는 소스를 통해 라벨을 따라간다
+  - `SourceResponse.labels`는 이름순, 없으면 `[]`. 등록 `labels`는 선택, **수정(PATCH) `labels`는 전체를 바꾼다**(빠짐 = 그대로, `[]` = 모두 지움). 화면은 바뀌었을 때만 보낸다(순서·공백은 보지 않음, `sameLabels`)
+  - 규칙(`utils/labels.ts`, 서버 `SourceLabels`와 같음): 유니코드 공백을 하나로 줄이고 앞뒤를 지운 뒤 1~30자(코드 포인트), 소스당 10개(같은 이름은 하나로), 제어 문자 금지, **대소문자 구분**. 어기면 400(`errors`에 `labels`)
+    - 앞뒤 지우기에 `trim()`을 쓰지 않는다: U+FEFF처럼 유니코드 공백이 아닌 글자도 지워 서버와 결과가 달라진다
+  - 라벨 목록 `GET /api/labels` → `[{name, sourceCount}]` 이름순, 꺼진 소스도 센다. 폼의 입력 제안과 기사 목록의 필터 칩에 쓴다(`useLabels`). 못 불러와도 본 기능(저장, 목록)은 그대로
+  - 기사 목록 `?label=`: 하나만 받는다. 서버도 같이 정리하고, 비면 조건 없음, 31자 이상·제어 문자는 400(`errors`에 `label`). 없는 라벨은 빈 목록
+  - 기사 응답에는 라벨이 없다: 화면이 이미 불러오는 소스 목록으로 소스 id → 라벨을 잇는다. 같은 기사를 두 소스가 가져오면 먼저 저장한 소스의 라벨만 따라간다(중복 판별이 전역)
 - 소스 필터 목록은 `GET /api/sources`. 이름순이고 꺼진 소스도 "(꺼짐)"을 붙여 보여 준다 (그동안 수집한 기사가 있으므로)
   - 소스 목록을 못 불러와도 기사 목록("전체")은 그대로 보여 준다
   - 목록에 없는 소스가 선택돼 있으면(주소로 들어온 없는 id) "소스 #id"로 보여 준다. 선택이 말없이 "전체"로 바뀌어 보이지 않게
@@ -106,7 +114,11 @@
 - 기사 목록의 검색어도 **주소의 `?q=`가 기준**이다. 소스 필터와 함께 쓰고(둘 다 맞는 기사), 바꾸면 `push`
   - 주소의 검색어는 정리한 모양(단어를 공백 하나로)으로 `replace`한다. 공백뿐이면 지운다
   - 한도를 넘은 검색어는 주소에 그대로 두고(사용자가 고칠 수 있게) 요청하지 않는다. 보내면 400이고 "다시 시도"해도 계속 실패하기 때문
-  - 주소 정리(잘못된 `sourceId`, 검색어)는 한 번의 `replace`로 한다. 따로 하면 둘 다 같은 옛 주소에서 시작해 한쪽 수정이 덮인다
+  - 주소 정리(잘못된 `sourceId`, 검색어, 라벨)는 한 번의 `replace`로 한다. 따로 하면 둘 다 같은 옛 주소에서 시작해 한쪽 수정이 덮인다
+- 기사 목록의 라벨도 **주소의 `?label=`이 기준**이다. 소스·검색어와 함께 쓰고(모두 맞는 기사), 바꾸면 `push`
+  - 주소의 라벨은 서버와 같이 정리한 모양으로 `replace`한다. 공백뿐이면 지운다
+  - 서버가 400을 줄 라벨(31자 이상, 제어 문자)은 검색어처럼 주소에 그대로 두고 요청하지 않는다. 이유와 "라벨 조건 지우기" 버튼을 보여 준다
+- 소스 관리의 라벨은 그 라벨의 기사 목록(`/?label=이름`)으로 가는 링크다
 - 소스 관리의 소스 이름은 그 소스의 기사 목록(`/?sourceId=id`)으로 가는 링크다
 - `/login`: 로그인 (`LoginView`, `meta.public` = 로그인 없이 여는 화면). 돌아갈 주소는 `?redirect=` (첫 화면 `/`이면 붙이지 않음)
   - 화면을 옮기기 전(`router.beforeEach`) 로그인을 확인한다. 로그인 안 했으면 `/login?redirect=가려던 주소`로, 로그인했는데 `/login`에 오면 돌아갈 곳으로
@@ -152,6 +164,21 @@
   - 새로 고침하면 이전 안내·오류는 지운다. 화면을 떠나면 기다리던 응답은 버린다(abort)
   - 꺼진 소스의 "지금 수집"은 막고 "꺼진 소스는 수집하지 않습니다"를 `aria-describedby`로 연결한다
   - 끄기 확인창은 두지 않는다 (다시 켜면 되는 동작)
+- 라벨 (#54). 칩 모양은 전역 `.label-chip`(`assets/main.css`)으로 맞춘다. 라벨 이름도 서버에서 온 문자열이라 `{{ }}`로만
+  - 소스 카드: 이름 아래 라벨 칩, 누르면 그 라벨의 기사 목록. `aria-label`은 "AI 라벨의 기사 보기"
+  - 기사 카드: 소스 이름 옆에 작게(링크 아님, 필터는 위 칩 줄로). 화면 낭독기에는 "라벨:"을 먼저 읽힌다(`.visually-hidden`)
+  - 기사 목록 필터 (`LabelFilter`): 소스 필터 아래 "라벨: 전체 · AI · 경제" 칩 줄. 칩은 토글 버튼(`aria-pressed`, `role="group"`), 하나만 고르고, 고른 칩을 다시 누르면 해제
+    - 라디오 묶음으로 만들지 않은 이유: 다시 눌러 해제하는 동작이 라디오와 맞지 않고, Tab으로 칩마다 옮겨 가는 편이 칩 줄의 생김새와 맞다
+    - 고른 칩은 색과 함께 굵기도 바꾼다(색만으로 구분하지 않음)
+    - 라벨이 하나도 없고 고른 것도 없으면 줄을 그리지 않는다. 주소로 고른 라벨이 목록에 없으면(지운 라벨) 따로 칩으로 보여 준다(소스 필터의 "소스 #id"와 같은 이유). 쓸 수 없는 라벨이면 어느 칩도 눌린 상태가 아니다
+    - 빈 목록 문구에 조건을 넣는다(`emptyItemsMessage`): "'AI' 라벨이 붙은 소스의 기사가 없습니다."
+  - 폼의 라벨 칸 (`LabelInput`, `v-model`은 라벨 배열): 붙인 라벨은 칩(× = "AI 라벨 빼기"), 그 아래 입력 칸 + "추가"
+    - Enter·"추가"로 붙인다. Enter가 폼을 보내지 않게 막고, **한글 조합 중 Enter**(`isComposing`/`keyCode 229`)는 건너뛴다(조합을 끝내는 키라 반쯤 된 글자가 붙음)
+    - 기존 라벨 이름을 `datalist`로 제안한다. 대소문자만 다른 기존 라벨이 있으면 알리고 "'AI' 붙이기" 버튼(서버는 다른 라벨로 보므로 같은 뜻이 둘로 갈리지 않게)
+    - 정리 결과가 규칙에 맞지 않으면 칸 아래에 이유. 이미 붙은 이름은 "이미 붙어 있습니다"로 알리고 칸을 비운다. 10개가 차면 칸을 막는다
+    - 입력 칸에 붙이지 않은 글자가 남았으면 `setCustomValidity`로 저장을 막는다("추가"를 잊고 저장하면 말없이 빠지므로)
+    - 붙이고 뺀 결과는 `.visually-hidden` 안내 영역(`aria-live`)으로 읽힌다. 빼면 입력 칸으로 포커스(누른 버튼이 사라지므로)
+    - 서버 오류(`labels`)는 다른 칸처럼 칸 아래 + 포커스(`defineExpose({ focus })`로 입력 칸에)
 - HTML 소스 카드에는 접힌 "선택자 설정"(`<details>`)으로 설정된 선택자만 `<code>`로 보여 준다 (비운 칸 = 기본 동작이라 생략)
 - 소스 등록/수정 폼 (`SourceForm` = 입력·표시, `SourceFormView` = 불러오기·저장·이동, 값 계산은 `utils/sourceForm.ts`)
   - 검증은 두 겹: 브라우저 기본 검증(`required`, `maxlength=100`, `type=url`, `min=5`/`max=1440`)으로 보내기 전에 알리고, 최종 판단은 서버
@@ -201,11 +228,11 @@ frontend/
     ├── main.ts, App.vue          # App: 상단 메뉴 + RouterView
     ├── router/index.ts           # routes, createAppRouter(history) (테스트는 메모리 history로 만든다)
     ├── views/                    # 주소 하나 = 화면 하나: ItemsView, SourcesView, SourceFormView(등록/수정), LoginView, NotFoundView
-    ├── assets/main.css           # 색 변수, 기본 글꼴
-    ├── api/                      # client.ts(getJson, sendJson, ApiError, NetworkError, CSRF, 401 처리), auth.ts, items.ts, sources.ts, types.ts
-    ├── components/               # ItemList.vue(상태별 화면), ItemCard.vue(기사 하나), HighlightedText.vue(검색어 강조), SearchBox.vue, SourceFilter.vue, SourceCard.vue(소스 하나), SourceForm.vue(등록/수정 폼), HtmlPreviewResult.vue(선택자 미리보기 결과)
-    ├── composables/              # useItems.ts(기사 목록, 페이지, 요청 취소), useSources.ts(소스 목록), useSourceActions.ts(행별 켜기/끄기·지금 수집), useHtmlPreview.ts(선택자 미리보기 요청·취소), flash.ts(다음 화면에 한 번 보여 줄 안내), auth.ts(로그인 상태)
-    ├── utils/                    # formatTime, formatInterval, sourceStatus, sourceForm(폼 값·PATCH 계산·오류 나누기), htmlSelectors(선택자 칸 정의·정리·비교), htmlPreview(미리보기 요청 만들기·비교·오류 나누기·요약), searchQuery(검색어 나누기·한도), highlight(강조 조각), query, url, redirect(로그인 뒤 돌아갈 주소), formatWait (순수 함수)
+    ├── assets/main.css           # 색 변수, 기본 글꼴, 전역 클래스(.visually-hidden, .label-chip)
+    ├── api/                      # client.ts(getJson, sendJson, ApiError, NetworkError, CSRF, 401 처리), auth.ts, items.ts, sources.ts, labels.ts, types.ts
+    ├── components/               # ItemList.vue(상태별 화면), ItemCard.vue(기사 하나), HighlightedText.vue(검색어 강조), SearchBox.vue, SourceFilter.vue, SourceCard.vue(소스 하나), SourceForm.vue(등록/수정 폼), HtmlPreviewResult.vue(선택자 미리보기 결과), LabelInput.vue(폼의 라벨 칩 입력), LabelFilter.vue(기사 목록의 라벨 칩 필터)
+    ├── composables/              # useItems.ts(기사 목록, 페이지, 요청 취소), useSources.ts(소스 목록), useSourceActions.ts(행별 켜기/끄기·지금 수집), useHtmlPreview.ts(선택자 미리보기 요청·취소), useLabels.ts(라벨 목록), flash.ts(다음 화면에 한 번 보여 줄 안내), auth.ts(로그인 상태)
+    ├── utils/                    # formatTime, formatInterval, sourceStatus, sourceForm(폼 값·PATCH 계산·오류 나누기), htmlSelectors(선택자 칸 정의·정리·비교), htmlPreview(미리보기 요청 만들기·비교·오류 나누기·요약), searchQuery(검색어 나누기·한도), labels(라벨 정리·규칙·비교, 주소의 라벨, 빈 목록 문구), highlight(강조 조각), query, url, redirect(로그인 뒤 돌아갈 주소), formatWait (순수 함수)
     └── __tests__/                # App.spec.ts(메뉴 이동), support.ts(테스트 도우미: 가짜 fetch·서버, 예시 데이터, mountApp)
 ```
 - 테스트 파일은 대상 폴더의 `__tests__/`에 둔다 (`components/__tests__/ItemCard.spec.ts`)
@@ -217,6 +244,7 @@ frontend/
 - API 호출은 실제 서버 없이 `fetch`를 가짜로 바꿔(`vi.stubGlobal`) 테스트한다. ProblemDetail 오류, 네트워크 오류도 테스트한다
   - 응답 순서가 중요한 테스트(늦게 온 응답, 처리 중 화면 등)는 `support.ts`의 `controllableFetch`로 응답 시점을 테스트가 정한다. 시간(`setTimeout`)으로 맞추지 않는다. 요청마다 `method`, `body`(JSON 파싱)도 남는다
   - 같은 경로에 GET·POST·PATCH가 섞이는 화면(등록/수정)은 `stubApi(handler)`로 메서드·경로를 보고 응답하고, 받은 요청(`calls`)을 확인한다
+  - 라벨 목록(`GET /api/labels`)은 화면이 덤으로 부르는 요청이라 `stubApi`·`stubServer`가 기본으로 빈 목록을 답한다. 라벨이 필요한 테스트만 `labels` 응답을 정한다
 - 현재 시각에 따라 표시가 바뀌는 테스트는 `vi.useFakeTimers({ now, toFake: ['Date'] })`로 `Date`만 고정한다 (타이머까지 바꾸면 `flushPromises` 등이 멈출 수 있다)
 - `<select>`에서 `:value="null"` 옵션은 `value` 속성이 없어서 `setValue('')`로 고를 수 없다. 테스트에서는 `selectedIndex`를 바꾸고 `change`를 보낸다
 - 화면(`views/`)과 주소 동작은 `support.ts`의 `mountApp(path)`로 실제 라우터(메모리 history)와 App 전체를 띄워 확인한다. 라우터를 가짜로 바꾸지 않는다
@@ -259,6 +287,7 @@ frontend/
   - 기사 검색 (#17 API): 검색어를 주소(`?q=`)에 유지, 소스 필터와 함께, 보내기 전 한도 확인, 검색어 강조
   - 로그인 (#62): 로그인 화면, 401이면 로그인으로(돌아올 주소 유지), CSRF 헤더, 로그아웃
   - HTML 선택자 미리보기 (#26): 등록·수정 폼에서 저장 전에 저장될 기사·건너뛸 기사 확인, 리다이렉트되면 최종 주소로 바꾸기
+  - 소스 라벨 (#54): 폼의 라벨 입력, 소스 카드·기사 카드의 라벨, 기사 목록의 라벨 필터(`?label=`)
 - 배포: 화면은 백엔드 이미지 하나에 함께 들어간다(Dockerfile 다단계 빌드에서 `npm ci` + `npm run build`, Node `lts`). 화면 빌드에 필요한 Node 버전이 바뀌면 `Dockerfile`도 확인 (루트 `CLAUDE.md` "배포")
-- 다음 작업은 GitHub Issues (라벨 `frontend`): #54 소스 라벨 화면, #31 탭 제목·포커스, #36 한글 도메인 표시, #32 새 기사 알림, #33 Playwright
+- 다음 작업은 GitHub Issues (라벨 `frontend`): #31 탭 제목·포커스, #36 한글 도메인 표시, #32 새 기사 알림, #33 Playwright
   - 검색 결과 개수는 API에 없다. keyset 방식이라 개수를 세려면 쿼리가 하나 더 든다. 필요해지면 백엔드 세션에 요청

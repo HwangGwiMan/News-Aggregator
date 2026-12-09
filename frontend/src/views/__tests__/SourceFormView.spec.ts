@@ -195,6 +195,121 @@ describe('SourceFormView', () => {
     })
   })
 
+  describe('라벨', () => {
+    async function addLabel(wrapper: Wrapper, label: string) {
+      await wrapper.get('#source-labels').setValue(label)
+      await wrapper.get('#source-labels').trigger('keydown', { key: 'Enter' })
+    }
+
+    it('등록: 붙인 라벨을 함께 보내고, 이미 있는 라벨을 제안한다', async () => {
+      const calls = stubApi(
+        ({ method }) =>
+          method === 'POST' ? jsonResponse(source(7, '경향'), 201) : jsonResponse([]),
+        {
+          labels: () =>
+            jsonResponse([
+              { name: 'AI', sourceCount: 2 },
+              { name: '경제', sourceCount: 1 },
+            ]),
+        },
+      )
+      const { wrapper } = await mountApp('/sources/new')
+      expect(
+        wrapper.findAll('#source-labels-suggestions option').map((o) => o.attributes('value')),
+      ).toEqual(['AI', '경제'])
+
+      await fill(wrapper, { name: '경향', url: 'https://a.example/rss' })
+      await addLabel(wrapper, '경제')
+      await addLabel(wrapper, '국제 ')
+      await submit(wrapper)
+
+      expect(writes(calls)[0]!.body).toMatchObject({ labels: ['경제', '국제'] })
+    })
+
+    it('붙이지 않은 글자가 라벨 칸에 남아 있으면 보내지 않는다', async () => {
+      const calls = stubApi(() => jsonResponse(source(7, '경향'), 201))
+      const { wrapper } = await mountApp('/sources/new')
+      await fill(wrapper, { name: '경향', url: 'https://a.example/rss' })
+      await wrapper.get('#source-labels').setValue('AI')
+
+      await submit(wrapper)
+
+      expect(writes(calls)).toEqual([])
+    })
+
+    it('수정: 라벨만 바꾸면 라벨 목록 전체만 보내고, 모두 빼면 []를 보낸다', async () => {
+      const original = source(3, '경향', true, { labels: ['AI', '경제'] })
+      const calls = stubApi(({ method, path }) => {
+        if (method === 'PATCH') return jsonResponse(original)
+        return path === '/api/sources/3' ? jsonResponse(original) : jsonResponse([original])
+      })
+      const { wrapper } = await mountApp('/sources/3/edit')
+      expect(wrapper.findAll('.chip span').map((c) => c.text())).toEqual(['AI', '경제'])
+      // 라벨은 수집 설정이 아니라 "수집 기록 초기화" 안내가 없다
+      const save = () => wrapper.findAll('button').find((b) => b.text() === '저장')!
+
+      await wrapper.get('button[aria-label="AI 라벨 빼기"]').trigger('click')
+      expect(save().attributes('disabled')).toBeUndefined()
+      expect(wrapper.text()).not.toContain('수집 기록')
+      await wrapper.get('button[aria-label="경제 라벨 빼기"]').trigger('click')
+      await submit(wrapper)
+
+      expect(writes(calls)).toEqual([
+        { method: 'PATCH', path: '/api/sources/3', body: { labels: [] } },
+      ])
+    })
+
+    it('수정: 뺐다가 다시 붙여 처음과 같아지면 바뀐 것이 없다', async () => {
+      const original = source(3, '경향', true, { labels: ['AI'] })
+      stubApi(({ path }) =>
+        path === '/api/sources/3' ? jsonResponse(original) : jsonResponse([original]),
+      )
+      const { wrapper } = await mountApp('/sources/3/edit')
+
+      await wrapper.get('button[aria-label="AI 라벨 빼기"]').trigger('click')
+      await addLabel(wrapper, 'AI')
+
+      expect(wrapper.text()).toContain('바뀐 내용이 없습니다.')
+    })
+
+    it('서버의 labels 오류는 라벨 칸 아래에 보여 주고 그 칸으로 포커스를 옮긴다', async () => {
+      stubApi(() =>
+        problemResponse(400, '입력값이 올바르지 않습니다', {
+          errors: [{ field: 'labels', message: '라벨은 소스당 10개까지 붙일 수 있습니다 (11개)' }],
+        }),
+      )
+      const { wrapper } = await mountApp('/sources/new', { attachToDocument: true })
+      await fill(wrapper, { name: '경향', url: 'https://a.example/rss' })
+      await addLabel(wrapper, 'AI')
+      await submit(wrapper)
+
+      expect(wrapper.get('#source-labels-error').text()).toBe(
+        '라벨은 소스당 10개까지 붙일 수 있습니다 (11개)',
+      )
+      expect(document.activeElement?.id).toBe('source-labels')
+
+      // 라벨을 고치면 그 오류만 지운다
+      await wrapper.get('button[aria-label="AI 라벨 빼기"]').trigger('click')
+      expect(wrapper.find('#source-labels-error').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('라벨 목록을 불러오지 못해도 라벨을 붙여 등록할 수 있다', async () => {
+      const calls = stubApi(
+        ({ method }) =>
+          method === 'POST' ? jsonResponse(source(7, '경향'), 201) : jsonResponse([]),
+        { labels: () => problemResponse(500, '서버 오류') },
+      )
+      const { wrapper } = await mountApp('/sources/new')
+      await fill(wrapper, { name: '경향', url: 'https://a.example/rss' })
+      await addLabel(wrapper, 'AI')
+      await submit(wrapper)
+
+      expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+      expect(writes(calls)[0]!.body).toMatchObject({ labels: ['AI'] })
+    })
+  })
+
   describe('선택자 미리보기', () => {
     const PREVIEW = '/api/sources/html-preview'
     const previewButton = (wrapper: Wrapper) =>
@@ -247,7 +362,8 @@ describe('SourceFormView', () => {
       await previewButton(wrapper).trigger('click')
       await flushPromises()
 
-      expect(requests.map(({ method, url, body }) => ({ method, url, body }))).toEqual([
+      const previews = requests.filter((r) => r.url === PREVIEW)
+      expect(previews.map(({ method, url, body }) => ({ method, url, body }))).toEqual([
         {
           method: 'POST',
           url: PREVIEW,
@@ -270,7 +386,7 @@ describe('SourceFormView', () => {
       expect(status(wrapper).attributes('aria-live')).toBe('polite')
       expect(status(wrapper).text()).toBe('미리보는 중…')
 
-      requests[0]!.respond(jsonResponse(previewResult()))
+      previews[0]!.respond(jsonResponse(previewResult()))
       await flushPromises()
 
       expect(previewButton(wrapper).text()).toBe('미리보기')

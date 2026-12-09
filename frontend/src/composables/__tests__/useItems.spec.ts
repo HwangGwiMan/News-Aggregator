@@ -144,6 +144,35 @@ describe('useItems', () => {
     expect(requests).toHaveLength(1)
   })
 
+  it('라벨을 함께 보내고, 라벨만 바뀌어도 첫 페이지부터 다시 요청한다', async () => {
+    const { state, filter, requests } = setup()
+    await respond(requests[0], jsonResponse(page([5, 4], 'C1')))
+
+    filter.value = { sourceId: null, q: '경제', label: 'AI' }
+    await nextTick()
+    expect(queryOf(requests[1]!.url)).toEqual({ q: '경제', label: 'AI', size: '2' })
+    await respond(requests[1], jsonResponse(page([9], 'C2')))
+
+    void state.loadMore()
+    expect(queryOf(requests[2]!.url)).toEqual({ q: '경제', label: 'AI', cursor: 'C2', size: '2' })
+    await respond(requests[2], jsonResponse(page([8], null)))
+
+    filter.value = { sourceId: null, q: '경제', label: '경제' }
+    await nextTick()
+    expect(state.items.value).toEqual([])
+    expect(queryOf(requests[3]!.url)).toEqual({ q: '경제', label: '경제', size: '2' })
+  })
+
+  it('라벨이 없는 조건(빠짐)과 null은 같은 조건이다', async () => {
+    const { filter, requests } = setup()
+    await respond(requests[0], jsonResponse(page([5], null)))
+
+    filter.value = { sourceId: null, q: null, label: null }
+    await nextTick()
+
+    expect(requests).toHaveLength(1)
+  })
+
   it('조건이 null이면 진행 중인 요청을 취소하고 목록을 비운 채 요청하지 않는다', async () => {
     const { state, filter, requests } = setup()
     await respond(requests[0], jsonResponse(page([5], 'C1')))

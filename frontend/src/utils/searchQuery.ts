@@ -10,6 +10,9 @@ export const MAX_SEARCH_WORDS = 5
  */
 const WHITESPACE = /\p{White_Space}+/u
 
+/** 제어 문자 (서버 ControlCharacters의 `\p{Cc}`와 같은 집합) */
+export const CONTROL_CHARACTER = /\p{Cc}/u
+
 /** 검색어를 단어로 나눈다. 빈 단어는 버리고 같은 단어는 한 번만 (서버와 같은 순서·규칙) */
 export function searchWords(query: string): string[] {
   return [...new Set(query.split(WHITESPACE).filter((word) => word !== ''))]
@@ -30,6 +33,10 @@ export function normalizeSearchQuery(query: string): string | null {
  */
 export function searchQueryError(query: string): string | null {
   const words = searchWords(query)
+  // 탭·줄 바꿈은 공백이라 단어 구분자로 쓰이고, 남은 제어 문자(NUL 등)만 걸린다 (서버 SearchTerms와 같음)
+  if (words.some((word) => CONTROL_CHARACTER.test(word))) {
+    return '검색어에 제어 문자(보이지 않는 글자)를 쓸 수 없습니다.'
+  }
   if (words.length > MAX_SEARCH_WORDS) {
     return `검색어는 ${MAX_SEARCH_WORDS}단어까지 넣을 수 있습니다. (지금 ${words.length}단어)`
   }

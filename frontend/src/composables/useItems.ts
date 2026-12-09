@@ -6,10 +6,17 @@ import type { ItemResponse } from '@/api/types'
 export interface ItemFilter {
   sourceId: number | null
   q: string | null
+  /** 이 라벨이 붙은 소스의 기사. 없으면(undefined·null) 라벨로 거르지 않는다 */
+  label?: string | null
 }
 
 const sameFilter = (a: ItemFilter | null | undefined, b: ItemFilter | null | undefined) =>
-  a === b || (!!a && !!b && a.sourceId === b.sourceId && a.q === b.q)
+  a === b ||
+  (!!a &&
+    !!b &&
+    a.sourceId === b.sourceId &&
+    a.q === b.q &&
+    (a.label ?? null) === (b.label ?? null))
 
 /**
  * 기사 목록 상태와 페이지 불러오기. 화면 컴포넌트는 이 상태를 보여 주기만 한다.
@@ -55,7 +62,13 @@ export function useItems(filter: Readonly<Ref<ItemFilter | null>>, pageSize = 20
 
     try {
       const page = await fetchItems(
-        { sourceId: current.sourceId, q: current.q, cursor: nextCursor.value, size: pageSize },
+        {
+          sourceId: current.sourceId,
+          q: current.q,
+          label: current.label,
+          cursor: nextCursor.value,
+          size: pageSize,
+        },
         request.signal,
       )
       // 취소됐는데 응답이 이미 와 있던 경우까지 확실히 버린다.

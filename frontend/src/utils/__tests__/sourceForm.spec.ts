@@ -18,16 +18,22 @@ describe('initialFormValues', () => {
       type: 'RSS',
       url: '',
       fetchIntervalMinutes: 30,
+      labels: [],
       html: emptyHtmlFormValues(),
     })
   })
 
   it('수정이면 그 소스의 값', () => {
-    expect(initialFormValues(source(1, '경향', true, { fetchIntervalMinutes: 60 }))).toEqual({
+    expect(
+      initialFormValues(
+        source(1, '경향', true, { fetchIntervalMinutes: 60, labels: ['AI', '경제'] }),
+      ),
+    ).toEqual({
       name: '경향',
       type: 'RSS',
       url: 'https://source1.example.com/rss',
       fetchIntervalMinutes: 60,
+      labels: ['AI', '경제'],
       html: emptyHtmlFormValues(),
     })
   })
@@ -41,14 +47,32 @@ describe('buildCreateRequest', () => {
         type: 'RSS',
         url: ' https://a.example/rss\n',
         fetchIntervalMinutes: 15,
+        labels: [],
         html: emptyHtmlFormValues(),
       }),
     ).toEqual({ name: '경향', type: 'RSS', url: 'https://a.example/rss', fetchIntervalMinutes: 15 })
   })
 
+  it('라벨이 있으면 정리하고 같은 이름을 하나로 줄여 담는다 (없으면 보내지 않음)', () => {
+    expect(
+      buildCreateRequest({
+        ...initialFormValues(),
+        name: '경향',
+        url: 'https://a.example/rss',
+        labels: [' AI ', '경제\u3000뉴스', 'AI'],
+      }).labels,
+    ).toEqual(['AI', '경제 뉴스'])
+  })
+
   it('HTML이면 선택자 설정을 담고(빈 칸은 null), RSS면 입력해 둔 선택자가 있어도 담지 않는다', () => {
     const html = { ...emptyHtmlFormValues(), itemSelector: ' li.item ', timeZone: 'Asia/Seoul' }
-    const base = { name: '사이트', url: 'https://a.example/news', fetchIntervalMinutes: 30, html }
+    const base = {
+      name: '사이트',
+      url: 'https://a.example/news',
+      fetchIntervalMinutes: 30,
+      labels: [],
+      html,
+    }
 
     expect(buildCreateRequest({ ...base, type: 'HTML' }).html).toEqual({
       itemSelector: 'li.item',
@@ -86,6 +110,31 @@ describe('buildSourcePatch', () => {
     expect(
       buildSourcePatch(original, { ...values, url: ' https://b.example/rss', name: '경향' }),
     ).toEqual({ url: 'https://b.example/rss' })
+  })
+
+  describe('라벨', () => {
+    const labeled = source(3, '경향', true, { labels: ['AI', '경제'] })
+    const labeledValues = initialFormValues(labeled)
+
+    it('순서만 다르거나 공백만 다르면 보내지 않는다 (서버는 이름순으로 준다)', () => {
+      expect(buildSourcePatch(labeled, { ...labeledValues, labels: ['경제', ' AI'] })).toEqual({})
+    })
+
+    it('바뀌면 목록 전체를, 모두 빼면 []를 보낸다', () => {
+      expect(
+        buildSourcePatch(labeled, { ...labeledValues, labels: ['AI', '경제', '국제'] }),
+      ).toEqual({ labels: ['AI', '경제', '국제'] })
+      expect(buildSourcePatch(labeled, { ...labeledValues, labels: ['AI'] })).toEqual({
+        labels: ['AI'],
+      })
+      expect(buildSourcePatch(labeled, { ...labeledValues, labels: [] })).toEqual({ labels: [] })
+    })
+
+    it('대소문자는 다른 라벨이다', () => {
+      expect(buildSourcePatch(labeled, { ...labeledValues, labels: ['ai', '경제'] })).toEqual({
+        labels: ['ai', '경제'],
+      })
+    })
   })
 
   it('유형과 켜짐 상태는 보내지 않는다', () => {

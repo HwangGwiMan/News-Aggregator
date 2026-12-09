@@ -10,8 +10,10 @@ const props = withDefaults(
     item: ItemResponse
     /** 검색 단어. 제목과 요약에서 맞은 부분을 <mark>로 표시한다 */
     highlight?: readonly string[]
+    /** 이 기사를 가져온 소스의 라벨 (기사에는 라벨이 없고 소스를 따라간다) */
+    labels?: readonly string[]
   }>(),
-  { highlight: () => [] },
+  { highlight: () => [], labels: () => [] },
 )
 
 const href = computed(() => safeHttpUrl(props.item.url))
@@ -33,6 +35,10 @@ const displayTime = computed(() => formatDateTime(props.item.displayAt))
     </h2>
     <p class="meta">
       <span class="source">{{ item.source.name }}</span>
+      <span v-if="labels.length > 0" class="labels">
+        <span class="visually-hidden">라벨:</span>
+        <span v-for="label in labels" :key="label" class="label-chip">{{ label }}</span>
+      </span>
       <time :datetime="item.displayAt">{{ displayTime }}</time>
       <span
         v-if="item.publishedAt === null"
@@ -87,6 +93,17 @@ const displayTime = computed(() => formatDateTime(props.item.displayAt))
 
 .source {
   font-weight: 600;
+}
+
+.labels {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.labels .label-chip {
+  font-size: 0.75rem;
+  color: var(--color-muted);
 }
 
 .badge {

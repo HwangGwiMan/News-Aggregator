@@ -56,6 +56,8 @@ export interface SourceResponse {
   url: string
   /** HTML 소스만 있고 다른 유형은 null */
   html: HtmlSelectors | null
+  /** 사용자가 붙인 라벨. 이름순, 없으면 [] */
+  labels: string[]
   enabled: boolean
   fetchIntervalMinutes: number
   nextFetchAt: string
@@ -75,6 +77,8 @@ export interface SourceCreateRequest {
   fetchIntervalMinutes?: number
   /** HTML이면 필수, 다른 유형이면 보내지 않는다 */
   html?: HtmlSelectors
+  /** 생략하면 없음. 서버가 공백을 정리하고 같은 이름은 하나로 저장한다 */
+  labels?: string[]
 }
 
 /** 소스 부분 수정 요청 (SourceUpdateRequest, PATCH). 보낸 필드만 바뀌고 빠진 필드는 그대로다. 유형은 바꿀 수 없다 */
@@ -85,6 +89,8 @@ export interface SourceUpdateRequest {
   enabled?: boolean
   /** 보내면 설정 전체를 바꾼다 (HTML 소스만) */
   html?: HtmlSelectors
+  /** 보내면 전체를 바꾼다. [] = 모두 지움 */
+  labels?: string[]
 }
 
 /** 검증 실패 시 틀린 필드 하나 (ApiExceptionHandler) */
@@ -154,4 +160,11 @@ export interface HtmlPreviewResponse {
   articles: HtmlPreviewArticle[]
   skippedCount: number
   skipped: HtmlPreviewSkipped[]
+}
+
+/** 라벨 하나와 그 라벨이 붙은 소스 수 (LabelResponse, GET /api/labels). 꺼진 소스도 센다 */
+export interface LabelResponse {
+  name: string
+  /** 1 이상 (아무 소스에도 없는 라벨은 목록에 나오지 않는다) */
+  sourceCount: number
 }
