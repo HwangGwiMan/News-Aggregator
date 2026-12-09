@@ -5,6 +5,7 @@ import io.github.hwanggwiman.newsaggregator.service.collector.model.RawArticle;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.regex.Pattern;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
@@ -13,7 +14,8 @@ import org.springframework.stereotype.Component;
 /**
  * 기사 정리 규칙:
  * <ol>
- *   <li>url: 원본은 앞뒤 공백만 제거, 정규화 URL과 중복 판별 키 생성</li>
+ *   <li>url: 원본은 앞뒤 공백만 제거, 정규화 URL과 중복 판별 키 생성.
+ *       정규화 URL이 기사를 꺼낸 목록 페이지 자신(RawArticle.pageUrls)과 같으면 저장하지 않음</li>
  *   <li>title: HTML 태그 제거, 문자 엔티티 변환, 공백 정리. 비어 있으면 저장하지 않음.
  *       HTML을 한 번 더 이스케이프한 피드는 한 번 더 푼다(cleanText 참고)</li>
  *   <li>summary: title과 같은 정리. 비어 있으면 null. 길이는 자르지 않음(화면에서 조절)</li>
@@ -63,6 +65,9 @@ public class DefaultArticleNormalizer implements ArticleNormalizer {
         } catch (InvalidUrlException e) {
             throw new InvalidArticleException(url, "URL 오류 (" + e.getReason() + ")", e);
         }
+        if (pointsToListPage(canonicalUrl, article.pageUrls())) {
+            throw new InvalidArticleException(url, "링크가 목록 페이지 자신을 가리킴");
+        }
 
         String title = cleanText(article.title());
         if (title == null) {
@@ -77,6 +82,25 @@ public class DefaultArticleNormalizer implements ArticleNormalizer {
                 cleanText(article.summary()),
                 truncate(collapseWhitespace(article.author()), AUTHOR_MAX_LENGTH),
                 trustedPublishedAt(article.publishedAt()));
+    }
+
+    /**
+     * 빈 href나 "#" 링크는 목록 페이지 자신으로 풀린다. 그대로 저장하면 그런 기사가 모두 목록 페이지 주소 하나로 합쳐져
+     * (중복 판별이 전역) 처음 하나만 목록 페이지를 링크로 저장된다.
+     * 문자열이 아니라 정규화한 URL끼리 비교한다: fragment, www., 끝 / 등은 중복 판별과 같은 기준으로 같은 페이지다.
+     * 정규화할 수 없는 페이지 주소는 비교에서 뺀다(기사 링크는 이미 정규화됐으므로 그 주소와 같을 수 없다).
+     */
+    private boolean pointsToListPage(String canonicalUrl, List<String> pageUrls) {
+        for (String pageUrl : pageUrls) {
+            try {
+                if (canonicalUrl.equals(urlNormalizer.normalize(pageUrl))) {
+                    return true;
+                }
+            } catch (InvalidUrlException e) {
+                // 비교할 수 없는 주소라 넘어간다
+            }
+        }
+        return false;
     }
 
     /**

@@ -16,7 +16,7 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 | 2026-12-04 | 조회 API(목록·검색), 소스 관리 API, HTML Adapter, robots.txt / 프론트엔드 시작 (목록, 소스 관리, 등록·수정 폼, 선택자 설정, 검색) |
 | 2026-12-07 | 수집기 외부 요청 주소 제한 (SSRF 방어), HTML 선택자 미리보기 API, HTML 상대 링크를 리다이렉트 뒤 주소 기준으로, 리다이렉트된 주소의 robots.txt 확인, 수집 실패 메시지 정리, 이중 이스케이프 피드 정리, CI 도입, 소스 라벨 API, 입력의 제어 문자 거부 |
 | 2026-12-08 | DNS rebinding 실제 확인 (문서), 배포 방식·인증 결정(#28), 배포 패키징, API 인증, 운영 로그, 메모리 한도·DB 백업, CI 이미지 검사, 의존성·기반 이미지 업데이트 / 로그인 화면, CI 서식·린트 검사, 선택자 미리보기 화면 |
-| 2026-12-09 | 프론트엔드: 소스 라벨 (입력, 소스 카드, 기사 목록 라벨 필터), 실제 브라우저 테스트(Playwright: 로그인, 기사 목록, 소스 폼, 라벨 입력, 선택자 미리보기), 화면 이동 시 탭 제목·포커스, 새 기사 알림 |
+| 2026-12-09 | HTML 소스의 빈 링크·`#` 링크를 기사에서 빼기 / 프론트엔드: 소스 라벨 (입력, 소스 카드, 기사 목록 라벨 필터), 실제 브라우저 테스트(Playwright: 로그인, 기사 목록, 소스 폼, 라벨 입력, 선택자 미리보기), 화면 이동 시 탭 제목·포커스, 새 기사 알림 |
 
 ## 백엔드
 
@@ -51,6 +51,7 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 | #65 | API 인증: 혼자 쓰는 세션 로그인 (#61) | 계정은 설정(bcrypt 해시, 기본값 없음), JSON 로그인 컨트롤러 + 메모리 세션 7일, 쿠키 CSRF(`spa()`), IP당 15분 5번 실패 제한(시도 전에 셈, 가득 차면 fail-open). `Secure`는 https 요청에서만 붙여 로컬 http 개발도 로그인 |
 | #67 | 운영 로그: 로그인 기록과 로그 크기 제한 (#66) | 로그인 성공·실패는 주소만(입력값은 남기지 않음), 차단은 곳마다 창에 한 번. compose 모든 서비스에 json-file 10MB × 3 |
 | #69 | 첫 배포 준비: 메모리 한도와 DB 백업 (#68) | 앱에만 `mem_limit` 768MB, 힙은 한도의 50%(힙 밖이 약 240MB로 고정이라 75%는 작은 한도에서 OOM kill). 백업은 같은 postgres 이미지의 `pg_dump`를 하루 한 번 서버 디렉터리에 7개, 복원은 `pg_restore --clean --if-exists`(빈 볼륨에서도 확인) |
+| (이 PR) | HTML 소스의 빈 링크·`#` 링크를 기사에서 빼기 (#83) | 걸러 내기는 Normalizer에서(기사 하나 실패 경로라 미리보기 `skipped`·수집 WARN이 그대로). 목록 페이지 주소는 Adapter가 `RawArticle.pageUrls`로 넘기고(받은 주소 + base 주소), 정규화한 URL끼리 비교 |
 
 ## 프론트엔드
 
@@ -131,6 +132,7 @@ News-Aggregator에서 지금까지 한 작업과 그 과정에서 배운 점을 
 - RestClient는 인터셉터가 던진 `IOException`만 `ResourceAccessException`으로 감싸고 그 밖의 예외는 그대로 던진다 (Spring 7.1 `DefaultRestClient`). 인터셉터에서 던진 `RobotsDisallowedException`이 Fetcher의 `catch (RestClientException)`에 걸리지 않고 받는 쪽까지 그대로 간다 (#46)
 - **"JVM DNS 캐시가 막아 줄 것"은 캐시가 살아 있는 동안만 맞다.** 검사(`InetAddress.getAllByName`)와 JDK HttpClient는 같은 캐시를 쓰지만 각자 DNS를 푼다. 캐시를 끄면 첫 요청에서 바로 우회되고, 1초 캐시로 계속 요청하면 만료 10번 중 2~3번 우회됐다(틈 약 0.1ms). "아마 안전"이라고 적어 둔 판단은 가짜 해석기(`InetAddressResolverProvider` SPI)로 직접 재 보고 바로잡음. 캐시 설정은 JVM이 처음 한 번만 읽으므로 설정마다 JVM을 새로 띄워야 한다 (#28 댓글)
 - **Java `URI`는 한글 호스트를 예외 없이 받아들이고 `getHost()`만 `null`을 돌려준다** (호스트 대신 registry authority로 해석). "호스트가 없다"로 판단해 한글 도메인이 400이 됐다 → 호스트만 `IDN.toASCII`로 바꾼 뒤 판단·저장 (#35)
+- **jsoup `absUrl`은 브라우저처럼 빈 `href`와 `#`만 있는 `href`를 페이지 자신(`<base href>`가 있으면 그 주소)으로 푼다.** 빈 결과가 아니라 그럴듯한 URL이 나오므로 "링크 없음"으로 걸러지지 않고, URL 정규화가 fragment를 지우면 그런 기사가 모두 목록 페이지 하나로 합쳐진다. 가짜 페이지 테스트는 진짜 링크만 넣어 놓쳤고, 미리보기 화면을 실제 사이트 모양으로 써 보다가 드러났다 (#83)
 
 ### Spring / API
 - **HTTP 422의 이름은 RFC 9110에서 "Unprocessable Content"로 바뀌었다** (예전 RFC 4918은 "Unprocessable Entity"). Spring 7은 `HttpStatus.UNPROCESSABLE_CONTENT`를 쓴다 (#40)

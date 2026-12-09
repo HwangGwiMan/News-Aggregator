@@ -119,6 +119,34 @@ class HtmlPreviewIntegrationTest {
     }
 
     @Test
+    void linksToListPageItselfAreSkippedAgainstReceivedUrl() {
+        // 자바스크립트로 여는 링크(href="#" onclick=...)를 쓰는 사이트. 리다이렉트된 뒤의 주소가 "페이지 자신"이다.
+        server.respond("/self-links", 200, "text/html; charset=UTF-8", """
+                <ul>
+                  <li><a href="">빈 링크</a></li>
+                  <li><a href="#" onclick="open(1)">샵 링크</a></li>
+                  <li><a href="#top">위로</a></li>
+                  <li><a href="?page=2">다음 쪽</a></li>
+                  <li><a href="/news/9">진짜 기사</a></li>
+                </ul>
+                """.getBytes(StandardCharsets.UTF_8));
+        server.handle("/old/self", exchange -> {
+            exchange.getResponseHeaders().set("Location", server.url("/self-links?x=1"));
+            TestHttpServer.send(exchange, 301, null, new byte[0]);
+        });
+
+        MvcTestResult result = preview(server.url("/old/self").replace("127.0.0.1", "localhost"),
+                "{\"itemSelector\": \"li\"}");
+
+        assertThat(result).hasStatus(HttpStatus.OK);
+        assertThat(result).bodyJson().extractingPath("$.skipped[*].position").asArray().containsExactly(1, 2, 3);
+        assertThat(result).bodyJson().extractingPath("$.skipped[*].reason").asArray()
+                .containsOnly("링크가 목록 페이지 자신을 가리킴");
+        assertThat(result).bodyJson().extractingPath("$.articles[*].url").asArray().containsExactly(
+                server.url("/self-links?page=2"), server.url("/news/9"));
+    }
+
+    @Test
     void returnsOnlyFirstSamplesButCountsAll() {
         StringBuilder page = new StringBuilder("<ul>");
         for (int i = 1; i <= 25; i++) {

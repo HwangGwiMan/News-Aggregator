@@ -12,6 +12,7 @@ import java.nio.charset.Charset;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.stream.Stream;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
@@ -74,9 +75,10 @@ public class HtmlAdapter implements SourceAdapter {
                     + "). 선택자가 맞는지, 사이트 구조가 바뀌었는지 확인하세요");
         }
         ZoneId zone = selectors.zone();
+        List<String> pageUrls = pageUrls(baseUrl, document);
         List<RawArticle> articles = items.stream()
                 .limit(MAX_ITEMS)
-                .map(item -> toRawArticle(item, selectors, zone))
+                .map(item -> toRawArticle(item, selectors, zone, pageUrls))
                 .toList();
         return new HtmlExtraction(items.size(), articles);
     }
@@ -108,7 +110,21 @@ public class HtmlAdapter implements SourceAdapter {
         }
     }
 
-    private RawArticle toRawArticle(Element item, HtmlSelectors selectors, ZoneId zone) {
+    /**
+     * 기사 링크가 가리키면 안 되는 페이지 자신의 주소: 본문을 받은 주소와, 문서에 base href가 있으면 그 주소.
+     * jsoup은 브라우저처럼 빈 href와 "#"만 있는 href를 base 주소(base href가 없으면 받은 주소)로 푼다.
+     * 자바스크립트로 여는 링크(href="#" onclick=...)를 쓰는 사이트에서는 그런 기사가 모두 목록 페이지 주소 하나로 합쳐지므로,
+     * Normalizer가 이 주소들과 같은 링크는 기사가 아닌 것으로 건너뛴다.
+     */
+    private static List<String> pageUrls(String baseUrl, Document document) {
+        // base href가 있으면 jsoup이 문서의 baseUri를 그 절대 주소로 바꾼다. 없으면 받은 주소 그대로다.
+        return Stream.of(baseUrl, document.baseUri())
+                .filter(url -> url != null && !url.isBlank())
+                .distinct()
+                .toList();
+    }
+
+    private RawArticle toRawArticle(Element item, HtmlSelectors selectors, ZoneId zone, List<String> pageUrls) {
         // select/selectFirst는 요소 자신도 검사한다. 그래서 기사 요소가 곧 a 태그인 페이지도 기본값으로 된다.
         Element link = item.selectFirst(selectors.linkSelector() != null ? selectors.linkSelector() : "a[href]");
         Element title = selectors.titleSelector() != null ? item.selectFirst(selectors.titleSelector()) : link;
@@ -121,7 +137,8 @@ public class HtmlAdapter implements SourceAdapter {
                 url(link),
                 innerHtml(summary),
                 null,
-                publishedAt(published, zone));
+                publishedAt(published, zone),
+                pageUrls);
     }
 
     /** 절대 URL로 바꾼 href. 링크가 없거나 바꿀 수 없으면 null → Normalizer가 그 기사만 건너뛴다. */
