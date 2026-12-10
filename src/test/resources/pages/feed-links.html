@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<!-- 테스트용 가짜 사이트 첫 페이지: 피드를 <link rel="alternate">로 알려 준다 (실제 사이트를 복사하지 않음) -->
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <title>가짜 뉴스 사이트</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="alternate" type="application/rss+xml" title="  전체
+      기사 " href="/rss/all.xml">
+  <link rel="Alternate" type="application/atom+xml; charset=UTF-8" title="경제 &amp; 산업" href="atom/economy.xml">
+  <!-- 같은 피드를 다시 알려 줌: 하나로 합친다 -->
+  <link rel="alternate" type="application/rss+xml" title="전체 기사(중복)" href="https://news.example.com/rss/all.xml">
+  <!-- rel이 alternate가 아니거나, 피드가 아닌 형식은 고르지 않는다 -->
+  <link rel="canonical" type="application/rss+xml" href="/rss/canonical.xml">
+  <link rel="alternate" hreflang="en" type="text/html" href="/en/">
+  <link rel="alternate" type="application/json" href="/feed.json">
+  <!-- http/https가 아닌 주소는 뺀다 -->
+  <link rel="alternate" type="application/rss+xml" href="javascript:alert(1)">
+  <link rel="alternate feed" type="application/rss+xml" href="//cdn.example.org/sports.xml">
+  <link rel="alternate" type="application/rss+xml" title="" href="/rss/untitled.xml">
+</head>
+<body>
+  <a href="/rss/body-link.xml">본문 속 RSS 링크는 &lt;link&gt;가 아니라 고르지 않음</a>
+</body>
+</html>

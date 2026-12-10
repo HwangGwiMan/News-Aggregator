@@ -1,10 +1,13 @@
 package io.github.hwanggwiman.newsaggregator.controller;
 
+import io.github.hwanggwiman.newsaggregator.dto.FeedDiscoveryRequest;
+import io.github.hwanggwiman.newsaggregator.dto.FeedDiscoveryResponse;
 import io.github.hwanggwiman.newsaggregator.dto.HtmlPreviewRequest;
 import io.github.hwanggwiman.newsaggregator.dto.HtmlPreviewResponse;
 import io.github.hwanggwiman.newsaggregator.dto.SourceCreateRequest;
 import io.github.hwanggwiman.newsaggregator.dto.SourceResponse;
 import io.github.hwanggwiman.newsaggregator.dto.SourceUpdateRequest;
+import io.github.hwanggwiman.newsaggregator.service.collector.FeedDiscoveryService;
 import io.github.hwanggwiman.newsaggregator.service.collector.HtmlPreviewService;
 import io.github.hwanggwiman.newsaggregator.service.source.SourceService;
 import jakarta.validation.Valid;
@@ -30,10 +33,13 @@ public class SourceController {
 
     private final SourceService sourceService;
     private final HtmlPreviewService htmlPreviewService;
+    private final FeedDiscoveryService feedDiscoveryService;
 
-    public SourceController(SourceService sourceService, HtmlPreviewService htmlPreviewService) {
+    public SourceController(SourceService sourceService, HtmlPreviewService htmlPreviewService,
+            FeedDiscoveryService feedDiscoveryService) {
         this.sourceService = sourceService;
         this.htmlPreviewService = htmlPreviewService;
+        this.feedDiscoveryService = feedDiscoveryService;
     }
 
     /** 201 Created + Location 헤더(새 소스의 주소): REST에서 "새로 만들었다"를 알리는 표준 방식. */
@@ -73,5 +79,14 @@ public class SourceController {
     @PostMapping("/html-preview")
     public HtmlPreviewResponse htmlPreview(@Valid @RequestBody HtmlPreviewRequest request) {
         return htmlPreviewService.preview(request);
+    }
+
+    /**
+     * 사이트 주소로 RSS·Atom 피드 찾기: 미리보기처럼 만들지 않고 결과만 돌려주므로 200.
+     * 요청 안에서 상대 사이트를 기다린다(robots.txt 확인 포함 두 번까지). 후보가 없어도 200 + 빈 목록.
+     */
+    @PostMapping("/feed-discovery")
+    public FeedDiscoveryResponse feedDiscovery(@Valid @RequestBody FeedDiscoveryRequest request) {
+        return feedDiscoveryService.discover(request);
     }
 }

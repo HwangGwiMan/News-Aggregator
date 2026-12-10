@@ -108,13 +108,14 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     /*
      * 수집 단계의 실패(소스 실패와 같은 예외). Dispatcher는 이 예외를 안에서 잡아 last_error에 남기므로,
-     * 컨트롤러까지 올라오는 것은 요청 안에서 수집 단계를 실행하는 미리보기(HtmlPreviewService)뿐이다.
+     * 컨트롤러까지 올라오는 것은 요청 안에서 수집 단계를 실행하는 선택자 미리보기(HtmlPreviewService)와
+     * 피드 찾기(FeedDiscoveryService)뿐이다.
      *
-     * 422: 요청 형식은 맞지만 이 설정으로는 수집할 수 없음 → 사용자가 URL이나 선택자를 고쳐야 한다
+     * 422: 요청 형식은 맞지만 이 설정·주소로는 처리할 수 없음 → 사용자가 URL이나 선택자를 고쳐야 한다
      * 502: 상대 사이트에서 받지 못함 → 설정 문제가 아닐 수 있고, 나중에 다시 해 볼 수 있다
      */
 
-    /** 선택자에 맞는 요소가 없음, HTML을 읽을 수 없음. */
+    /** 선택자에 맞는 요소가 없음, HTML을 읽을 수 없음, (피드 찾기) 피드도 HTML도 아님. */
     @ExceptionHandler(AdapterException.class)
     public ProblemDetail handleAdapterFailure(AdapterException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_CONTENT, e.getMessage());

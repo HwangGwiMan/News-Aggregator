@@ -4,6 +4,7 @@ import io.github.hwanggwiman.newsaggregator.domain.Source;
 import io.github.hwanggwiman.newsaggregator.dto.LabelResponse;
 import jakarta.persistence.LockModeType;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.EntityGraph;
@@ -56,6 +57,11 @@ public interface SourceRepository extends JpaRepository<Source, Long> {
     /** 이 라벨이 붙은 소스의 id (꺼진 소스 포함: 이미 모은 기사는 소스를 꺼도 목록에 남으므로). */
     @Query("select s.id from Source s join s.labels l where l = :label")
     List<Long> findIdsByLabel(@Param("label") String label);
+
+    /** 이 URL들로 등록된 소스의 (id, url). 피드 찾기가 후보마다 "이미 등록됨"을 한 번의 쿼리로 알아낸다. */
+    @Query("select new io.github.hwanggwiman.newsaggregator.repository.SourceIdAndUrl(s.id, s.url) "
+            + "from Source s where s.url in :urls")
+    List<SourceIdAndUrl> findIdAndUrlByUrlIn(@Param("urls") Collection<String> urls);
 
     boolean existsByUrl(String url);
 
