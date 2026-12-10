@@ -18,3 +18,12 @@ export function parsePositiveInt(
   // 자바스크립트 숫자로 정확히 표현할 수 없을 만큼 크면 다른 id로 바뀌어 버리므로 거부한다.
   return Number.isSafeInteger(number) ? number : null
 }
+
+/**
+ * 주소의 켜고 끄는 조건(예: ?bookmarked=true)을 읽는다. 정확히 "true"일 때만 켜짐.
+ * 서버는 "yes", "1" 같은 표기도 받지만 화면이 만드는 주소는 "true"뿐이라, 그 밖의 값은 "없음"으로 보고 주소에서 지운다.
+ */
+export function parseFlag(value: LocationQueryValue | LocationQueryValue[] | undefined): boolean {
+  const first = Array.isArray(value) ? value[0] : value
+  return first === 'true'
+}

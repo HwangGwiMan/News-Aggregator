@@ -88,6 +88,18 @@ describe('readLabelQuery', () => {
 })
 
 describe('emptyItemsMessage', () => {
+  it('즐겨찾기만 보는 중이면 그것도 알린다', () => {
+    expect(
+      emptyItemsMessage({ search: null, label: null, sourceSelected: false, bookmarked: true }),
+    ).toBe('즐겨찾기한 기사가 없습니다.')
+    expect(
+      emptyItemsMessage({ search: null, label: 'AI', sourceSelected: true, bookmarked: true }),
+    ).toBe("'AI' 라벨·선택한 소스에 즐겨찾기한 기사가 없습니다.")
+    expect(
+      emptyItemsMessage({ search: '경제', label: null, sourceSelected: true, bookmarked: true }),
+    ).toBe("즐겨찾기한 기사 중 선택한 소스에서 '경제'에 맞는 기사가 없습니다.")
+  })
+
   it('조건이 없거나 소스만 골랐으면 기본 문구(undefined)', () => {
     expect(emptyItemsMessage({ search: null, label: null, sourceSelected: false })).toBeUndefined()
     expect(emptyItemsMessage({ search: null, label: null, sourceSelected: true })).toBeUndefined()

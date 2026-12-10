@@ -9,6 +9,15 @@ describe('documentTitle', () => {
 })
 
 describe('itemsTitle', () => {
+  it('즐겨찾기만 보는 중이면 "즐겨찾기"를 넣는다 (값이 "true"일 때만)', () => {
+    expect(itemsTitle({ bookmarked: 'true' })).toBe('즐겨찾기 · 기사')
+    expect(itemsTitle({ q: '경제', label: 'AI', bookmarked: 'true' })).toBe(
+      "'경제' 검색 · 'AI' 라벨 · 즐겨찾기 · 기사",
+    )
+    expect(itemsTitle({ bookmarked: 'false' })).toBe('기사')
+    expect(itemsTitle({ bookmarked: '1' })).toBe('기사')
+  })
+
   it('조건이 없으면 "기사"', () => {
     expect(itemsTitle({})).toBe('기사')
     expect(itemsTitle({ q: '   ', label: '' })).toBe('기사')

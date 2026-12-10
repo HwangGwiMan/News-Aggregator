@@ -1,5 +1,6 @@
 import type { LocationQuery } from 'vue-router'
 import { normalizeLabel } from './labels'
+import { parseFlag } from './query'
 import { normalizeSearchQuery, queryText } from './searchQuery'
 
 /** 탭 제목 뒤에 붙는 앱 이름 (index.html의 <title>과 같음) */
@@ -16,8 +17,8 @@ export function documentTitle(title: string | undefined): string {
 }
 
 /**
- * 기사 목록의 화면 제목. 주소의 검색어·라벨을 넣어 탭과 방문 기록에서 구분되게 한다.
- * 예: "기사", "'경제' 검색 · 기사", "'경제' 검색 · 'AI' 라벨 · 기사"
+ * 기사 목록의 화면 제목. 주소의 검색어·라벨·즐겨찾기를 넣어 탭과 방문 기록에서 구분되게 한다.
+ * 예: "기사", "'경제' 검색 · 기사", "'경제' 검색 · 'AI' 라벨 · 즐겨찾기 · 기사"
  *
  * 값은 주소에서 읽으므로 받기 전과 후가 같다(소스 이름처럼 API로 받아야 아는 값은 넣지 않는다).
  * 서버가 거절할 값(한도를 넘은 검색어 등)도 화면에 그대로 남아 있으므로 제목에 넣는다.
@@ -28,6 +29,7 @@ export function itemsTitle(query: LocationQuery): string {
   return [
     search === null ? null : `${quote(search)} 검색`,
     label === '' ? null : `${quote(label)} 라벨`,
+    parseFlag(query.bookmarked) ? '즐겨찾기' : null,
     '기사',
   ]
     .filter((part) => part !== null)

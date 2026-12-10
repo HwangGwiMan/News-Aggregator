@@ -254,4 +254,34 @@ describe('useItems', () => {
     expect(state.items.value.map((i) => i.id)).toEqual([6, 5])
     expect(state.loaded.value).toBe(true)
   })
+
+  it('즐겨찾기만 보는 조건을 보내고, 바뀌면 다시 요청한다. 빠짐과 false는 같은 조건이다', async () => {
+    const { filter, requests } = setup()
+    await respond(requests[0], jsonResponse(page([5], null)))
+
+    filter.value = { sourceId: null, q: null, bookmarked: false }
+    await nextTick()
+    expect(requests).toHaveLength(1)
+
+    filter.value = { sourceId: null, q: null, bookmarked: true }
+    await nextTick()
+    expect(queryOf(requests[1]!.url)).toEqual({ bookmarked: 'true', size: '2' })
+
+    filter.value = { sourceId: null, q: null }
+    await nextTick()
+    expect(queryOf(requests[2]!.url)).toEqual({ size: '2' })
+  })
+
+  it('setBookmarked는 목록의 그 기사 값만 바꾼다 (없는 id는 무시)', async () => {
+    const { state, requests } = setup()
+    await respond(requests[0], jsonResponse(page([5, 4], null)))
+
+    state.setBookmarked(4, true)
+    state.setBookmarked(99, true)
+
+    expect(state.items.value.map((i) => [i.id, i.bookmarked])).toEqual([
+      [5, false],
+      [4, true],
+    ])
+  })
 })

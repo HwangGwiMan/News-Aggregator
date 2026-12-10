@@ -74,12 +74,18 @@ export function emptyItemsMessage(conditions: {
   search: string | null
   label: string | null
   sourceSelected: boolean
+  /** "즐겨찾기만" 보는 중 (#94) */
+  bookmarked?: boolean
 }): string | undefined {
-  const { search, label, sourceSelected } = conditions
+  const { search, label, sourceSelected, bookmarked = false } = conditions
   const where = [label ? `'${label}' 라벨` : null, sourceSelected ? '선택한 소스' : null]
     .filter(Boolean)
     .join('·')
-  if (search) return `${where ? `${where}에서 ` : ''}'${search}'에 맞는 기사가 없습니다.`
+  if (search) {
+    const among = bookmarked ? '즐겨찾기한 기사 중 ' : ''
+    return `${among}${where ? `${where}에서 ` : ''}'${search}'에 맞는 기사가 없습니다.`
+  }
+  if (bookmarked) return `${where ? `${where}에 ` : ''}즐겨찾기한 기사가 없습니다.`
   if (label) {
     return sourceSelected
       ? `선택한 소스에서 '${label}' 라벨로 찾은 기사가 없습니다.`

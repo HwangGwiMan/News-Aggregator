@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter, type LocationQuery } from 'vue-router'
+import { useBookmarks } from '@/composables/useBookmarks'
 import { useItems, type ItemFilter } from '@/composables/useItems'
 import { useLabels } from '@/composables/useLabels'
 import { useNewItemsCheck } from '@/composables/useNewItemsCheck'
 import { useSources } from '@/composables/useSources'
 import { emptyItemsMessage, readLabelQuery } from '@/utils/labels'
-import { parsePositiveInt } from '@/utils/query'
+import { parseFlag, parsePositiveInt } from '@/utils/query'
 import { normalizeSearchQuery, queryText, searchQueryError, searchWords } from '@/utils/searchQuery'
+import BookmarkFilter from '@/components/BookmarkFilter.vue'
 import ItemList from '@/components/ItemList.vue'
 import LabelFilter from '@/components/LabelFilter.vue'
 import SearchBox from '@/components/SearchBox.vue'
@@ -17,7 +19,7 @@ const route = useRoute()
 const router = useRouter()
 
 /**
- * 목록 조건(선택한 소스 ?sourceId=, 검색어 ?q=, 라벨 ?label=)은 주소가 기준이다. 새로 고치거나 링크를 공유해도 같은 목록이 보이고,
+ * 목록 조건(선택한 소스 ?sourceId=, 검색어 ?q=, 라벨 ?label=, 즐겨찾기만 ?bookmarked=true)은 주소가 기준이다. 새로 고치거나 링크를 공유해도 같은 목록이 보이고,
  * 바꿀 때마다 주소가 바뀌므로(push) 브라우저 뒤로 가기로 이전 조건으로 돌아갈 수 있다.
  * 다른 쿼리 값은 건드리지 않고 그대로 둔다.
  */
@@ -50,12 +52,19 @@ const label = computed<string | null>({
   set: (value) => pushQuery({ label: value ?? undefined }),
 })
 
+/** "즐겨찾기만" (?bookmarked=true). 끄면 주소에서 지운다 */
+const bookmarked = computed<boolean>({
+  get: () => parseFlag(route.query.bookmarked),
+  set: (on) => pushQuery({ bookmarked: on ? 'true' : undefined }),
+})
+
 /**
  * 주소를 정리한다. 뒤로 가기 기록은 남기지 않는다(replace).
  * - 잘못된 sourceId(?sourceId=abc)는 "전체"로 보고 지운다
  * - 검색어는 정리한 모양으로 바꾼다(?q=경제%20%20금리 → 경제 금리, 공백뿐이면 지움).
  *   한도를 넘은 검색어는 사용자가 고칠 수 있게 그대로 둔다
  * - 라벨도 서버와 같이 정리한다(?label=%20AI%20 → AI, 공백뿐이면 지움). 쓸 수 없는 라벨은 그대로 둔다
+ * - 즐겨찾기는 "true"만 켜짐이고 그 밖의 값(?bookmarked=false, abc)은 지운다
  * 한 번에 고친다: 따로 replace하면 둘 다 같은 옛 주소에서 시작해 한쪽 수정이 덮인다.
  */
 function cleanQuery(query: LocationQuery): LocationQuery | null {
@@ -82,6 +91,10 @@ function cleanQuery(query: LocationQuery): LocationQuery | null {
       changed = true
     }
   }
+  if (query.bookmarked !== undefined && !parseFlag(query.bookmarked)) {
+    delete cleaned.bookmarked
+    changed = true
+  }
   return changed ? cleaned : null
 }
 
@@ -97,11 +110,24 @@ watch(
 const filter = computed<ItemFilter | null>(() =>
   searchInvalid.value || labelInvalid.value
     ? null
-    : { sourceId: sourceId.value, q: search.value, label: label.value },
+    : {
+        sourceId: sourceId.value,
+        q: search.value,
+        label: label.value,
+        bookmarked: bookmarked.value,
+      },
 )
-const { items, loading, error, loaded, hasMore, loadMore, retry, reload } = useItems(filter)
-// 열어 둔 동안 새 기사가 들어왔는지 확인한다. 목록은 저절로 바꾸지 않는다(읽던 위치가 밀리지 않게)
-const { hasNew } = useNewItemsCheck(filter, items, loaded)
+const { items, loading, error, loaded, hasMore, loadMore, retry, reload, setBookmarked } =
+  useItems(filter)
+// 별 버튼: 누르면 바로 바뀌고, 서버가 받아들이면 목록의 기사 값도 고친다
+const bookmarks = useBookmarks(setBookmarked)
+/**
+ * 열어 둔 동안 새 기사가 들어왔는지 확인한다. 목록은 저절로 바꾸지 않는다(읽던 위치가 밀리지 않게).
+ * "즐겨찾기만"에서는 확인하지 않는다: 그 목록에 새로 들어오는 기사는 내가 별을 누른 기사뿐이고,
+ * 확인하면 오래된 기사에 별을 눌렀을 때 엉뚱하게 알림이 뜰 수 있다
+ */
+const newItemsFilter = computed(() => (filter.value?.bookmarked ? null : filter.value))
+const { hasNew } = useNewItemsCheck(newItemsFilter, items, loaded)
 const heading = ref<HTMLElement>()
 
 /**
@@ -132,6 +158,7 @@ const emptyMessage = computed(() =>
     search: search.value,
     label: label.value,
     sourceSelected: sourceId.value !== null,
+    bookmarked: bookmarked.value,
   }),
 )
 </script>
@@ -148,6 +175,7 @@ const emptyMessage = computed(() =>
       :unavailable="labelsError !== null"
       :invalid="labelInvalid"
     />
+    <BookmarkFilter v-model="bookmarked" />
   </div>
   <!-- 검색 중임을 알리는 영역. 화면 낭독기가 바뀐 검색어를 읽도록 영역은 늘 두고 내용만 바꾼다. -->
   <div class="search-status" :class="{ active: search }">
@@ -174,8 +202,11 @@ const emptyMessage = computed(() =>
     :highlight="words"
     :empty-message="emptyMessage"
     :labels-by-source="labelsBySource"
+    :is-bookmarked="bookmarks.isBookmarked"
+    :bookmark-errors="bookmarks.errors"
     @load-more="loadMore"
     @retry="retry"
+    @toggle-bookmark="bookmarks.toggle"
   />
 </template>
 

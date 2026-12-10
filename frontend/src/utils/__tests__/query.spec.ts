@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parsePositiveInt } from '../query'
+import { parseFlag, parsePositiveInt } from '../query'
 
 describe('parsePositiveInt', () => {
   it('양의 정수 문자열은 숫자로 읽는다', () => {
@@ -29,5 +29,18 @@ describe('parsePositiveInt', () => {
     '9007199254740993',
   ])('양의 정수가 아니면 null: %s', (value) => {
     expect(parsePositiveInt(value)).toBeNull()
+  })
+})
+
+describe('parseFlag', () => {
+  it('"true"일 때만 켜짐이다 (화면이 만드는 주소의 모양)', () => {
+    expect(parseFlag('true')).toBe(true)
+    expect(parseFlag(['true', 'false'])).toBe(true)
+  })
+
+  it('없거나 다른 표기는 꺼짐이다', () => {
+    for (const value of [undefined, null, '', 'false', 'TRUE', '1', 'yes', ['false', 'true']]) {
+      expect(parseFlag(value)).toBe(false)
+    }
   })
 })

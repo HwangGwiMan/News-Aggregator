@@ -38,6 +38,7 @@ export function item(id: number, overrides: Partial<ItemResponse> = {}): ItemRes
     collectedAt: '2026-12-04T01:05:00Z',
     displayAt: '2026-12-04T01:00:00Z',
     source: { id: 1, name: '뉴스' },
+    bookmarked: false,
     ...overrides,
   }
 }

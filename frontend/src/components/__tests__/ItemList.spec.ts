@@ -98,4 +98,18 @@ describe('ItemList', () => {
     expect(wrapper.text()).toContain('서버에 연결할 수 없습니다.')
     expect(wrapper.find('button.more').exists()).toBe(false)
   })
+
+  it('별 버튼에 보일 값과 오류를 기사마다 넘기고, 누르면 그 기사로 toggleBookmark를 알린다', async () => {
+    const wrapper = mountList({
+      items: [item(2), item(1)],
+      isBookmarked: (i) => i.id === 1,
+      bookmarkErrors: new Map([[2, '바꾸지 못했습니다.']]),
+    })
+    const cards = wrapper.findAllComponents(ItemCard)
+    expect(cards.map((c) => c.props('bookmarked'))).toEqual([false, true])
+    expect(cards.map((c) => c.props('bookmarkError'))).toEqual(['바꾸지 못했습니다.', null])
+
+    await cards[1]!.get('button.bookmark').trigger('click')
+    expect(wrapper.emitted('toggleBookmark')).toEqual([[item(1)]])
+  })
 })

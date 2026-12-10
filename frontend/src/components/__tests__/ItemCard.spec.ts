@@ -120,4 +120,43 @@ describe('ItemCard', () => {
         .exists(),
     ).toBe(false)
   })
+
+  describe('즐겨찾기', () => {
+    const star = (wrapper: ReturnType<typeof mount>) => wrapper.get('button.bookmark')
+
+    it('토글 버튼 이름에 기사 제목을 넣고, 눌린 상태를 aria-pressed와 별 모양으로 보여 준다', () => {
+      const off = mount(ItemCard, { props: { item: item(1, { title: '경제 기사' }) } })
+      expect(star(off).attributes('aria-label')).toBe('경제 기사 즐겨찾기')
+      expect(star(off).attributes('aria-pressed')).toBe('false')
+      expect(star(off).text()).toBe('☆')
+      expect(star(off).attributes('type')).toBe('button')
+
+      const on = mount(ItemCard, { props: { item: item(1, { bookmarked: true }) } })
+      expect(star(on).attributes('aria-pressed')).toBe('true')
+      expect(star(on).text()).toBe('★')
+      expect(star(on).attributes('title')).toBe('즐겨찾기에서 빼기')
+    })
+
+    it('보일 값(bookmarked)을 주면 기사의 값보다 그것을 쓴다 (응답 전에 바로 바뀜)', () => {
+      const wrapper = mount(ItemCard, {
+        props: { item: item(1, { bookmarked: true }), bookmarked: false },
+      })
+      expect(star(wrapper).attributes('aria-pressed')).toBe('false')
+    })
+
+    it('누르면 toggleBookmark를 알리고, 오류가 있으면 role="alert"로 보여 준다', async () => {
+      const wrapper = mount(ItemCard, {
+        props: { item: item(1), bookmarkError: '즐겨찾기를 바꾸지 못했습니다.' },
+      })
+      await star(wrapper).trigger('click')
+
+      expect(wrapper.emitted('toggleBookmark')).toEqual([[]])
+      expect(wrapper.get('[role="alert"]').text()).toBe('즐겨찾기를 바꾸지 못했습니다.')
+      expect(
+        mount(ItemCard, { props: { item: item(1) } })
+          .find('[role="alert"]')
+          .exists(),
+      ).toBe(false)
+    })
+  })
 })

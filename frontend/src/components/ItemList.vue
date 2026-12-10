@@ -17,17 +17,24 @@ const props = withDefaults(
     emptyMessage?: string
     /** 소스 id → 그 소스의 라벨. 기사 카드에 소스 이름과 함께 보여 준다 */
     labelsBySource?: ReadonlyMap<number, readonly string[]>
+    /** 별 버튼에 보일 값 (`useBookmarks.isBookmarked`). 없으면 기사의 값 */
+    isBookmarked?: (item: ItemResponse) => boolean
+    /** 즐겨찾기를 바꾸지 못한 기사 (id → 안내) */
+    bookmarkErrors?: ReadonlyMap<number, string>
   }>(),
   {
     highlight: () => [],
     emptyMessage: '아직 수집한 기사가 없습니다.',
     labelsBySource: () => new Map(),
+    isBookmarked: (item: ItemResponse) => item.bookmarked,
+    bookmarkErrors: () => new Map(),
   },
 )
 
 const emit = defineEmits<{
   loadMore: []
   retry: []
+  toggleBookmark: [item: ItemResponse]
 }>()
 
 const errorMessage = computed(() => (props.error ? describeError(props.error) : null))
@@ -42,6 +49,9 @@ const isEmpty = computed(() => props.loaded && props.items.length === 0 && !prop
       :item="item"
       :highlight="highlight"
       :labels="labelsBySource.get(item.source.id)"
+      :bookmarked="isBookmarked(item)"
+      :bookmark-error="bookmarkErrors.get(item.id) ?? null"
+      @toggle-bookmark="emit('toggleBookmark', item)"
     />
 
     <!-- 상태 문구는 화면 낭독기가 바뀔 때마다 읽어 준다(aria-live). -->
