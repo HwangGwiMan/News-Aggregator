@@ -148,18 +148,50 @@ export function getJson<T>(
  * CSRF 토큰(쿠키)을 헤더로 함께 보낸다. 서버는 바꾸는 요청에 이 헤더가 없거나 틀리면 403으로 거절한다.
  * 다른 사이트의 페이지는 우리 쿠키를 읽을 수 없으므로 이 헤더를 만들 수 없다.
  */
-export async function sendJson<T>(
+export function sendJson<T>(
   method: 'POST' | 'PATCH' | 'PUT' | 'DELETE',
   path: string,
   body?: unknown,
   signal?: AbortSignal,
   options: RequestOptions = {},
 ): Promise<T> {
-  const headers: Record<string, string> = { Accept: ACCEPT }
   // 본문이 없는 요청(fetch-now 등)에 Content-Type을 붙이지 않는다. 보낼 것이 없는데 형식을 알릴 이유가 없다.
-  if (body !== undefined) {
-    headers['Content-Type'] = 'application/json'
-  }
+  return body === undefined
+    ? sendWithCsrf<T>(method, path, {}, undefined, signal, options)
+    : sendWithCsrf<T>(
+        method,
+        path,
+        { 'Content-Type': 'application/json' },
+        JSON.stringify(body),
+        signal,
+        options,
+      )
+}
+
+/**
+ * 파일(Blob)을 **바이트 그대로** 본문으로 보내는 요청 (OPML 가져오기). 응답은 JSON. CSRF·오류 처리는 sendJson과 같다.
+ * 문자열로 읽어 보내지 않는다: 인코딩(EUC-KR 등)은 서버가 파일의 XML 선언을 보고 판단한다.
+ * Content-Type은 직접 붙이지 않는다(fetch가 파일의 type을 쓰고, 없으면 붙이지 않음. 서버는 보지 않는다).
+ */
+export function sendBlob<T>(
+  method: 'POST' | 'PUT',
+  path: string,
+  body: Blob,
+  signal?: AbortSignal,
+): Promise<T> {
+  return sendWithCsrf<T>(method, path, {}, body, signal, {})
+}
+
+/** 바꾸는 요청의 공통: CSRF 헤더를 붙이고, 토큰이 바뀐 403이면 한 번 다시 보낸다 */
+async function sendWithCsrf<T>(
+  method: string,
+  path: string,
+  extraHeaders: Record<string, string>,
+  body: BodyInit | undefined,
+  signal: AbortSignal | undefined,
+  options: RequestOptions,
+): Promise<T> {
+  const headers: Record<string, string> = { Accept: ACCEPT, ...extraHeaders }
   const send = (csrfToken: string | null) =>
     request<T>(
       path,
@@ -167,7 +199,7 @@ export async function sendJson<T>(
         method,
         // 토큰이 없으면 헤더 없이 보낸다(서버가 403)
         headers: csrfToken === null ? headers : { ...headers, [CSRF_HEADER]: csrfToken },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body,
         signal,
       },
       options,
@@ -190,8 +222,30 @@ export async function sendJson<T>(
   }
 }
 
+/** 내려받은 파일: 본문과 응답 헤더(파일 이름은 Content-Disposition에 있다) */
+export interface DownloadedFile {
+  blob: Blob
+  headers: Headers
+}
+
+/**
+ * GET으로 파일을 받는다 (OPML 내보내기). 오류 처리는 getJson과 같다: 401이면 로그인 화면으로,
+ * 오류 응답은 ApiError. 링크로 내려받으면 오류 응답(JSON)이 파일로 저장되고 화면은 모른다.
+ */
+export function getBlob(path: string, signal?: AbortSignal): Promise<DownloadedFile> {
+  return request(path, { signal }, {}, async (response) => ({
+    blob: await response.blob(),
+    headers: response.headers,
+  }))
+}
+
 /** API 호출은 모두 이 함수를 거친다: 네트워크 오류·취소·오류 응답을 한 곳에서 처리 */
-async function request<T>(url: string, init: RequestInit, options: RequestOptions): Promise<T> {
+async function request<T>(
+  url: string,
+  init: RequestInit,
+  options: RequestOptions,
+  read: (response: Response) => Promise<T> = (response) => response.json() as Promise<T>,
+): Promise<T> {
   let response: Response
   try {
     response = await fetch(url, init)
@@ -216,7 +270,7 @@ async function request<T>(url: string, init: RequestInit, options: RequestOption
   if (response.status === 204) {
     return undefined as T
   }
-  return (await response.json()) as T
+  return read(response)
 }
 
 /**

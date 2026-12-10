@@ -193,6 +193,32 @@ export interface FeedDiscoveryResponse {
   feeds: DiscoveredFeed[]
 }
 
+/** OPML 가져오기의 후보 하나 (OpmlImportResponse.Feed) */
+export interface OpmlFeed {
+  /** 등록과 같은 모양(공백 제거, 한글 도메인 punycode). 그대로 등록 요청에 쓴다 */
+  url: string
+  /** 파일의 title(없으면 text)을 다듬은 이름. 100자 이하. 없으면 null(화면이 채운다) */
+  name: string | null
+  /** 감싼 폴더·category에서 꺼낸 라벨. 등록 규칙에 맞는 것만, 최대 10개 */
+  labels: string[]
+  /** 같은 URL로 이미 등록된 소스의 id. 없으면 null */
+  registeredSourceId: number | null
+}
+
+/** OPML 가져오기에서 건너뛴 항목 (OpmlImportResponse.Skipped). 피드 주소가 있지만 등록할 수 없는 것 */
+export interface OpmlSkipped {
+  title: string | null
+  /** 파일에 적힌 주소 (앞뒤 공백만 지움). 링크로 만들지 않는다 */
+  xmlUrl: string
+  reason: string
+}
+
+/** OPML 가져오기 결과 (OpmlImportResponse, POST /api/sources/opml-import). 저장하지 않는다. 둘 다 파일 순서 */
+export interface OpmlImportResponse {
+  feeds: OpmlFeed[]
+  skipped: OpmlSkipped[]
+}
+
 /** 라벨 하나와 그 라벨이 붙은 소스 수 (LabelResponse, GET /api/labels). 꺼진 소스도 센다 */
 export interface LabelResponse {
   name: string
