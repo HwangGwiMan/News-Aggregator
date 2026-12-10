@@ -7,6 +7,8 @@ import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchExcep
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.RobotsDisallowedException;
 import io.github.hwanggwiman.newsaggregator.service.source.DuplicateSourceUrlException;
 import io.github.hwanggwiman.newsaggregator.service.source.HtmlSelectorsNotAllowedException;
+import io.github.hwanggwiman.newsaggregator.service.source.InvalidOpmlException;
+import io.github.hwanggwiman.newsaggregator.service.source.OpmlTooLargeException;
 import io.github.hwanggwiman.newsaggregator.service.source.SourceNotFoundException;
 import io.github.hwanggwiman.newsaggregator.service.source.UnsupportedSourceTypeException;
 import java.util.List;
@@ -104,6 +106,17 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(UnsupportedSourceTypeException.class)
     public ProblemDetail handleUnsupportedType(UnsupportedSourceTypeException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
+    }
+
+    /** OPML 가져오기: OPML 파일이 아니거나 피드가 너무 많음. 파일을 고쳐야 하므로 422. */
+    @ExceptionHandler(InvalidOpmlException.class)
+    public ProblemDetail handleInvalidOpml(InvalidOpmlException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_CONTENT, e.getMessage());
+    }
+
+    @ExceptionHandler(OpmlTooLargeException.class)
+    public ProblemDetail handleOpmlTooLarge(OpmlTooLargeException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONTENT_TOO_LARGE, e.getMessage());
     }
 
     /*

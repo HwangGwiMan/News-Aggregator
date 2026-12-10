@@ -16,6 +16,7 @@ import io.github.hwanggwiman.newsaggregator.dto.FeedDiscoveryResponse;
 import io.github.hwanggwiman.newsaggregator.dto.HtmlPreviewRequest;
 import io.github.hwanggwiman.newsaggregator.dto.HtmlPreviewResponse;
 import io.github.hwanggwiman.newsaggregator.dto.HtmlSelectorsDto;
+import io.github.hwanggwiman.newsaggregator.dto.OpmlImportResponse;
 import io.github.hwanggwiman.newsaggregator.dto.SourceCreateRequest;
 import io.github.hwanggwiman.newsaggregator.dto.SourceResponse;
 import io.github.hwanggwiman.newsaggregator.dto.SourceUpdateRequest;
@@ -27,10 +28,15 @@ import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchExcep
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.RobotsDisallowedException;
 import io.github.hwanggwiman.newsaggregator.service.source.DuplicateSourceUrlException;
 import io.github.hwanggwiman.newsaggregator.service.source.HtmlSelectorsNotAllowedException;
+import io.github.hwanggwiman.newsaggregator.service.source.InvalidOpmlException;
+import io.github.hwanggwiman.newsaggregator.service.source.OpmlService;
+import io.github.hwanggwiman.newsaggregator.service.source.OpmlTooLargeException;
 import io.github.hwanggwiman.newsaggregator.service.source.SourceNotFoundException;
 import io.github.hwanggwiman.newsaggregator.service.source.SourceService;
 import io.github.hwanggwiman.newsaggregator.service.source.UnsupportedSourceTypeException;
 import io.github.hwanggwiman.newsaggregator.support.LoggedInMockMvc;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Nested;
@@ -71,6 +77,9 @@ class SourceControllerTest {
 
     @MockitoBean
     FeedDiscoveryService feedDiscoveryService;
+
+    @MockitoBean
+    OpmlService opmlService;
 
     private MvcTestResult post(String uri, String json) {
         return mvc.post().uri(uri).contentType(MediaType.APPLICATION_JSON).content(json).exchange();
@@ -689,6 +698,82 @@ class SourceControllerTest {
                     new FetchException("https://example.com", "HTTP 404"));
 
             assertProblem(post(URI, "{\"url\": \"https://example.com\"}"), HttpStatus.BAD_GATEWAY);
+        }
+    }
+
+    @Nested
+    class Opml {
+
+        private static final String IMPORT_URI = "/api/sources/opml-import";
+
+        private static final byte[] FILE = "<opml><body><outline text=\"한글\" xmlUrl=\"https://a.example.com/rss\"/></body></opml>"
+                .getBytes(StandardCharsets.UTF_8);
+
+        private MvcTestResult importFile(String contentType, byte[] content) {
+            return mvc.post().uri(IMPORT_URI).contentType(contentType).content(content).exchange();
+        }
+
+        @Test
+        void importReturns200WithCandidatesAndPassesFileBytesAsIs() throws Exception {
+            given(opmlService.readCandidates(any())).willAnswer(invocation -> {
+                // 본문을 문자열로 바꾸지 않고 바이트 그대로 넘긴다 (인코딩은 서버가 XML 선언으로 판단)
+                assertThat(invocation.getArgument(0, InputStream.class).readAllBytes()).isEqualTo(FILE);
+                return new OpmlImportResponse(
+                        List.of(new OpmlImportResponse.Feed("https://a.example.com/rss", "한글", List.of("경제"), null),
+                                new OpmlImportResponse.Feed("https://b.example.com/rss", null, List.of(), 3L)),
+                        List.of(new OpmlImportResponse.Skipped("FTP", "ftp://c.example.com/", "http/https 주소가 아님")));
+            });
+
+            MvcTestResult result = importFile("text/x-opml", FILE);
+
+            assertThat(result).hasStatus(HttpStatus.OK);
+            assertThat(result).bodyJson().isStrictlyEqualTo("""
+                    {"feeds": [
+                      {"url": "https://a.example.com/rss", "name": "한글", "labels": ["경제"], "registeredSourceId": null},
+                      {"url": "https://b.example.com/rss", "name": null, "labels": [], "registeredSourceId": 3}],
+                     "skipped": [{"title": "FTP", "xmlUrl": "ftp://c.example.com/", "reason": "http/https 주소가 아님"}]}
+                    """);
+        }
+
+        @Test
+        void importAcceptsAnyContentType() throws Exception {
+            given(opmlService.readCandidates(any())).willReturn(new OpmlImportResponse(List.of(), List.of()));
+
+            for (String type : List.of("application/xml", "text/xml", "application/octet-stream")) {
+                assertThat(importFile(type, FILE)).hasStatus(HttpStatus.OK);
+            }
+        }
+
+        @Test
+        void tooLargeFileIs413() throws Exception {
+            given(opmlService.readCandidates(any())).willThrow(new OpmlTooLargeException(OpmlService.MAX_BYTES));
+
+            MvcTestResult result = importFile("text/x-opml", FILE);
+
+            assertProblem(result, HttpStatus.CONTENT_TOO_LARGE);
+            assertThat(result).bodyJson().extractingPath("$.detail").isEqualTo("OPML 파일이 너무 큽니다 (최대 1MB)");
+        }
+
+        @Test
+        void notOpmlIs422() throws Exception {
+            given(opmlService.readCandidates(any())).willThrow(new InvalidOpmlException("OPML 파일이 아닙니다"));
+
+            assertProblem(importFile("text/x-opml", FILE), HttpStatus.UNPROCESSABLE_CONTENT);
+        }
+
+        @Test
+        void exportIsAttachmentInOpmlType() {
+            byte[] content = "<opml version=\"2.0\"/>".getBytes(StandardCharsets.UTF_8);
+            given(opmlService.export()).willReturn(new OpmlService.OpmlFile("news-aggregator-20261210.opml", content));
+
+            MvcTestResult result = mvc.get().uri("/api/sources/opml").exchange();
+
+            // "opml"이 /{id}로 가지 않는다 (글자 그대로인 경로가 먼저)
+            assertThat(result).hasStatus(HttpStatus.OK)
+                    .hasContentType("text/x-opml;charset=UTF-8")
+                    .hasHeader("Content-Disposition", "attachment; filename=\"news-aggregator-20261210.opml\"");
+            assertThat(result.getResponse().getContentAsByteArray()).isEqualTo(content);
+            verifyNoInteractions(sourceService);
         }
     }
 }

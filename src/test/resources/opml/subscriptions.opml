@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 다른 피드 리더가 내보낸 모양을 흉내 낸 가짜 구독 목록 (실제 목록을 복사하지 않음) -->
+<opml version="1.0">
+  <head>
+    <title>구독 목록</title>
+  </head>
+  <body>
+    <outline text="경제" title="경제">
+      <outline type="rss" text="경제 뉴스" title="경제 뉴스" xmlUrl="https://news.example.com/economy.xml" htmlUrl="https://news.example.com/"/>
+      <outline type="rss" text="같은 피드" title="같은 피드" xmlUrl=" https://blog.example.org/atom.xml "/>
+    </outline>
+    <outline text="기술" title="기술">
+      <outline text="개발" title="개발">
+        <outline type="rss" text="같은 피드 (다른 폴더)" title="같은 피드 (다른 폴더)" xmlUrl="https://blog.example.org/atom.xml"/>
+        <outline type="rss" text="한글 도메인" title="한글 도메인" xmlUrl="https://한글.kr/rss"/>
+      </outline>
+    </outline>
+    <outline type="rss" text="폴더 밖" xmlUrl="http://plain.example.net/feed" category="/뉴스/국내,/공공"/>
+    <outline type="rss" title="" text="텍스트만" xmlUrl="https://text-only.example.com/rss"/>
+    <outline type="rss" xmlUrl="https://no-name.example.com/rss"/>
+    <outline type="rss" text="FTP 피드" xmlUrl="ftp://files.example.com/feed.xml"/>
+    <outline type="rss" text="빈 주소" xmlUrl=""/>
+    <outline text="폴더 이름이 서른 자를 넘어서 라벨로 저장할 수 없는 아주 긴 폴더">
+      <outline type="rss" text="긴 폴더 안" xmlUrl="https://long-folder.example.com/rss"/>
+    </outline>
+    <outline text="빈 폴더"/>
+  </body>
+</opml>
