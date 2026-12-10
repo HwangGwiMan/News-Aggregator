@@ -1,5 +1,7 @@
 import { getJson, sendJson } from './client'
 import type {
+  FeedDiscoveryRequest,
+  FeedDiscoveryResponse,
   HtmlPreviewRequest,
   HtmlPreviewResponse,
   SourceCreateRequest,
@@ -49,4 +51,16 @@ export function previewHtml(
   signal?: AbortSignal,
 ): Promise<HtmlPreviewResponse> {
   return sendJson<HtmlPreviewResponse>('POST', '/api/sources/html-preview', request, signal)
+}
+
+/**
+ * POST /api/sources/feed-discovery (200): 사이트 주소로 RSS·Atom 피드 후보를 찾는다. 저장하지 않는다.
+ * 서버가 요청 안에서 상대 사이트를 읽으므로(robots.txt + 페이지) 수 초 걸릴 수 있다.
+ * 오류는 미리보기와 같은 기준: 400(검증, errors), 422(입력을 고쳐야 함), 502(상대 사이트에서 받지 못함, 본문 있음)
+ */
+export function discoverFeeds(
+  request: FeedDiscoveryRequest,
+  signal?: AbortSignal,
+): Promise<FeedDiscoveryResponse> {
+  return sendJson<FeedDiscoveryResponse>('POST', '/api/sources/feed-discovery', request, signal)
 }

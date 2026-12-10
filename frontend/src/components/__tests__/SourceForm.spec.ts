@@ -258,7 +258,8 @@ describe('SourceForm', () => {
       expect(w.get('[role="alert"]').text()).toBe('입력값을 확인해 주세요.')
       const url = w.get('#source-url')
       expect(url.attributes('aria-invalid')).toBe('true')
-      expect(url.attributes('aria-describedby')).toBe('source-url-error')
+      // 등록(RSS)에서는 피드 찾기 안내도 함께 연결된다
+      expect(url.attributes('aria-describedby')).toBe('source-discovery-hint source-url-error')
       expect(w.get('#source-url-error').text()).toBe('이미 등록된 URL: https://a.example/rss')
       // 폼 순서상 이름이 먼저다.
       expect(document.activeElement).toBe(w.get('#source-name').element)

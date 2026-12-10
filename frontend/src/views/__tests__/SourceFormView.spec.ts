@@ -560,6 +560,227 @@ describe('SourceFormView', () => {
     })
   })
 
+  describe('피드 찾기', () => {
+    const DISCOVERY = '/api/sources/feed-discovery'
+    const findButton = (wrapper: Wrapper) =>
+      wrapper.get('button[aria-describedby="source-discovery-hint"]')
+    const status = (wrapper: Wrapper) => wrapper.get('.feed-discovery .preview-status')
+    const inputValue = (wrapper: Wrapper, id: string) =>
+      (wrapper.get(`#${id}`).element as HTMLInputElement).value
+
+    const found = {
+      finalUrl: 'https://www.a.example/',
+      feeds: [
+        {
+          url: 'https://a.example/rss',
+          title: '에이 뉴스',
+          type: 'RSS',
+          registeredSourceId: null,
+        },
+        { url: 'https://a.example/atom', title: null, type: 'ATOM', registeredSourceId: null },
+        {
+          url: 'https://a.example/old.xml',
+          title: '옛 피드',
+          type: 'RSS',
+          registeredSourceId: 4,
+        },
+      ],
+    }
+
+    it('등록할 때 RSS에서만 보이고, 수정·HTML에서는 보이지 않는다', async () => {
+      stubApi(() => jsonResponse(source(3, '경향')))
+      const { wrapper, router } = await mountApp('/sources/new')
+      expect(wrapper.find('.feed-discovery').exists()).toBe(true)
+
+      await wrapper.get('#source-type').setValue('HTML')
+      expect(wrapper.find('.feed-discovery').exists()).toBe(false)
+      await wrapper.get('#source-type').setValue('RSS')
+      expect(wrapper.find('.feed-discovery').exists()).toBe(true)
+
+      await router.push('/sources/3/edit')
+      await flushPromises()
+      expect(wrapper.find('#source-url').exists()).toBe(true)
+      expect(wrapper.find('.feed-discovery').exists()).toBe(false)
+    })
+
+    it('사이트 주소로 찾고, 후보를 고르면 주소·이름 칸을 채워 그대로 등록한다', async () => {
+      const { fetch, requests } = controllableFetch()
+      vi.stubGlobal('fetch', fetch)
+      const { wrapper, router } = await mountApp('/sources/new', { attachToDocument: true })
+      await fill(wrapper, { url: ' https://a.example ' })
+
+      await findButton(wrapper).trigger('click')
+      await flushPromises()
+
+      const searches = requests.filter((r) => r.url === DISCOVERY)
+      expect(searches.map(({ method, body }) => ({ method, body }))).toEqual([
+        { method: 'POST', body: { url: 'https://a.example' } },
+      ])
+      // 기다리는 동안: 버튼을 막고 안내 영역에 진행 중임을 알린다
+      expect(findButton(wrapper).text()).toBe('찾는 중…')
+      expect(findButton(wrapper).attributes('disabled')).toBeDefined()
+      expect(status(wrapper).attributes('aria-live')).toBe('polite')
+      expect(status(wrapper).text()).toBe('피드를 찾는 중…')
+
+      searches[0]!.respond(jsonResponse(found))
+      await flushPromises()
+
+      expect(findButton(wrapper).text()).toBe('피드 찾기')
+      expect(status(wrapper).text()).toBe('피드 3개를 찾았습니다.')
+      expect(wrapper.get('.discovery-result h3').text()).toBe(
+        'https://a.example에서 찾은 피드 (https://www.a.example/(으)로 이동한 페이지)',
+      )
+      // 이미 등록된 후보는 고르지 못하고 그 소스로 가는 링크
+      expect(wrapper.findAll('.discovery-result button')).toHaveLength(2)
+      expect(wrapper.get('a[aria-label="\'옛 피드\' 등록된 소스 보기"]').attributes('href')).toBe(
+        '/sources/4/edit',
+      )
+
+      const pick = wrapper.get('button[aria-label="\'에이 뉴스\' 피드 쓰기"]')
+      ;(pick.element as HTMLButtonElement).focus()
+      await pick.trigger('click')
+
+      expect(inputValue(wrapper, 'source-url')).toBe('https://a.example/rss')
+      expect(inputValue(wrapper, 'source-name')).toBe('에이 뉴스')
+      expect(status(wrapper).text()).toBe(
+        "'에이 뉴스' 피드 주소를 주소 칸에 넣었습니다. 이름도 채웠습니다.",
+      )
+      // 누른 버튼이 그대로 있으므로 포커스도 그대로. 결과는 찾은 주소 기준으로 남는다
+      expect(document.activeElement).toBe(pick.element)
+      expect(wrapper.get('.discovery-result h3').text()).toContain('https://a.example에서')
+      expect(wrapper.findAll('.chosen')).toHaveLength(1)
+
+      await submit(wrapper)
+      const posts = requests.filter((r) => r.method === 'POST' && r.url === '/api/sources')
+      expect(posts.map((r) => r.body)).toEqual([
+        { name: '에이 뉴스', type: 'RSS', url: 'https://a.example/rss', fetchIntervalMinutes: 30 },
+      ])
+      posts[0]!.respond(jsonResponse(source(9, '에이 뉴스'), 201))
+      await flushPromises()
+      expect(router.currentRoute.value.name).toBe('sources')
+      wrapper.unmount()
+    })
+
+    it('사용자가 쓴 이름은 두고, 자동으로 채운 이름은 다른 후보를 따라간다', async () => {
+      stubApi(() => jsonResponse(found))
+      const { wrapper } = await mountApp('/sources/new')
+      await fill(wrapper, { url: 'https://a.example' })
+      await findButton(wrapper).trigger('click')
+      await flushPromises()
+
+      await wrapper.get('button[aria-label="\'에이 뉴스\' 피드 쓰기"]').trigger('click')
+      expect(inputValue(wrapper, 'source-name')).toBe('에이 뉴스')
+      // 제목 없는 후보를 고르면 자동으로 채운 이름을 비운다
+      await wrapper
+        .get('button[aria-label="\'https://a.example/atom\' 피드 쓰기"]')
+        .trigger('click')
+      expect(inputValue(wrapper, 'source-url')).toBe('https://a.example/atom')
+      expect(inputValue(wrapper, 'source-name')).toBe('')
+
+      await fill(wrapper, { name: '내 이름' })
+      await wrapper.get('button[aria-label="\'에이 뉴스\' 피드 쓰기"]').trigger('click')
+      expect(inputValue(wrapper, 'source-url')).toBe('https://a.example/rss')
+      expect(inputValue(wrapper, 'source-name')).toBe('내 이름')
+      expect(status(wrapper).text()).toBe("'에이 뉴스' 피드 주소를 주소 칸에 넣었습니다.")
+
+      // 다시 찾으면 고른 안내 대신 새 결과를 알린다
+      await findButton(wrapper).trigger('click')
+      await flushPromises()
+      expect(status(wrapper).text()).toBe('피드 3개를 찾았습니다.')
+    })
+
+    it('주소가 비었으면 보내지 않는다 (이름은 비어도 찾는다)', async () => {
+      const calls = stubApi(() => jsonResponse(found))
+      const { wrapper } = await mountApp('/sources/new')
+
+      await findButton(wrapper).trigger('click')
+      await fill(wrapper, { url: 'ftp://a.example' })
+      await findButton(wrapper).trigger('click')
+      await flushPromises()
+      expect(calls.filter((c) => c.path === DISCOVERY)).toEqual([])
+
+      await fill(wrapper, { url: 'https://a.example' })
+      await findButton(wrapper).trigger('click')
+      await flushPromises()
+      expect(calls.filter((c) => c.path === DISCOVERY)).toHaveLength(1)
+    })
+
+    it('후보가 없으면 직접 넣으라고 안내한다', async () => {
+      stubApi(() => jsonResponse({ finalUrl: null, feeds: [] }))
+      const { wrapper } = await mountApp('/sources/new')
+      await fill(wrapper, { url: 'https://a.example' })
+
+      await findButton(wrapper).trigger('click')
+      await flushPromises()
+
+      expect(status(wrapper).text()).toBe(
+        '이 페이지는 피드를 알려 주지 않습니다. 사이트에서 RSS 링크를 찾아 주소 칸에 직접 넣어 주세요.',
+      )
+      expect(wrapper.find('.discovery-result').exists()).toBe(false)
+    })
+
+    it('400(검증)은 주소 칸 아래에 보여 주고 그 칸으로 포커스를 옮긴다', async () => {
+      stubApi(() =>
+        problemResponse(400, '입력값이 올바르지 않습니다', {
+          errors: [{ field: 'url', message: 'http 또는 https URL이어야 합니다' }],
+        }),
+      )
+      const { wrapper } = await mountApp('/sources/new', { attachToDocument: true })
+      await fill(wrapper, { url: 'https://a.example' })
+
+      await findButton(wrapper).trigger('click')
+      await flushPromises()
+
+      expect(wrapper.get('#source-url-error').text()).toBe('http 또는 https URL이어야 합니다')
+      expect(document.activeElement?.id).toBe('source-url')
+      expect(wrapper.get('.feed-discovery [role="alert"]').text()).toBe('입력값을 확인해 주세요.')
+      wrapper.unmount()
+    })
+
+    it('422는 주소를 확인하거나 바로 등록하라고, 본문 있는 502는 다시 시도하라고 알린다', async () => {
+      let response = () =>
+        problemResponse(422, '피드도 HTML 페이지도 아님 (Content-Type: image/png)')
+      stubApi(() => response())
+      const { wrapper } = await mountApp('/sources/new')
+      await fill(wrapper, { url: 'https://a.example/logo.png' })
+
+      await findButton(wrapper).trigger('click')
+      await flushPromises()
+      let alert = wrapper.get('.feed-discovery [role="alert"]')
+      expect(alert.text()).toContain('피드 주소를 알고 있으면 찾지 않고 바로 등록할 수 있습니다.')
+      expect(alert.get('.detail').text()).toBe(
+        '피드도 HTML 페이지도 아님 (Content-Type: image/png)',
+      )
+      expect(status(wrapper).text()).toBe('')
+
+      response = () => problemResponse(502, '가져오기 실패 [https://a.example/logo.png]: HTTP 503')
+      await findButton(wrapper).trigger('click')
+      await flushPromises()
+      alert = wrapper.get('.feed-discovery [role="alert"]')
+      expect(alert.text()).toContain('사이트에서 페이지를 받지 못했습니다')
+      expect(alert.get('.detail').text()).toBe(
+        '가져오기 실패 [https://a.example/logo.png]: HTTP 503',
+      )
+    })
+
+    it('유형을 HTML로 바꾸면 결과·안내를 치우고, 다시 RSS로 와도 남지 않는다 (주소는 그대로)', async () => {
+      stubApi(() => jsonResponse(found))
+      const { wrapper } = await mountApp('/sources/new')
+      await fill(wrapper, { url: 'https://a.example' })
+      await findButton(wrapper).trigger('click')
+      await flushPromises()
+      await wrapper.get('button[aria-label="\'에이 뉴스\' 피드 쓰기"]').trigger('click')
+      expect(wrapper.find('.discovery-result').exists()).toBe(true)
+
+      await wrapper.get('#source-type').setValue('HTML')
+      await wrapper.get('#source-type').setValue('RSS')
+
+      expect(wrapper.find('.discovery-result').exists()).toBe(false)
+      expect(status(wrapper).text()).toBe('')
+      expect(inputValue(wrapper, 'source-url')).toBe('https://a.example/rss')
+    })
+  })
+
   describe('수정 (/sources/:id/edit)', () => {
     const original = source(3, '경향', true, { url: 'https://a.example/rss' })
 

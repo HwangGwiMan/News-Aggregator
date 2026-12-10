@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
-import type { SourceType } from '@/api/types'
+import type { DiscoveredFeed, SourceType } from '@/api/types'
+import FeedDiscoveryResult from '@/components/FeedDiscoveryResult.vue'
 import HtmlPreviewResult from '@/components/HtmlPreviewResult.vue'
 import LabelInput from '@/components/LabelInput.vue'
+import { useFeedDiscovery } from '@/composables/useFeedDiscovery'
 import { useHtmlPreview } from '@/composables/useHtmlPreview'
+import { discoverySummary, pickFeed, pickMessage } from '@/utils/feedDiscovery'
 import { formatInterval } from '@/utils/formatInterval'
 import { previewSummary, samePreviewRequest, toPreviewRequest } from '@/utils/htmlPreview'
 import { sameLabels } from '@/utils/labels'
@@ -228,6 +231,58 @@ function useFinalUrl() {
   fieldEls.url?.focus()
 }
 
+/**
+ * 사이트 주소로 피드 찾기 (POST /api/sources/feed-discovery). 등록할 때, 유형이 RSS일 때만.
+ * 주소 칸에 넣은 사이트 주소로 찾고, 후보를 고르면 주소 칸(과 빈 이름 칸)을 채운다. 저장은 사용자가 한다.
+ */
+const showDiscovery = computed(() => props.mode === 'create' && values.type === 'RSS')
+const discovery = useFeedDiscovery()
+const {
+  loading: discoveryLoading,
+  result: discoveryResult,
+  failure: discoveryFailure,
+  searchedUrl: discoverySearchedUrl,
+} = discovery
+/** 앞서 고른 후보로 자동으로 채운 이름. 이름 칸이 이것 그대로면 다른 후보를 고를 때 따라 바꾼다 */
+let autoName: string | null = null
+/** 고른 뒤 안내. 안내 영역에서 결과 요약 대신 읽힌다 */
+const pickAnnouncement = ref<string | null>(null)
+const discoveryStatus = computed(() => {
+  if (discoveryLoading.value) return '피드를 찾는 중…'
+  if (pickAnnouncement.value) return pickAnnouncement.value
+  return discoveryResult.value ? discoverySummary(discoveryResult.value) : ''
+})
+// 다른 유형으로 바꾸면 결과를 치운다 (HTML 소스에는 쓸 수 없는 후보라서). 입력한 주소는 그대로 둔다
+watch(showDiscovery, (show) => {
+  if (!show) {
+    discovery.clear()
+    pickAnnouncement.value = null
+  }
+})
+
+async function onDiscover() {
+  if (discovery.loading.value) return
+  const el = fieldEls.url as HTMLInputElement | undefined
+  if (el && !el.reportValidity()) return
+  pickAnnouncement.value = null
+  await discovery.run(values.url.trim())
+  const failure = discovery.failure.value
+  // 검증 실패(400)는 등록할 때처럼 칸 아래에 보여 준다 (다른 칸의 저장 오류는 그대로)
+  if (failure?.kind === 'fields') await showFieldErrors({ ...fieldErrors.value, ...failure.fields })
+}
+
+function onPickFeed(feed: DiscoveredFeed) {
+  const next = pickFeed(feed, { url: values.url, name: values.name, autoName })
+  const nameChanged = next.name !== values.name
+  values.url = next.url
+  values.name = next.name
+  autoName = next.autoName
+  clearError('url')
+  if (nameChanged) clearError('name')
+  // 누른 버튼은 그대로 있으므로 포커스는 옮기지 않고, 무엇이 바뀌었는지 안내 영역으로 알린다
+  pickAnnouncement.value = pickMessage(feed, nameChanged)
+}
+
 function onSubmit() {
   // 브라우저는 검증에 실패하면 submit 이벤트를 보내지 않지만, 한 번 더 확인해 둔다 (테스트 환경 등).
   if (!canSubmit.value || formEl.value?.reportValidity() === false) return
@@ -307,7 +362,12 @@ function onSubmit() {
         autocomplete="off"
         :placeholder="showHtml ? 'https://example.com/news' : 'https://example.com/rss.xml'"
         :aria-invalid="fieldErrors.url ? 'true' : undefined"
-        :aria-describedby="describedBy('url', urlChanged ? 'source-url-warning' : undefined)"
+        :aria-describedby="
+          describedBy(
+            'url',
+            urlChanged ? 'source-url-warning' : showDiscovery ? 'source-discovery-hint' : undefined,
+          )
+        "
         @input="clearError('url')"
       />
       <p v-if="urlChanged" id="source-url-warning" class="warning">
@@ -317,6 +377,36 @@ function onSubmit() {
       <p v-if="fieldErrors.url" id="source-url-error" class="field-error">
         {{ fieldErrors.url }}
       </p>
+    </div>
+
+    <div v-if="showDiscovery" class="feed-discovery">
+      <div class="preview-actions">
+        <button
+          type="button"
+          :disabled="discoveryLoading"
+          aria-describedby="source-discovery-hint"
+          @click="onDiscover"
+        >
+          {{ discoveryLoading ? '찾는 중…' : '피드 찾기' }}
+        </button>
+        <p id="source-discovery-hint" class="hint">
+          피드 주소를 모르면 사이트 주소를 넣고 "피드 찾기"를 누르세요. 사이트가 알려 주는 피드를
+          찾아 줍니다.
+        </p>
+      </div>
+      <!-- 안내 영역은 늘 두고 내용만 바꾼다 -->
+      <p class="preview-status" aria-live="polite">{{ discoveryStatus }}</p>
+      <div v-if="discoveryFailure" class="form-error" role="alert">
+        <p>{{ discoveryFailure.title }}</p>
+        <p v-if="discoveryFailure.detail" class="detail">{{ discoveryFailure.detail }}</p>
+      </div>
+      <FeedDiscoveryResult
+        v-if="discoveryResult && discoverySearchedUrl !== null && discoveryResult.feeds.length > 0"
+        :result="discoveryResult"
+        :searched-url="discoverySearchedUrl"
+        :current-url="values.url.trim()"
+        @pick="onPickFeed"
+      />
     </div>
 
     <div class="field">
@@ -535,6 +625,16 @@ legend {
 input.code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.9rem;
+}
+
+/* 피드 찾기: 주소 칸 바로 아래. 결과가 늘어나도 칸 사이 간격은 폼과 같게 */
+.feed-discovery {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.feed-discovery .preview-status {
+  margin: 0;
 }
 
 .selector-preview {
