@@ -164,6 +164,35 @@ export interface HtmlPreviewResponse {
   skipped: HtmlPreviewSkipped[]
 }
 
+/** 피드 찾기 요청 (FeedDiscoveryRequest). 사이트 주소나 피드 주소. 검증은 등록의 url과 같다 */
+export interface FeedDiscoveryRequest {
+  url: string
+}
+
+/** 피드 형식 (FeedDiscoveryResponse.FeedType). 둘 다 RSS 소스로 등록한다 */
+export type FeedType = 'RSS' | 'ATOM'
+
+/** 찾은 피드 후보 하나 (FeedDiscoveryResponse.Feed) */
+export interface DiscoveredFeed {
+  /** 등록 요청의 url에 그대로 넣을 수 있는 형태(공백 제거, 한글 도메인은 punycode). 넣은 주소가 피드 자체면 넣은 주소 */
+  url: string
+  /** 사이트가 알려 준 제목(소스 이름 최대 길이 100자로 잘려 옴), 없으면 null */
+  title: string | null
+  type: FeedType
+  /** 같은 URL로 이미 등록된 소스의 id, 없으면 null */
+  registeredSourceId: number | null
+}
+
+/**
+ * 피드 찾기 결과 (FeedDiscoveryResponse, POST /api/sources/feed-discovery). 저장하지 않는다.
+ * 후보가 없으면 feeds가 빈 목록(사이트가 피드를 알려 주지 않음). 최대 20개, 페이지에 적힌 순서
+ */
+export interface FeedDiscoveryResponse {
+  /** 리다이렉트됐으면 실제로 받은 주소, 아니면 null (미리보기와 같은 규칙) */
+  finalUrl: string | null
+  feeds: DiscoveredFeed[]
+}
+
 /** 라벨 하나와 그 라벨이 붙은 소스 수 (LabelResponse, GET /api/labels). 꺼진 소스도 센다 */
 export interface LabelResponse {
   name: string

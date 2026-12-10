@@ -95,9 +95,17 @@
 - HTML 선택자 미리보기 (`POST /api/sources/html-preview` `{url, html}` → 200, #26. 계약은 루트 `CLAUDE.md` "HTML 선택자 미리보기"): 실제 수집과 같은 단계를 거친 "저장될 모습"이고 저장하지 않는다
   - 요청은 등록과 같은 정리(주소 앞뒤 공백 제거, 빈 선택자 = null)를 한다(`toPreviewRequest`). 검증 오류(400)의 필드 이름도 등록과 같다(`url`, `html.itemSelector` 등)
   - 응답: `matchedCount`(맞은 요소), `maxItems`(200, 수집은 앞의 이만큼만), `articleCount`+`articles`, `skippedCount`+`skipped`. 목록은 각각 **앞 20개만** 오고 전체 수는 `…Count`. `position`은 맞은 요소 중 몇 번째(1부터). `finalUrl`은 리다이렉트됐을 때만 값이 있다(입력과 비교하지 않고 null인지만 본다 — 서버가 공백 제거·punycode로 바꾸므로 비교가 틀림)
-  - 오류는 **상태 코드로만** 나눈다(`utils/htmlPreview.ts`의 `toPreviewFailure`): `422` = 입력(주소·선택자)을 고쳐야 함(맞는 요소 없음, robots.txt 금지, 내부 주소), **본문 있는** `502` = 상대 사이트에서 받지 못함(다시 시도). 서버 `detail`은 짧은 한국어 이유라 그대로 덧붙인다. 문구를 보고 분기하지 않는다(백엔드가 다듬을 수 있음)
+  - 오류는 **상태 코드로만** 나눈다(`utils/htmlPreview.ts`의 `toPreviewFailure` → `utils/remoteFailure.ts`, 피드 찾기와 같이 씀): `422` = 입력(주소·선택자)을 고쳐야 함(맞는 요소 없음, robots.txt 금지, 내부 주소), **본문 있는** `502` = 상대 사이트에서 받지 못함(다시 시도). 서버 `detail`은 짧은 한국어 이유라 그대로 덧붙인다. 문구를 보고 분기하지 않는다(백엔드가 다듬을 수 있음)
     - 본문 없는 502는 앞단 프록시가 우리 서버에 닿지 못한 것이라 지금처럼 "서버에 연결할 수 없음". `ApiError.problem`이 있는지로 나눈다(`client.ts`는 그대로)
   - 서버가 요청 안에서 상대 사이트를 기다리므로 수 초 걸릴 수 있다(robots.txt + 페이지)
+- 피드 찾기 (`POST /api/sources/feed-discovery` `{url}` → 200, #98. 계약은 루트 `CLAUDE.md` "피드 찾기"): 사이트 주소로 RSS·Atom 피드 후보를 찾는다. 저장하지 않는다
+  - 응답 `{finalUrl, feeds: [{url, title, type, registeredSourceId}]}`. 후보가 없으면 `feeds: []`(오류가 아님. 사이트가 알려 주지 않은 것), 최대 20개
+    - `url`은 **등록과 같은 모양**(공백 제거, 한글 도메인 punycode)이라 그대로 등록해도 된다. 넣은 주소가 피드 자체면 그 주소 하나가 후보
+    - `title`은 소스 이름 최대 길이(100자)로 잘려 오거나 null. `type`은 `RSS`/`ATOM`. `registeredSourceId`는 같은 URL로 등록된 소스 id(없으면 null)
+    - `finalUrl`은 미리보기와 같이 리다이렉트됐을 때만 값이 있다
+  - 오류 나누기는 미리보기와 같다(`toDiscoveryFailure` → 공통 `utils/remoteFailure.ts`의 `toRemoteFailure`. 미리보기의 `toPreviewFailure`도 같은 함수에 문구만 다르게 넘긴다): `400`(`errors`에 `url`), `422`(피드도 HTML도 아님, robots.txt 금지, 내부 주소), 본문 있는 `502`(상대 사이트)
+    - robots.txt가 막은 경로의 피드 주소를 넣으면 422지만 RSS 소스는 robots.txt를 보지 않아 **등록은 된다**. 그래서 422 안내에 "피드 주소를 알고 있으면 바로 등록할 수 있다"를 넣는다
+  - 서버는 후보를 받아 피드인지 확인하지 않는다(틀린 후보는 등록 뒤 첫 수집의 `lastError`로)
 - 소스 수정(`PATCH /api/sources/{id}`)은 **바꿀 필드만** 보낸다. 빠진 필드는 서버가 그대로 둔다 (`SourceUpdateRequest`의 필드는 모두 선택). **유형은 바꿀 수 없다**
   - URL이나 `html`을 바꾸면 수집 기록(조건부 요청 값, 실패 기록)이 초기화되고 바로 수집 대상이 된다
   - `html`은 보내면 설정 **전체**를 바꾼다 (일부 필드만 보내지 않음)
@@ -223,6 +231,16 @@
     - 오류: 400은 등록과 같이 칸 아래 + 첫 칸으로 포커스(다른 칸의 저장 오류는 그대로), 422·502·그 밖은 버튼 아래 `role="alert"`에 안내 + 서버 `detail`
     - **미리본 뒤 주소나 선택자를 고치면** 결과는 두고 "바뀌었으니 다시 미리보라"고 알린다(고치기 전과 비교할 수 있게). 정리한 값으로 비교해서 공백만 다르거나 이름·주기를 고친 것은 바뀐 것이 아니다
     - `finalUrl`이 있으면 "입력한 주소는 …(으)로 이동합니다"와 **"이 주소로 바꾸기"** 버튼(주소 칸만 바꾸고 저장은 사용자가). 등록한 주소는 이동해도 서버가 바꾸지 않아 수집마다 한 번 더 요청하기 때문. 누르면 결과를 "그 주소로 미리본 것"으로 바꾸고(같은 페이지라 다시 요청하지 않음) 버튼이 사라지므로 주소 칸으로 포커스
+  - 피드 찾기 (#98, `useFeedDiscovery` = 요청·상태, `FeedDiscoveryResult` = 후보 표시, 칸 채우기는 `utils/feedDiscovery.ts`의 `pickFeed`): 주소 칸 바로 아래의 "피드 찾기" 버튼, 결과는 그 아래
+    - **등록할 때, 유형이 RSS일 때만** 보인다. 수정 폼에서는 주소를 바꾸면 수집 기록이 초기화되므로 고르기 쉽게 만들지 않는다. 다른 유형으로 바꾸면 결과·안내를 치운다(입력한 주소는 그대로)
+    - 주소 칸을 따로 두지 않고 **같은 주소 칸**을 쓴다: 사이트 주소를 넣고 찾고, 고르면 그 칸이 피드 주소로 바뀐다. 칸에 연결한 안내(`aria-describedby`)로 알린다
+    - 버튼은 `type="button"`, 주소 칸만 `reportValidity` → 이름을 채우기 전에도 찾는다. 보내는 동안 막고 "찾는 중…". 다시 찾으면 이전 결과를 지우고 이전 요청은 취소, 늦게 온 응답은 버린다. 폼을 떠나면 취소
+    - 결과: 제목 "'찾은 주소'에서 찾은 피드"(이동했으면 "(… (으)로 이동한 페이지)"). 고르면 주소 칸이 바뀌므로 **찾은 주소를 따로 기억**해 제목에 쓴다(`searchedUrl`). 후보마다 이름(없으면 주소), RSS/Atom 표시, 주소(한글 도메인은 한글)
+    - 후보 고르기는 **후보마다 버튼**("이 피드 쓰기", `aria-label`에 이름). 라디오 묶음은 화살표 키로 옮기기만 해도 골라져 칸이 계속 바뀐다. 이미 등록된 후보는 등록하면 409라 버튼 대신 "이미 등록됨" + 그 소스 수정 화면 링크
+    - 고르면: 주소 칸 = 후보 주소(한글 도메인은 한글로, 다른 주소 칸과 같은 모양). 이름 칸은 **비었거나 앞서 자동으로 채운 그대로일 때만** 후보 제목으로(제목이 없으면 비움). 사용자가 쓴 이름은 두고, 마음을 바꿔 다른 후보를 고르면 자동 이름도 따라간다. 주소 칸에 든 후보에 "✓ 주소 칸에 넣음". 저장은 사용자가
+    - 고른 뒤 포커스는 누른 버튼에 둔다(버튼이 그대로 있음). 무엇을 바꿨는지는 안내 영역(`aria-live`)으로: "'이름' 피드 주소를 주소 칸에 넣었습니다. 이름도 채웠습니다." 안내 영역은 진행 중 → 고른 안내 → 결과 요약("피드 n개를 찾았습니다." / 없으면 "사이트에서 RSS 링크를 찾아 직접 넣어 주세요") 순으로 하나만
+    - 오류는 미리보기와 같다: 400은 주소 칸 아래 + 포커스, 422·502·그 밖은 버튼 아래 `role="alert"` + 서버 `detail`
+    - 외부 글(피드 제목)이라 `{{ }}`로만
   - 저장 중에는 버튼을 막는다(두 번 보내기 방지). 저장 중에 화면을 떠났으면 응답이 와도 목록으로 끌고 가지 않는다
   - 저장하면 목록으로 돌아가 결과 안내("'경향' 소스를 등록했습니다.")를 **한 번만** 보여 준다 (`composables/flash.ts`)
     - 주소(`?saved=`)나 `history.state`에 넣지 않는다: 새로 고침·뒤로 가기 때 다시 뜬다. 모듈 변수는 페이지를 새로 읽으면 사라진다
@@ -276,16 +294,16 @@ frontend/
 ├── package.json, package-lock.json, vite.config.ts, vitest.config.ts, playwright.config.ts, tsconfig*.json(e2e는 tsconfig.e2e.json)
 ├── eslint.config.ts, .oxlintrc.json, .prettierrc.json, .gitignore
 ├── index.html
-├── e2e/                          # 실제 브라우저 테스트 (화면·흐름별 *.spec.ts: login, items, newItems, bookmarks, sourceForm, labels, htmlPreview, navigation). support/: fakeApi.ts(가짜 백엔드), fixtures.ts(테스트마다 api), data.ts(예시 데이터)
+├── e2e/                          # 실제 브라우저 테스트 (화면·흐름별 *.spec.ts: login, items, newItems, bookmarks, sourceForm, labels, htmlPreview, feedDiscovery, navigation). support/: fakeApi.ts(가짜 백엔드), fixtures.ts(테스트마다 api), data.ts(예시 데이터)
 └── src/
     ├── main.ts, App.vue          # App: 상단 메뉴 + RouterView
     ├── router/index.ts           # routes, createAppRouter(history) (테스트는 메모리 history로 만든다)
     ├── views/                    # 주소 하나 = 화면 하나: ItemsView, SourcesView, SourceFormView(등록/수정), LoginView, NotFoundView
     ├── assets/main.css           # 색 변수, 기본 글꼴, 전역 클래스(.visually-hidden, .label-chip)
     ├── api/                      # client.ts(getJson, sendJson, ApiError, NetworkError, CSRF, 401 처리), auth.ts, items.ts, sources.ts, labels.ts, types.ts
-    ├── components/               # ItemList.vue(상태별 화면), ItemCard.vue(기사 하나), HighlightedText.vue(검색어 강조), SearchBox.vue, SourceFilter.vue, SourceCard.vue(소스 하나), SourceForm.vue(등록/수정 폼), HtmlPreviewResult.vue(선택자 미리보기 결과), LabelInput.vue(폼의 라벨 칩 입력), LabelFilter.vue(기사 목록의 라벨 칩 필터), BookmarkFilter.vue("즐겨찾기만" 토글)
-    ├── composables/              # useItems.ts(기사 목록, 페이지, 요청 취소), useBookmarks.ts(별 버튼의 낙관적 갱신·기사별 요청), useNewItemsCheck.ts(새 기사 확인), usePolling.ts(탭이 보일 때만 주기 실행), useCollectionWatch.ts(소스 관리의 수집 결과 자동 확인), useSources.ts(소스 목록), useSourceActions.ts(행별 켜기/끄기·지금 수집), useHtmlPreview.ts(선택자 미리보기 요청·취소), useLabels.ts(라벨 목록), flash.ts(다음 화면에 한 번 보여 줄 안내), auth.ts(로그인 상태)
-    ├── utils/                    # formatTime, formatInterval, sourceStatus, sourceForm(폼 값·PATCH 계산·오류 나누기), htmlSelectors(선택자 칸 정의·정리·비교), htmlPreview(미리보기 요청 만들기·비교·오류 나누기·요약), searchQuery(검색어 나누기·한도), labels(라벨 정리·규칙·비교, 주소의 라벨, 빈 목록 문구), highlight(강조 조각), query, url, redirect(로그인 뒤 돌아갈 주소), pageTitle(탭 제목), itemOrder(기사 정렬 순서 비교), displayUrl(한글 도메인 표시), punycode(RFC 3492 디코딩), formatWait (순수 함수)
+    ├── components/               # ItemList.vue(상태별 화면), ItemCard.vue(기사 하나), HighlightedText.vue(검색어 강조), SearchBox.vue, SourceFilter.vue, SourceCard.vue(소스 하나), SourceForm.vue(등록/수정 폼), HtmlPreviewResult.vue(선택자 미리보기 결과), FeedDiscoveryResult.vue(피드 찾기 후보), LabelInput.vue(폼의 라벨 칩 입력), LabelFilter.vue(기사 목록의 라벨 칩 필터), BookmarkFilter.vue("즐겨찾기만" 토글)
+    ├── composables/              # useItems.ts(기사 목록, 페이지, 요청 취소), useBookmarks.ts(별 버튼의 낙관적 갱신·기사별 요청), useNewItemsCheck.ts(새 기사 확인), usePolling.ts(탭이 보일 때만 주기 실행), useCollectionWatch.ts(소스 관리의 수집 결과 자동 확인), useSources.ts(소스 목록), useSourceActions.ts(행별 켜기/끄기·지금 수집), useHtmlPreview.ts(선택자 미리보기 요청·취소), useFeedDiscovery.ts(피드 찾기 요청·취소), useLabels.ts(라벨 목록), flash.ts(다음 화면에 한 번 보여 줄 안내), auth.ts(로그인 상태)
+    ├── utils/                    # formatTime, formatInterval, sourceStatus, sourceForm(폼 값·PATCH 계산·오류 나누기), htmlSelectors(선택자 칸 정의·정리·비교), htmlPreview(미리보기 요청 만들기·비교·오류 나누기·요약), feedDiscovery(피드 찾기 칸 채우기·안내·오류 문구), remoteFailure(상대 사이트를 읽는 API의 오류 나누기), searchQuery(검색어 나누기·한도), labels(라벨 정리·규칙·비교, 주소의 라벨, 빈 목록 문구), highlight(강조 조각), query, url, redirect(로그인 뒤 돌아갈 주소), pageTitle(탭 제목), itemOrder(기사 정렬 순서 비교), displayUrl(한글 도메인 표시), punycode(RFC 3492 디코딩), formatWait (순수 함수)
     └── __tests__/                # App.spec.ts(메뉴 이동), support.ts(테스트 도우미: 가짜 fetch·서버, 예시 데이터, mountApp)
 ```
 - 테스트 파일은 대상 폴더의 `__tests__/`에 둔다 (`components/__tests__/ItemCard.spec.ts`)
@@ -318,7 +336,7 @@ frontend/
   - 실제 백엔드로 되풀이하면 데이터가 꼬인다(기사 중복 판별이 전역, 같은 URL 소스는 409)
   - 계약(루트 `CLAUDE.md` "API 규칙", "API 인증")을 화면에 필요한 만큼만 흉내 낸다: 로그인 안 하면 401, CSRF 쿠키·헤더 검사(쿠키가 없으면 응답에 내려 줌, 로그인·로그아웃하면 새 토큰), ProblemDetail. 서버의 판단(검색 규칙, 정렬)은 흉내 내지 않는다(넣은 순서대로). 서버 규칙은 백엔드 테스트 몫
   - 가짜 데이터는 `src/api/types.ts`의 타입을 쓴다. 응답 타입이 바뀌면 가짜도 타입 검사에서 걸린다
-  - 흉내 내는 API: 로그인·로그아웃·`me`, 기사 목록(소스·라벨·검색어·즐겨찾기로 거름, 커서는 위치), 즐겨찾기 넣기·빼기(없는 기사 404), 소스 목록·하나·등록(같은 URL 409)·수정, 라벨 목록. 입력 검증(400)·미리보기처럼 서버가 판단하는 응답은 테스트가 정한다
+  - 흉내 내는 API: 로그인·로그아웃·`me`, 기사 목록(소스·라벨·검색어·즐겨찾기로 거름, 커서는 위치), 즐겨찾기 넣기·빼기(없는 기사 404), 소스 목록·하나·등록(같은 URL 409)·수정, 라벨 목록. 입력 검증(400)·미리보기·피드 찾기처럼 서버가 판단하는 응답은 테스트가 정한다
   - 테스트별 응답(오류, 느린 응답)은 `api.on(method, path, handler)`. 느린 응답은 handler가 테스트가 푸는 약속(`Promise.withResolvers`)을 기다리게 한다. 받은 요청은 `api.requests`/`requestsTo`로 확인
   - 가로채는 요청은 경로가 `/api/`로 시작하는 것만 고른다. 주소에 `/api/`가 들었는지로 고르면 개발 서버의 모듈 `/src/api/items.ts`도 걸린다
 - 테스트마다 새 가짜 API가 붙는다(`e2e/support/fixtures.ts`의 `api`). 기본은 `tester`로 로그인한 상태. 데이터·로그인 상태를 정한 뒤 `page.goto`
@@ -381,6 +399,7 @@ frontend/
   - 소스 관리의 수집 결과 자동 확인 (#89)
   - 소스 URL의 한글 도메인을 한글로 표시 (#36)
   - 기사 즐겨찾기: 별 버튼, "즐겨찾기만" 보기 (#94)
+  - 소스 등록 폼에서 사이트 주소로 피드 찾기 (#98)
 - 배포: 화면은 백엔드 이미지 하나에 함께 들어간다(Dockerfile 다단계 빌드에서 `npm ci` + `npm run build`, Node `lts`). 화면 빌드에 필요한 Node 버전이 바뀌면 `Dockerfile`도 확인 (루트 `CLAUDE.md` "배포")
-- 다음 작업은 GitHub Issues (라벨 `frontend`). 다음은 #98(소스 폼에서 피드 찾기, API는 #97). #28 첫 배포는 사용자 몫
+- 다음 작업은 GitHub Issues (라벨 `frontend`). 다음은 #104(OPML 가져오기·내보내기 화면, API는 #102). #28 첫 배포는 사용자 몫
   - 검색 결과 개수는 API에 없다. keyset 방식이라 개수를 세려면 쿼리가 하나 더 든다. 필요해지면 백엔드 세션에 요청

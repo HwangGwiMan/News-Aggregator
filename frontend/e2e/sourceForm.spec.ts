@@ -78,7 +78,10 @@ test('서버가 거절하면 틀린 칸으로 포커스를 옮기고, 고친 칸
   await submit(page, '등록').click()
   await expect(url).toBeFocused()
   await expect(url).toHaveAttribute('aria-invalid', 'true')
-  await expect(url).toHaveAccessibleDescription('이미 등록된 URL: https://khan.example.com/rss')
+  // 등록(RSS)에서는 피드 찾기 안내가 먼저 연결돼 있어 오류는 설명의 끝에 붙는다
+  await expect(url).toHaveAccessibleDescription(
+    /^피드 주소를 모르면 .* 이미 등록된 URL: https:\/\/khan\.example\.com\/rss$/,
+  )
   await expect(page.getByRole('alert')).toHaveText('입력값을 확인해 주세요.')
 
   // 400은 폼의 칸 순서로 첫 번째 틀린 칸(이름)으로
