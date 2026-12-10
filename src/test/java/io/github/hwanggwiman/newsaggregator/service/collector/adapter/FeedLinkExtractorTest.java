@@ -108,12 +108,6 @@ class FeedLinkExtractorTest {
     }
 
     @Test
-    void controlCharactersInTitleBecomeSpaces() {
-        assertThat(FeedLinkExtractor.title("전체\u0000기사\t 모음　")).isEqualTo("전체 기사 모음");
-        assertThat(FeedLinkExtractor.title("   ")).isNull();
-    }
-
-    @Test
     void feedItselfIsTheOnlyCandidate() {
         // 사용자가 사이트 주소 대신 피드 주소를 넣은 경우: 넣은 주소가 후보 (Content-Type이 틀려도 내용으로 판단)
         FetchResult feed = new FetchResult(TestHttpServer.readResource("/feeds/rss2.xml"), "text/html");

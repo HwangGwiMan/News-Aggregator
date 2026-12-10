@@ -27,12 +27,11 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 각 단계는 인터페이스로 분리해서 독립적으로 테스트할 수 있게 유지한다.
 
 ## 현재 상태
-- 동작하는 것: 수집 파이프라인 전 단계(RSS/Atom·HTML 수집, 자동 수집, 조건부 요청, robots.txt 확인, 외부 요청 주소 제한), 기사 목록·검색 API(라벨 필터, 즐겨찾기 포함), 소스 관리 API(HTML 선택자 미리보기, 피드 찾기, 라벨 포함), API 인증(한 명이 쓰는 세션 로그인), 배포 이미지·운영 compose(아래 "배포"). 기능별 규칙과 결정은 아래 "도메인 결정 사항", 코드 위치는 "구조"
+- 동작하는 것: 수집 파이프라인 전 단계(RSS/Atom·HTML 수집, 자동 수집, 조건부 요청, robots.txt 확인, 외부 요청 주소 제한), 기사 목록·검색 API(라벨 필터, 즐겨찾기 포함), 소스 관리 API(HTML 선택자 미리보기, 피드 찾기, OPML 가져오기·내보내기, 라벨 포함), API 인증(한 명이 쓰는 세션 로그인), 배포 이미지·운영 compose(아래 "배포"). 기능별 규칙과 결정은 아래 "도메인 결정 사항", 코드 위치는 "구조"
 - 이력(언제 무엇을 왜 바꿨나)은 git 커밋과 PR이 원본이다 (`git log --oneline`, squash merge라 기능 하나 = 커밋 하나)
 - 작업 요약과 배운 점: **`docs/worklog.md`**
 - 다음 작업은 **GitHub Issues**로 관리 (라벨 `backend`/`frontend`, 계획은 이슈 본문). 백엔드 쪽 현재 순서:
   - #28 운영 준비 (결정은 #28 댓글): 패키징·API 인증·로그인 화면은 끝났고 **첫 배포**(사용자, 서버 2GB 이상)만 남음. 점검표는 #28 댓글
-  - 소스 라벨 화면은 #54 (프론트엔드 세션)
 - 프론트엔드(Vue 3)는 별도 세션에서 진행 (아래 "프론트엔드 작업" 참고)
 
 ## 도메인 결정 사항
@@ -222,12 +221,32 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
     - 둘 다 아니면 `AdapterException`(422): Content-Type이 `…xml`이면 ROME이 못 읽은 이유("피드를 읽을 수 없음: …"), 아니면 "피드도 HTML 페이지도 아님 (Content-Type: …)"
     - 피드·HTML 읽기(인코딩 판단 포함)는 `RssAdapter.parseFeed`, `HtmlAdapter.parseDocument`를 같이 쓴다 (규칙이 두 곳으로 갈라지지 않게)
   - 후보 정리: `href`는 HTML Adapter와 같은 기준(받은 주소, `<base href>`)으로 절대 주소 → **등록과 같은 형태**(공백 제거, 한글 도메인 punycode, http/https만). 그래야 "이미 등록됨" 비교와 화면의 등록 요청이 같은 문자열. 같은 주소는 하나로(먼저 나온 것), 문서 순서, 최대 20개(`MAX_FEEDS`)
-  - 제목: 제어 문자·유니코드 공백을 공백 하나로, 비면 null, **소스 이름 최대 길이(100자)로 자름**(두 칸짜리 글자를 반으로 자르지 않음). 화면이 이 제목으로 이름 칸을 채우므로 그대로 등록해도 검증에 걸리지 않게
+  - 제목: 제어 문자·유니코드 공백을 공백 하나로, 비면 null, **소스 이름 최대 길이(100자)로 자름**(두 칸짜리 글자를 반으로 자르지 않음). 화면이 이 제목으로 이름 칸을 채우므로 그대로 등록해도 검증에 걸리지 않게. `domain/SourceNames.suggest`(OPML 가져오기와 같이 씀)
   - 정한 것 (#97):
     - **robots.txt를 확인한다**: 받을 것이 피드인지 페이지인지는 받아 봐야 알고, 페이지를 요청하는 기능(HTML 소스, 미리보기)과 규칙을 하나로. 한계: robots.txt가 막은 경로의 피드 주소를 직접 넣으면 422 (RSS 소스는 robots.txt를 보지 않아 등록은 됨)
     - **후보를 받아 피드인지 확인하지 않는다**: 요청이 후보 수만큼 늘어 응답이 느려진다(각각 최대 15초). 등록도 피드를 확인하지 않고 첫 수집의 `lastError`로 알 수 있다
     - **흔한 경로(`/feed`, `/rss.xml`)를 짐작해 요청하지 않는다**: 짐작한 요청이 늘고, 틀린 주소가 피드처럼 보일 수 있다
   - 오류는 미리보기와 같은 기준: `422` 피드도 HTML도 아님·robots.txt 규칙이 금지·내부 주소, `502` 그 밖의 `FetchException`·robots.txt를 가져올 수 없음. 트랜잭션 없음(등록 여부 조회만 그 쿼리의 트랜잭션)
+- OPML 가져오기·내보내기 (`service/source/OpmlService` → `OpmlReader`/`OpmlWriter`, #102): 다른 피드 리더와 구독 목록을 주고받는다
+  - 가져오기 `POST /api/sources/opml-import`: **후보만 돌려주고 저장하지 않는다**. 등록은 화면이 사용자가 고른 후보마다 등록 API(`POST /api/sources`, `RSS`)로
+    - 이유: 새 쓰기 경로가 없어 검증·409·라벨 규칙을 등록 하나에서만 관리하고, 사용자가 등록 전에 고르고 고칠 수 있다. 응답 모양이 피드 찾기와 같다(`registeredSourceId`)
+    - 서버가 한 번에 등록하는 방식은 쓰지 않음: 일부 실패 응답·트랜잭션 범위·고르기를 따로 정해야 한다. 대가는 고른 수만큼의 요청(DB 저장뿐이라 수백 개도 몇 초)
+    - 본문은 **파일 바이트 그대로**, Content-Type은 보지 않음. multipart를 쓰지 않음(파일 하나), 문자열로 받지 않음(인코딩은 XML 선언으로 서버가 판단)
+    - 크기는 최대 1MB(`OpmlService.MAX_BYTES`), 넘으면 `413`. 한도 + 1바이트까지만 읽어 직접 센다(Tomcat의 요청 크기 제한은 폼 요청에만 걸림)
+    - 응답 `{feeds: [{url, name, labels, registeredSourceId}], skipped: [{title, xmlUrl, reason}]}`. 후보가 없으면 `feeds: []`
+  - 읽기는 jsoup XML 파서: 이미 쓰는 라이브러리. 인코딩은 BOM → XML 선언(EUC-KR, UTF-16 확인). **DTD 엔티티를 펼치지 않아** XXE·엔티티 폭탄이 통하지 않는다(테스트). 최상위가 `<opml>`이 아니면 `422`
+  - 후보: `body` 아래 `xmlUrl` 속성이 있는 `outline`(`type`은 보지 않음. Atom도 `rss`로 적는 리더가 많고 없는 파일도 있다). 주소는 **등록과 같은 형태**(공백 제거, 한글 도메인 punycode, http/https만), 아니면 `skipped`
+    - 이름: `title` → `text`, 피드 찾기 제목과 같이 다듬음(`SourceNames`). 없으면 null(화면이 채움)
+    - 라벨: 피드를 감싼 폴더(`xmlUrl` 없는 `outline`)의 이름(바깥부터) + `category`(OPML 2.0, 쉼표로 나눈 `/경로`)의 마지막 부분. 등록 규칙(`SourceLabels`)에 맞지 않으면 버리고 최대 10개
+    - **같은 주소는 하나로**: 처음 나온 이름(없으면 다음 것), 라벨은 합침. 피드 하나를 폴더마다 다시 적는 리더(Feedly 등)가 있다
+    - 폴더를 재귀로 따라가지 않고 피드마다 조상을 거슬러 올라간다(깊게 중첩된 파일에서 스택이 넘치지 않게)
+    - 후보 + 건너뛴 항목이 **500개를 넘으면 `422`**(`OpmlReader.MAX_ENTRIES`). 잘라서 돌려주면 사용자가 모르는 사이에 피드를 놓친다
+  - 피드를 받아 확인하지 않는다(외부 요청 없음, robots.txt·주소 제한 필요 없음). 틀린 주소는 등록 뒤 첫 수집의 `lastError`로 (#97과 같은 결정)
+  - 내보내기 `GET /api/sources/opml`: OPML 2.0, `text/x-opml; charset=UTF-8`, `attachment; filename="news-aggregator-YYYYMMDD.opml"`(`Clock`, UTC)
+    - **RSS 소스만, 꺼진 소스 포함**. HTML 소스는 선택자를 OPML로 나타낼 수 없고 다른 리더가 쓸 수도 없다. 꺼진 소스는 목록 백업으로도 쓰므로 넣고, 가져올 때 사용자가 고른다
+    - 라벨은 **폴더**로: 라벨이 여럿이면 폴더마다 한 번씩, 없으면 맨 위 단계. 다른 리더가 가장 잘 읽는 모양이고, 가져오기가 같은 주소의 라벨을 합치므로 다시 가져오면 라벨이 돌아온다(테스트)
+    - 순서: 폴더는 라벨 이름순, 안은 소스 이름순(같으면 주소순). Java에서 정렬
+    - 쓰기는 JDK `XMLStreamWriter`(`newDefaultFactory`): 이스케이프를 직접 하지 않고, 클래스패스의 다른 StAX 구현에 결과가 끌려가지 않게
 - 기사 목록 조회 (`GET /api/items?sourceId=&label=&bookmarked=&q=&cursor=&size=`, `ItemController` → `ItemQueryService` → `ItemRepository.findPage`):
   - 정렬: **표시 시각(`item.display_at`) 내림차순, 같으면 `id` 내림차순**. 한 수집분은 `created_at`이 같아 동률이 흔하므로 `id`가 필수
   - 표시 시각 = `coalesce(published_at, created_at)`. DB 생성 컬럼(Flyway V4, `STORED`)으로 규칙을 한 곳에 둔다. 엔티티에서는 `@Generated` 읽기 전용
@@ -312,7 +331,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 
 ## API 규칙
 - 경로는 `/api/{복수형 자원}` (예: `/api/sources`). 요청/응답 본문은 `dto`의 record, 엔티티는 내보내지 않음 (응답 변환은 서비스의 트랜잭션 안에서)
-- 상태 코드: 생성 `201` + `Location`, 나중에 처리되는 요청 `202`, 검증 실패/읽을 수 없는 본문 `400`, 로그인 필요·로그인 실패 `401`, CSRF 토큰 없음·틀림 `403`, 없음 `404`, 중복 `409`, 형식은 맞지만 이 설정으로 처리할 수 없음 `422`(사용자가 입력을 고쳐야 함), 상대 사이트에서 받지 못함 `502`, 로그인 시도 초과 `429`(+`Retry-After`)
+- 상태 코드: 생성 `201` + `Location`, 나중에 처리되는 요청 `202`, 검증 실패/읽을 수 없는 본문 `400`, 로그인 필요·로그인 실패 `401`, CSRF 토큰 없음·틀림 `403`, 없음 `404`, 중복 `409`, 형식은 맞지만 이 설정으로 처리할 수 없음 `422`(사용자가 입력을 고쳐야 함), 상대 사이트에서 받지 못함 `502`, 로그인 시도 초과 `429`(+`Retry-After`), 올린 파일이 너무 큼 `413`
 - 인증: 로그인·로그아웃 말고 모든 `/api/**`는 로그인 필요, 바꾸는 요청은 CSRF 헤더 필요 (위 "API 인증")
 - 오류 응답은 모두 `ProblemDetail`(RFC 9457, `application/problem+json`): `controller/ApiExceptionHandler`(`ResponseEntityExceptionHandler` 상속)
   - 서비스 예외는 HTTP를 모르는 일반 예외로 두고, 상태 코드는 `ApiExceptionHandler`에서만 정함
@@ -413,9 +432,9 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 ## 구조
 - 기본 패키지: `io.github.hwanggwiman.newsaggregator`
 - **계층별 패키지 구조** (기본 패키지 아래):
-  - `controller`: HTTP 요청/응답 처리 (`SourceController`(피드 찾기 포함), `ItemController`, `LabelController`, 로그인 `AuthController`, 공통 오류 처리 `ApiExceptionHandler`)
+  - `controller`: HTTP 요청/응답 처리 (`SourceController`(피드 찾기·OPML 포함), `ItemController`, `LabelController`, 로그인 `AuthController`, 공통 오류 처리 `ApiExceptionHandler`)
   - `service`: 비즈니스 로직, 트랜잭션 경계 (루트: 기사 조회 `ItemQueryService`, 즐겨찾기 `ItemBookmarkService`, `ItemNotFoundException`)
-    - `service/source`: 소스 관리 (`SourceService`, 서비스 예외)
+    - `service/source`: 소스 관리 (`SourceService`, OPML 가져오기·내보내기 `OpmlService`/`OpmlReader`/`OpmlWriter`, 서비스 예외)
     - `service/auth`: 로그인 시도 제한 (`LoginAttemptLimiter`, `LoginRateLimitedException`)
     - `service/collector`: 수집 파이프라인. 단계별 하위 패키지로 나눈다
       - `model`: 단계 사이를 오가는 공통 모델 (`RawArticle`, `NormalizedArticle`)
@@ -426,7 +445,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
       - 루트: 단계를 잇는 `SourceCollector`, `CollectResult`, 저장 없이 단계를 거치는 선택자 미리보기 `HtmlPreviewService`와 피드 찾기 `FeedDiscoveryService`
       - `dispatcher`: Dispatcher 단계 (`Dispatcher`, `SourceScheduleService`, `DispatchResult`)
   - `repository`: Spring Data JPA 리포지토리. 쿼리를 직접 조립해야 하면 조각 인터페이스 + `~Impl` 구현 (`ItemListQuery`/`ItemListQueryImpl`)
-  - `domain`: JPA 엔티티(`Source`, `Item`, 즐겨찾기 `ItemBookmark`)와 엔티티가 쓰는 값 record (`HtmlSelectors`, `CollectSettings`), 요청 검증과 엔티티가 함께 쓰는 규칙(`SourceLabels`, 제어 문자 `ControlCharacters`)
+  - `domain`: JPA 엔티티(`Source`, `Item`, 즐겨찾기 `ItemBookmark`)와 엔티티가 쓰는 값 record (`HtmlSelectors`, `CollectSettings`), 요청 검증과 엔티티가 함께 쓰는 규칙(`SourceLabels`, 제어 문자 `ControlCharacters`), 가져온 제목을 이름으로 다듬기 `SourceNames`
   - `dto`: 요청/응답 등 계층 간 전달 객체 (값 객체 `ItemCursor`, `SearchTerms` 포함). `dto/validation`: 직접 만든 검증 어노테이션(`@HttpUrl`, `@ItemCursorFormat`, `@SearchQueryFormat`, `@CssSelector`, `@TimeZoneId`, `@SourceLabelsFormat`, `@LabelFormat`, `@NoControlCharacters`, 클래스 수준 `@HtmlSelectorsMatchType`. 입력이 섞인 메시지는 `MessageTemplates.literal`)
   - `config`: 설정 클래스. 설정값은 `@ConfigurationProperties` record로 두고 `@ConfigurationPropertiesScan`이 등록. 화면 파일·SPA fallback은 `SpaResourceConfig`, 인증은 `SecurityConfig`(계정 `AuthProperties`)
 - 마이그레이션: `src/main/resources/db/migration/V{번호}__{설명}.sql`
@@ -435,7 +454,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - CI 워크플로: `.github/workflows/ci.yml`, 이미지 smoke test `.github/scripts/image-smoke-test.sh` (위 "CI")
 - 의존성 업데이트: `.github/dependabot.yml` (위 "의존성 업데이트")
 - PR 템플릿: `.github/pull_request_template.md` (확인 체크리스트: rebase+빌드, worklog, `Closes #`, CLAUDE.md 반영)
-- 테스트 지원: `support/TestHttpServer`(JDK 내장 HTTP 서버), `support/LockWaits`(동시성 테스트에서 잠금 대기를 `pg_stat_activity`로 확인), `support/MutableClock`(테스트에서 시각을 앞으로 넘기는 `Clock`), `support/LoggedInMockMvc`(MockMvc 요청을 로그인 + CSRF 토큰으로), 테스트용 가짜 피드는 `src/test/resources/feeds/`, 가짜 HTML 페이지는 `src/test/resources/pages/` (실제 기사를 복사하지 않음. EUC-KR 파일은 실제 EUC-KR 바이트로 저장)
+- 테스트 지원: `support/TestHttpServer`(JDK 내장 HTTP 서버), `support/LockWaits`(동시성 테스트에서 잠금 대기를 `pg_stat_activity`로 확인), `support/MutableClock`(테스트에서 시각을 앞으로 넘기는 `Clock`), `support/LoggedInMockMvc`(MockMvc 요청을 로그인 + CSRF 토큰으로), 테스트용 가짜 피드는 `src/test/resources/feeds/`, 가짜 HTML 페이지는 `src/test/resources/pages/`, 가짜 OPML은 `src/test/resources/opml/` (실제 기사를 복사하지 않음. EUC-KR 파일은 실제 EUC-KR 바이트로 저장)
 - 동시성 테스트는 `sleep`으로 순서를 맞추지 않는다. 한쪽 트랜잭션을 열어 둔 채 다른 쪽이 잠금을 기다리는 것을 확인(`LockWaits.awaitBlockedOnLock`)한 뒤 진행
 
 ## 프론트엔드 작업 (별도 세션)

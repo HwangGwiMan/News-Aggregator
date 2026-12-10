@@ -2,6 +2,7 @@ package io.github.hwanggwiman.newsaggregator.service.collector.adapter;
 
 import com.rometools.rome.feed.synd.SyndFeed;
 import io.github.hwanggwiman.newsaggregator.domain.Source;
+import io.github.hwanggwiman.newsaggregator.domain.SourceNames;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.FetchResult;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -37,7 +38,7 @@ public class FeedLinkExtractor {
     /** 돌려주는 최대 후보 수. 링크를 수백 개 늘어놓은 페이지라도 응답이 커지지 않게. */
     public static final int MAX_FEEDS = 20;
 
-    /** 제어 문자와 유니코드 공백(전각 공백, &nbsp; 포함)을 공백 하나로. */
+    /** 제어 문자와 유니코드 공백(전각 공백, &nbsp; 포함)을 공백 하나로 (Content-Type을 오류 메시지에 넣을 때). */
     private static final Pattern SPACES = Pattern.compile("[\\p{Cc}\\p{Z}\\s]+");
 
     /**
@@ -50,7 +51,7 @@ public class FeedLinkExtractor {
         try {
             SyndFeed feed = RssAdapter.parseFeed(fetched);
             return normalizeUrl(requestedUrl)
-                    .map(url -> List.of(new FeedLink(url, title(feedTitle(feed)),
+                    .map(url -> List.of(new FeedLink(url, SourceNames.suggest(feedTitle(feed)),
                             FeedFormat.fromRomeFeedType(feed.getFeedType()))))
                     .orElse(List.of());
         } catch (AdapterException e) {
@@ -83,7 +84,7 @@ public class FeedLinkExtractor {
             }
             Optional<String> url = normalizeUrl(link.absUrl("href"));
             if (url.isPresent() && seen.add(url.get())) {
-                feeds.add(new FeedLink(url.get(), title(link.attr("title")), format));
+                feeds.add(new FeedLink(url.get(), SourceNames.suggest(link.attr("title")), format));
             }
         }
         return feeds;
@@ -112,28 +113,6 @@ public class FeedLinkExtractor {
     private static String feedTitle(SyndFeed feed) {
         String title = feed.getTitle();
         return title == null ? null : Jsoup.parseBodyFragment(title).text();
-    }
-
-    /**
-     * 공백·제어 문자를 정리하고, 소스 이름 길이(Source.MAX_NAME_LENGTH)를 넘으면 자른다. 비면 null.
-     * 화면이 이 제목으로 이름 칸을 채우므로 그대로 등록해도 검증에 걸리지 않게 한다.
-     */
-    static String title(String raw) {
-        if (raw == null) {
-            return null;
-        }
-        String title = SPACES.matcher(raw).replaceAll(" ").strip();
-        if (title.isEmpty()) {
-            return null;
-        }
-        if (title.length() > Source.MAX_NAME_LENGTH) {
-            int end = Source.MAX_NAME_LENGTH;
-            if (Character.isHighSurrogate(title.charAt(end - 1))) {
-                end--;   // 이모지 등 두 칸짜리 글자를 반으로 자르지 않는다
-            }
-            title = title.substring(0, end).strip();
-        }
-        return title;
     }
 
     private static MediaType mediaType(String contentType) {

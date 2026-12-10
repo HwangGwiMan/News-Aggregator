@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="EUC-KR"?>
+<!-- EUC-KR 바이트로 저장한 파일 (XML 선언의 인코딩을 따르는지 확인) -->
+<opml version="2.0">
+  <body>
+    <outline text="국내 뉴스">
+      <outline type="rss" text="한국어 피드" xmlUrl="https://euc-kr.example.com/rss"/>
+    </outline>
+  </body>
+</opml>
