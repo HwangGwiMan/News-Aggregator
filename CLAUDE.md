@@ -408,9 +408,11 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 - **e2e** job (`frontend/`, #33): 실제 브라우저(Playwright, Chromium) 테스트. `npm ci` → `npx playwright install --with-deps chromium` → `npm run test:e2e`. 백엔드 없이 가짜 API로 빌드한 화면을 확인한다(이유와 기준은 `frontend/CLAUDE.md` "테스트"). frontend job과 나란히 돌아 CI 전체 시간을 늘리지 않는다. 실패하면 보고서·스크린샷을 artifact `e2e-report`로 올림(7일)
 - **image** job: 배포 이미지를 빌드하고 운영 compose(`deploy/compose.yaml`)를 **그대로** 띄워 요청해 본다. 레지스트리에는 올리지 않는다(배포는 서버에서 빌드)
   - 이유: 테스트가 모두 통과해도 이미지가 뜨지 않는 경우(`Dockerfile`·`.dockerignore`·compose 실수, 환경변수 이름 오타, 화면 파일 누락)는 지금까지 첫 배포 날 서버에서야 드러났다. 두 세션이 모두 이미지에 들어가는 파일을 고친다
-  - 순서: 테스트용 `deploy/.env`를 만듦(계정 `ci`, 해시는 테스트 계정과 같은 `test-password`) → `docker compose config --quiet` → `build` → `up -d --wait`(app·backup이 healthy가 될 때까지, 시작하지 못하면 실패) → `.github/scripts/image-smoke-test.sh`. 실패하면 compose 상태와 로그를 출력
+  - 순서: 테스트용 `deploy/.env`를 만듦(계정 `ci`, 해시는 테스트 계정과 같은 `test-password`) → `docker compose config --quiet` → `build` → 80·443 포트가 비어 있는지 확인 → `up -d --wait`(app·backup이 healthy가 될 때까지, 시작하지 못하면 실패) → `.github/scripts/image-smoke-test.sh`. 실패하면 compose 상태와 로그, 80·443을 쓰는 프로세스를 출력
   - smoke test(`image-smoke-test.sh https://localhost ci test-password`): http→https, 첫 페이지와 화면 주소가 빌드된 `index.html`인지, `/assets/` 스크립트(1년 캐시), health, 로그인 전 401 ProblemDetail + CSRF 쿠키, 로그인 204 + `Secure` 세션 쿠키, 로그인 뒤 `/api/auth/me`·`/api/sources`. 로컬에서도 같은 스택에 돌릴 수 있다(네 번째 인자로 http 주소)
   - 레이어 캐시(GitHub Actions 캐시)는 쓰지 않는다: 시간 대부분(Gradle `bootJar`, 캐시 없이 약 90초 중 65초)은 `src/`가 바뀌면 어차피 다시 돌고, 의존성은 Dockerfile의 캐시 마운트에 있어 내보내지지 않는다. 캐시를 쓰려면 외부 액션이 더 필요해 얻는 것보다 늘어나는 것이 많다. 다른 job과 동시에 돌아 CI 전체는 1분 남짓 늘어난다
+  - **외부 요인 실패는 알아보게만 하고 job을 다시 실행한다** (#101): 이미지 빌드가 Maven Central의 요청 제한(`status code 429`)에 걸리거나, 러너의 80·443을 이미 다른 것이 쓰고 있으면 이유를 적은 오류 표시(`::error`, PR 화면에 보임)를 남기고 실패한다. 코드가 깨진 실패와 구분하기 위해서다. 둘 다 한 번씩 본 일(2026-12-09)이라 설정을 바꾸지 않았다
+    - 다시 볼 기준: 같은 실패가 되풀이되면 429는 의존성 캐시(위 레이어 캐시 결정을 다시 봄) 또는 재시도, 포트는 CI에서만 Caddy 포트를 바꾸는 compose 덮어쓰기(포트만, "운영 compose를 그대로"의 예외로 이유를 적음)
 - 바뀐 경로로 job을 거르지(paths filter) 않는다: 나중에 필수 검사로 걸면 건너뛴 job이 "대기 중"으로 남는다
 - 권한은 `contents: read`만. 같은 PR에 새로 푸시하면 이전 실행은 취소(main은 끝까지). job마다 `timeout-minutes`(멈춘 컨테이너가 러너를 6시간 잡지 않게)
 - 액션은 주 버전 태그로 고정 (`checkout@v7`, `setup-java@v6`, `setup-gradle@v6`, `setup-node@v7`, `upload-artifact@v7`)
