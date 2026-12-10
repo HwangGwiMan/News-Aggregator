@@ -35,13 +35,18 @@ public class RssAdapter implements SourceAdapter {
     /** 피드에는 링크가 절대 URL로 들어 있고 소스별 설정도 없어서 source는 쓰지 않는다. */
     @Override
     public List<RawArticle> adapt(Source source, FetchResult fetched) {
-        SyndFeed feed = parse(fetched);
+        SyndFeed feed = parseFeed(fetched);
         return feed.getEntries().stream()
                 .map(this::toRawArticle)
                 .toList();
     }
 
-    private SyndFeed parse(FetchResult fetched) {
+    /**
+     * 본문을 피드로 읽는다. 피드 찾기(FeedLinkExtractor)도 "받은 것이 피드인가"를 이것으로 판단한다(인코딩 판단을 한 곳에 둠).
+     *
+     * @throws AdapterException 피드가 아니거나 읽을 수 없을 때
+     */
+    static SyndFeed parseFeed(FetchResult fetched) {
         // XmlReader가 BOM → XML 선언(encoding="EUC-KR" 등) → Content-Type 순서로 인코딩을 판단한다.
         // lenient=true: 선언과 헤더가 서로 어긋나도 최대한 읽는다. (실제 피드에서 흔하다)
         try (XmlReader reader = new XmlReader(

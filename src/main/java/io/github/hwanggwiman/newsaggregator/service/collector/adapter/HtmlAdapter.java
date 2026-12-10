@@ -66,7 +66,7 @@ public class HtmlAdapter implements SourceAdapter {
      * @throws AdapterException HTML을 읽을 수 없거나 기사 선택자에 맞는 요소가 없을 때
      */
     public HtmlExtraction extract(String baseUrl, HtmlSelectors selectors, FetchResult fetched) {
-        Document document = parse(fetched, baseUrl);
+        Document document = parseDocument(fetched, baseUrl);
 
         Elements items = document.select(selectors.itemSelector());
         if (items.isEmpty()) {
@@ -86,9 +86,9 @@ public class HtmlAdapter implements SourceAdapter {
     /**
      * 인코딩: HTTP Content-Type의 charset → 없으면 jsoup이 BOM과 meta charset을 보고 판단한다(HTML 명세의 우선순위).
      * 기준 URL: 받은 페이지 주소. 문서에 base href가 있으면 jsoup이 그것으로 바꾼다(상대 base href는 받은 주소 기준).
-     * 상대 링크는 이 기준으로 절대 URL이 된다.
+     * 상대 링크는 이 기준으로 절대 URL이 된다. 피드 찾기(FeedLinkExtractor)도 같은 규칙으로 읽는다.
      */
-    private Document parse(FetchResult fetched, String baseUri) {
+    static Document parseDocument(FetchResult fetched, String baseUri) {
         try (InputStream in = new ByteArrayInputStream(fetched.body())) {
             return Jsoup.parse(in, charset(fetched.contentType()), baseUri);
         } catch (IOException e) {

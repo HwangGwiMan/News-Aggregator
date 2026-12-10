@@ -11,12 +11,15 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import io.github.hwanggwiman.newsaggregator.config.ClockConfig;
 import io.github.hwanggwiman.newsaggregator.config.SecurityConfig;
 import io.github.hwanggwiman.newsaggregator.domain.SourceType;
+import io.github.hwanggwiman.newsaggregator.dto.FeedDiscoveryRequest;
+import io.github.hwanggwiman.newsaggregator.dto.FeedDiscoveryResponse;
 import io.github.hwanggwiman.newsaggregator.dto.HtmlPreviewRequest;
 import io.github.hwanggwiman.newsaggregator.dto.HtmlPreviewResponse;
 import io.github.hwanggwiman.newsaggregator.dto.HtmlSelectorsDto;
 import io.github.hwanggwiman.newsaggregator.dto.SourceCreateRequest;
 import io.github.hwanggwiman.newsaggregator.dto.SourceResponse;
 import io.github.hwanggwiman.newsaggregator.dto.SourceUpdateRequest;
+import io.github.hwanggwiman.newsaggregator.service.collector.FeedDiscoveryService;
 import io.github.hwanggwiman.newsaggregator.service.collector.HtmlPreviewService;
 import io.github.hwanggwiman.newsaggregator.service.collector.adapter.AdapterException;
 import io.github.hwanggwiman.newsaggregator.service.collector.fetcher.BlockedAddressException;
@@ -65,6 +68,9 @@ class SourceControllerTest {
 
     @MockitoBean
     HtmlPreviewService htmlPreviewService;
+
+    @MockitoBean
+    FeedDiscoveryService feedDiscoveryService;
 
     private MvcTestResult post(String uri, String json) {
         return mvc.post().uri(uri).contentType(MediaType.APPLICATION_JSON).content(json).exchange();
@@ -601,6 +607,88 @@ class SourceControllerTest {
                     blocked.getMessage(), new ResourceAccessException("I/O error", blocked)));
 
             assertProblem(post(URI, VALID), HttpStatus.UNPROCESSABLE_CONTENT);
+        }
+    }
+
+    @Nested
+    class FeedDiscovery {
+
+        private static final String URI = "/api/sources/feed-discovery";
+
+        @Test
+        void returns200WithCandidates() {
+            given(feedDiscoveryService.discover(any())).willReturn(new FeedDiscoveryResponse(
+                    "https://www.example.com/",
+                    List.of(new FeedDiscoveryResponse.Feed("https://www.example.com/rss", "전체 기사",
+                                    FeedDiscoveryResponse.FeedType.RSS, null),
+                            new FeedDiscoveryResponse.Feed("https://www.example.com/atom", null,
+                                    FeedDiscoveryResponse.FeedType.ATOM, 7L))));
+
+            MvcTestResult result = post(URI, "{\"url\": \"https://example.com\"}");
+
+            assertThat(result).hasStatus(HttpStatus.OK);
+            assertThat(result).bodyJson().isStrictlyEqualTo("""
+                    {"finalUrl": "https://www.example.com/", "feeds": [
+                      {"url": "https://www.example.com/rss", "title": "전체 기사", "type": "RSS",
+                       "registeredSourceId": null},
+                      {"url": "https://www.example.com/atom", "title": null, "type": "ATOM",
+                       "registeredSourceId": 7}]}
+                    """);
+            verify(feedDiscoveryService).discover(new FeedDiscoveryRequest("https://example.com"));
+        }
+
+        @Test
+        void noCandidatesIsOkWithEmptyList() {
+            given(feedDiscoveryService.discover(any())).willReturn(new FeedDiscoveryResponse(null, List.of()));
+
+            MvcTestResult result = post(URI, "{\"url\": \"https://example.com\"}");
+
+            assertThat(result).hasStatus(HttpStatus.OK);
+            assertThat(result).bodyJson().isStrictlyEqualTo("{\"finalUrl\": null, \"feeds\": []}");
+        }
+
+        @Test
+        void urlIsValidatedLikeRegistration() {
+            assertInvalidFields(post(URI, "{}"), "url");
+            assertInvalidFields(post(URI, "{\"url\": \"ftp://example.com/\"}"), "url");
+            assertInvalidFields(post(URI, "{\"url\": \"example.com\"}"), "url");
+            verifyNoInteractions(feedDiscoveryService);
+        }
+
+        @Test
+        void neitherFeedNorHtmlIsUnprocessable() {
+            given(feedDiscoveryService.discover(any())).willThrow(
+                    new AdapterException("피드도 HTML 페이지도 아님 (Content-Type: image/png)"));
+
+            MvcTestResult result = post(URI, "{\"url\": \"https://example.com/logo.png\"}");
+
+            assertProblem(result, HttpStatus.UNPROCESSABLE_CONTENT);
+            assertThat(result).bodyJson().extractingPath("$.detail").asString().contains("image/png");
+        }
+
+        @Test
+        void robotsDisallowedIsUnprocessable() {
+            given(feedDiscoveryService.discover(any())).willThrow(
+                    new RobotsDisallowedException("robots.txt가 허용하지 않음"));
+
+            assertProblem(post(URI, "{\"url\": \"https://example.com\"}"), HttpStatus.UNPROCESSABLE_CONTENT);
+        }
+
+        @Test
+        void blockedAddressIsUnprocessable() {
+            BlockedAddressException blocked = new BlockedAddressException("내부 주소라 요청하지 않음: example.com");
+            given(feedDiscoveryService.discover(any())).willThrow(new FetchException("https://example.com",
+                    blocked.getMessage(), new ResourceAccessException("I/O error", blocked)));
+
+            assertProblem(post(URI, "{\"url\": \"https://example.com\"}"), HttpStatus.UNPROCESSABLE_CONTENT);
+        }
+
+        @Test
+        void fetchFailureIsBadGateway() {
+            given(feedDiscoveryService.discover(any())).willThrow(
+                    new FetchException("https://example.com", "HTTP 404"));
+
+            assertProblem(post(URI, "{\"url\": \"https://example.com\"}"), HttpStatus.BAD_GATEWAY);
         }
     }
 }

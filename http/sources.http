@@ -127,6 +127,18 @@ Content-Type: application/json
   }
 }
 
+### 사이트 주소로 피드 찾기 → 200. 사이트가 <link rel="alternate">로 알려 주는 RSS·Atom 피드 후보 (저장하지 않음)
+# 넣은 주소가 피드 자체면 그 주소 하나가 후보. 후보가 없으면 feeds: [] (그 사이트가 알려 주지 않음)
+# 응답: finalUrl(리다이렉트됐으면 실제로 받은 주소, 아니면 null), feeds[{url, title, type(RSS/ATOM), registeredSourceId(이미 등록됐으면 id)}] 최대 20개
+# 오류: 피드도 HTML도 아님·robots.txt 금지·내부 주소 → 422, 상대 사이트에서 받지 못함(404, 타임아웃 등) → 502
+POST {{host}}/api/sources/feed-discovery
+X-XSRF-TOKEN: {{xsrf}}
+Content-Type: application/json
+
+{
+  "url": "https://example.com"
+}
+
 ### HTML 선택자 변경: 설정 전체를 바꾼다. 조건부 요청 값과 실패 기록이 초기화되고 바로 수집 대상이 된다
 PATCH {{host}}/api/sources/2
 X-XSRF-TOKEN: {{xsrf}}

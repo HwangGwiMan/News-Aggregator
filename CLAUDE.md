@@ -27,7 +27,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 각 단계는 인터페이스로 분리해서 독립적으로 테스트할 수 있게 유지한다.
 
 ## 현재 상태
-- 동작하는 것: 수집 파이프라인 전 단계(RSS/Atom·HTML 수집, 자동 수집, 조건부 요청, robots.txt 확인, 외부 요청 주소 제한), 기사 목록·검색 API(라벨 필터, 즐겨찾기 포함), 소스 관리 API(HTML 선택자 미리보기, 라벨 포함), API 인증(한 명이 쓰는 세션 로그인), 배포 이미지·운영 compose(아래 "배포"). 기능별 규칙과 결정은 아래 "도메인 결정 사항", 코드 위치는 "구조"
+- 동작하는 것: 수집 파이프라인 전 단계(RSS/Atom·HTML 수집, 자동 수집, 조건부 요청, robots.txt 확인, 외부 요청 주소 제한), 기사 목록·검색 API(라벨 필터, 즐겨찾기 포함), 소스 관리 API(HTML 선택자 미리보기, 피드 찾기, 라벨 포함), API 인증(한 명이 쓰는 세션 로그인), 배포 이미지·운영 compose(아래 "배포"). 기능별 규칙과 결정은 아래 "도메인 결정 사항", 코드 위치는 "구조"
 - 이력(언제 무엇을 왜 바꿨나)은 git 커밋과 PR이 원본이다 (`git log --oneline`, squash merge라 기능 하나 = 커밋 하나)
 - 작업 요약과 배운 점: **`docs/worklog.md`**
 - 다음 작업은 **GitHub Issues**로 관리 (라벨 `backend`/`frontend`, 계획은 이슈 본문). 백엔드 쪽 현재 순서:
@@ -207,10 +207,27 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
     - `502`: robots.txt를 가져올 수 없음(429·5xx·연결 실패·타임아웃: `RobotsDisallowedException.isUnavailable()`), 그 밖의 `FetchException`(404, 타임아웃, 크기 초과 등)
     - 내부 주소를 502로 두지 않는 이유: 상대 사이트가 실패한 게 아니라 우리가 거부한 것이고 사용자가 URL을 고쳐야 함. 502는 "나중에 다시"로 읽힘
     - robots.txt를 가져올 수 없는 경우는 명세상 "금지"라 수집기는 실패로 기록하지만, 미리보기에서 422로 두면 상대 서버가 잠깐 아픈 것인데 사용자가 설정을 의심하게 되므로 502
-    - 수집 단계 예외는 Dispatcher가 안에서 잡으므로 컨트롤러까지 올라오는 것은 미리보기뿐
+    - 수집 단계 예외는 Dispatcher가 안에서 잡으므로 컨트롤러까지 올라오는 것은 미리보기와 피드 찾기뿐
     - 본문(ProblemDetail)이 있는 502라 화면은 Vite 프록시의 "서버 연결 불가" 502와 Content-Type으로 구분할 수 있음
   - 요청 안에서 외부 HTTP를 기다림(robots.txt + 페이지, 각각 최대 연결 5초 + 읽기 10초). DB를 쓰지 않으므로 트랜잭션 없음. 저장하지 않으므로 "한 소스는 한 곳에서만 수집"과 충돌하지 않음
   - 로그인한 주인만 부를 수 있다. 주소 제한·크기 제한·원문 미반환은 계정·세션이 새는 경우를 위해 그대로 둔다. 미리보기의 속도 제한은 두지 않음(부르는 사람이 주인뿐)
+- 피드 찾기 (`POST /api/sources/feed-discovery`, `service/collector/FeedDiscoveryService` → `adapter/FeedLinkExtractor`): 사이트 주소로 RSS·Atom 피드 후보를 찾는다. 저장하지 않음
+  - 본문 `{url}`, 검증·URL 처리는 미리보기와 같음. 응답 `{finalUrl, feeds: [{url, title, type, registeredSourceId}]}`, 후보가 없으면 `200` + `[]`(입력이 틀린 게 아니라 사이트가 알려 주지 않음)
+    - `finalUrl`: 미리보기와 같은 규칙. `type`: `RSS`/`ATOM`(dto의 enum. 수집기의 `FeedFormat`과 따로 둠). `registeredSourceId`: 같은 URL로 등록된 소스 id(후보 URL들을 쿼리 한 번 `findIdAndUrlByUrlIn`으로)
+  - 요청은 미리보기와 같은 단계: robots.txt 확인(리다이렉트된 주소 포함) → Fetcher(조건부 요청 없음). 받은 HTML 원문은 돌려주지 않음
+  - 판단 순서 (`FeedLinkExtractor`):
+    - **먼저 ROME으로 읽어 본다**. 읽히면 넣은 주소가 피드 자체라 그 주소 하나가 후보(제목은 피드 제목에서 태그·엔티티를 푼 글자). 피드를 `text/html`·`text/plain`으로 내보내는 서버가 흔해 Content-Type보다 내용을 믿는다. HTML은 대부분 DOCTYPE에서 ROME이 바로 거부해 비용이 거의 없다
+      - 후보 주소는 리다이렉트됐어도 **넣은 주소**(받은 주소는 `finalUrl`). 소스 URL을 자동으로 바꾸지 않는 결정과 같음
+    - HTML(Content-Type이 `text/html`·`application/xhtml+xml`이거나 없음/읽을 수 없음)이면 `<link>` 중 `rel`에 낱말 `alternate`가 있고(대소문자 무시) `type`이 `application/rss+xml`/`application/atom+xml`(파라미터 무시)인 것. 본문의 `<a>` 링크는 보지 않음
+    - 둘 다 아니면 `AdapterException`(422): Content-Type이 `…xml`이면 ROME이 못 읽은 이유("피드를 읽을 수 없음: …"), 아니면 "피드도 HTML 페이지도 아님 (Content-Type: …)"
+    - 피드·HTML 읽기(인코딩 판단 포함)는 `RssAdapter.parseFeed`, `HtmlAdapter.parseDocument`를 같이 쓴다 (규칙이 두 곳으로 갈라지지 않게)
+  - 후보 정리: `href`는 HTML Adapter와 같은 기준(받은 주소, `<base href>`)으로 절대 주소 → **등록과 같은 형태**(공백 제거, 한글 도메인 punycode, http/https만). 그래야 "이미 등록됨" 비교와 화면의 등록 요청이 같은 문자열. 같은 주소는 하나로(먼저 나온 것), 문서 순서, 최대 20개(`MAX_FEEDS`)
+  - 제목: 제어 문자·유니코드 공백을 공백 하나로, 비면 null, **소스 이름 최대 길이(100자)로 자름**(두 칸짜리 글자를 반으로 자르지 않음). 화면이 이 제목으로 이름 칸을 채우므로 그대로 등록해도 검증에 걸리지 않게
+  - 정한 것 (#97):
+    - **robots.txt를 확인한다**: 받을 것이 피드인지 페이지인지는 받아 봐야 알고, 페이지를 요청하는 기능(HTML 소스, 미리보기)과 규칙을 하나로. 한계: robots.txt가 막은 경로의 피드 주소를 직접 넣으면 422 (RSS 소스는 robots.txt를 보지 않아 등록은 됨)
+    - **후보를 받아 피드인지 확인하지 않는다**: 요청이 후보 수만큼 늘어 응답이 느려진다(각각 최대 15초). 등록도 피드를 확인하지 않고 첫 수집의 `lastError`로 알 수 있다
+    - **흔한 경로(`/feed`, `/rss.xml`)를 짐작해 요청하지 않는다**: 짐작한 요청이 늘고, 틀린 주소가 피드처럼 보일 수 있다
+  - 오류는 미리보기와 같은 기준: `422` 피드도 HTML도 아님·robots.txt 규칙이 금지·내부 주소, `502` 그 밖의 `FetchException`·robots.txt를 가져올 수 없음. 트랜잭션 없음(등록 여부 조회만 그 쿼리의 트랜잭션)
 - 기사 목록 조회 (`GET /api/items?sourceId=&label=&bookmarked=&q=&cursor=&size=`, `ItemController` → `ItemQueryService` → `ItemRepository.findPage`):
   - 정렬: **표시 시각(`item.display_at`) 내림차순, 같으면 `id` 내림차순**. 한 수집분은 `created_at`이 같아 동률이 흔하므로 `id`가 필수
   - 표시 시각 = `coalesce(published_at, created_at)`. DB 생성 컬럼(Flyway V4, `STORED`)으로 규칙을 한 곳에 둔다. 엔티티에서는 `@Generated` 읽기 전용
@@ -396,7 +413,7 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
 ## 구조
 - 기본 패키지: `io.github.hwanggwiman.newsaggregator`
 - **계층별 패키지 구조** (기본 패키지 아래):
-  - `controller`: HTTP 요청/응답 처리 (`SourceController`, `ItemController`, `LabelController`, 로그인 `AuthController`, 공통 오류 처리 `ApiExceptionHandler`)
+  - `controller`: HTTP 요청/응답 처리 (`SourceController`(피드 찾기 포함), `ItemController`, `LabelController`, 로그인 `AuthController`, 공통 오류 처리 `ApiExceptionHandler`)
   - `service`: 비즈니스 로직, 트랜잭션 경계 (루트: 기사 조회 `ItemQueryService`, 즐겨찾기 `ItemBookmarkService`, `ItemNotFoundException`)
     - `service/source`: 소스 관리 (`SourceService`, 서비스 예외)
     - `service/auth`: 로그인 시도 제한 (`LoginAttemptLimiter`, `LoginRateLimitedException`)
@@ -405,8 +422,8 @@ Dispatcher → Fetcher → Adapter → Normalizer → Item 저장
       - `normalizer`: Normalizer 단계 (`ArticleNormalizer`, `UrlNormalizer`, `DedupKeyGenerator` 등)
       - `store`: Item 저장 단계 (`ArticleStore`, `SaveResult`)
       - `fetcher`: Fetcher 단계 (`Fetcher`, `HttpFetcher`, 리다이렉트 전 확인 `RedirectCheck`, `FetchOutcome`, `FetchResult`, `CacheValidators`, 실패 이유 문구 `RequestFailureReason`, robots.txt 확인 `RobotsPolicy`/`HttpRobotsPolicy`/`RobotsDisallowedException`, 주소 제한 `OutboundAddressPolicy`/`PublicAddressPolicy`/`GuardedRedirectInterceptor`/`BlockedAddressException`)
-      - `adapter`: Adapter 단계 (`SourceAdapter`, `RssAdapter`, `HtmlAdapter`, `HtmlExtraction`, `HtmlDateTimeParser`)
-      - 루트: 단계를 잇는 `SourceCollector`, `CollectResult`, 저장 없이 단계를 거치는 선택자 미리보기 `HtmlPreviewService`
+      - `adapter`: Adapter 단계 (`SourceAdapter`, `RssAdapter`, `HtmlAdapter`, `HtmlExtraction`, `HtmlDateTimeParser`, 피드 후보 찾기 `FeedLinkExtractor`/`FeedLink`/`FeedFormat`)
+      - 루트: 단계를 잇는 `SourceCollector`, `CollectResult`, 저장 없이 단계를 거치는 선택자 미리보기 `HtmlPreviewService`와 피드 찾기 `FeedDiscoveryService`
       - `dispatcher`: Dispatcher 단계 (`Dispatcher`, `SourceScheduleService`, `DispatchResult`)
   - `repository`: Spring Data JPA 리포지토리. 쿼리를 직접 조립해야 하면 조각 인터페이스 + `~Impl` 구현 (`ItemListQuery`/`ItemListQueryImpl`)
   - `domain`: JPA 엔티티(`Source`, `Item`, 즐겨찾기 `ItemBookmark`)와 엔티티가 쓰는 값 record (`HtmlSelectors`, `CollectSettings`), 요청 검증과 엔티티가 함께 쓰는 규칙(`SourceLabels`, 제어 문자 `ControlCharacters`)
