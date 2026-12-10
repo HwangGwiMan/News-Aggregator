@@ -6,8 +6,10 @@ import {
   mountApp,
   problemResponse,
   source,
+  stubApi,
   stubServer,
 } from '@/__tests__/support'
+import * as download from '@/utils/download'
 
 // "다음 수집"이 현재 시각과 비교하므로 Date만 고정한다 (source()의 기본 다음 수집은 02:00).
 beforeEach(() => {
@@ -86,7 +88,7 @@ describe('SourcesView', () => {
       wrapper.findAll('button').find((b) => b.attributes('aria-label') === label)!
     const card = (wrapper: Wrapper, name: string) =>
       wrapper.findAll('article').find((a) => a.get('h3').text() === name)!
-    const refreshButton = (wrapper: Wrapper) => wrapper.get('.toolbar button')
+    const refreshButton = (wrapper: Wrapper) => wrapper.get('.toolbar button.refresh')
 
     /** 응답 시점을 테스트가 정하는 서버로 소스 관리 화면을 띄운다. 첫 목록은 바로 응답한다 */
     async function setup() {
@@ -185,7 +187,7 @@ describe('SourcesView', () => {
       wrapper.findAll('button').find((b) => b.attributes('aria-label') === label)!
     const card = (wrapper: Wrapper, name: string) =>
       wrapper.findAll('article').find((a) => a.get('h3').text() === name)!
-    const refreshButton = (wrapper: Wrapper) => wrapper.get('.toolbar button')
+    const refreshButton = (wrapper: Wrapper) => wrapper.get('.toolbar button.refresh')
     const sourcesRequests = (requests: { url: string; method: string }[]) =>
       requests.filter((r) => r.url === '/api/sources' && r.method === 'GET')
 
@@ -322,6 +324,77 @@ describe('SourcesView', () => {
 
       await vi.advanceTimersByTimeAsync(15_000)
       expect(sourcesRequests(requests)).toHaveLength(count + 2)
+    })
+  })
+
+  describe('OPML 내보내기', () => {
+    const exportButton = (wrapper: Awaited<ReturnType<typeof mountApp>>['wrapper']) =>
+      wrapper.findAll('.toolbar button').find((b) => b.text().includes('내보내'))!
+
+    function opmlFile() {
+      return new Response('<opml version="2.0"/>', {
+        headers: {
+          'Content-Type': 'text/x-opml; charset=UTF-8',
+          'Content-Disposition': 'attachment; filename="news-aggregator-20261204.opml"',
+        },
+      })
+    }
+
+    it('받은 파일을 서버가 알려 준 이름으로 내려받게 하고, 빠진 HTML 소스 수를 알린다', async () => {
+      const saved: string[] = []
+      vi.spyOn(download, 'saveBlob').mockImplementation((_blob, name) => saved.push(name))
+      const { fetch, requests } = controllableFetch()
+      vi.stubGlobal('fetch', fetch)
+      const mounting = mountApp('/sources')
+      await flushPromises()
+      requests[0]!.respond(
+        jsonResponse([
+          source(1, '경향'),
+          source(2, '블로그', true, { type: 'HTML' }),
+          source(3, '사이트', false, { type: 'HTML' }),
+        ]),
+      )
+      const { wrapper } = await mounting
+      const status = wrapper.get('.export-status')
+      expect(status.attributes('aria-live')).toBe('polite')
+      expect(status.text()).toBe('')
+
+      await exportButton(wrapper).trigger('click')
+      expect(exportButton(wrapper).text()).toBe('내보내는 중…')
+      expect(exportButton(wrapper).attributes('disabled')).toBeDefined()
+      expect(status.text()).toBe('OPML 파일을 받는 중…')
+      const exports = requests.filter((r) => r.url === '/api/sources/opml')
+      expect(exports.map((r) => r.method)).toEqual(['GET'])
+      exports[0]!.respond(opmlFile())
+      await flushPromises()
+
+      expect(saved).toEqual(['news-aggregator-20261204.opml'])
+      expect(exportButton(wrapper).text()).toBe('OPML 내보내기')
+      expect(wrapper.get('.export-status').text()).toBe(
+        "'news-aggregator-20261204.opml' 파일을 내려받았습니다. RSS 소스만 들어 있습니다(꺼진 소스 포함). HTML 소스 2개는 OPML로 나타낼 수 없어 빠졌습니다.",
+      )
+      vi.restoreAllMocks()
+    })
+
+    it('실패하면 내려받지 않고 알린다', async () => {
+      const save = vi.spyOn(download, 'saveBlob').mockImplementation(() => {})
+      stubApi(({ path }) =>
+        path === '/api/sources/opml'
+          ? problemResponse(500, '서버 오류가 발생했습니다')
+          : jsonResponse([source(1, '경향')]),
+      )
+      const { wrapper } = await mountApp('/sources')
+
+      await exportButton(wrapper).trigger('click')
+      await flushPromises()
+
+      expect(save).not.toHaveBeenCalled()
+      expect(wrapper.get('.export-error').attributes('role')).toBe('alert')
+      expect(wrapper.get('.export-error').text()).toBe(
+        'OPML 파일을 내보내지 못했습니다. 서버 오류가 발생했습니다',
+      )
+      expect(wrapper.get('.export-status').text()).toBe('')
+      vi.restoreAllMocks()
     })
   })
 })

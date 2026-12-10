@@ -72,6 +72,7 @@
 - 상태를 바꾸는 요청은 `client.ts`의 `sendJson(method, path, body?)`. 오류 처리는 `getJson`과 같다(공통 `request`)
   - 본문이 있을 때만 `Content-Type: application/json`을 붙인다 (`fetch-now`처럼 본문 없는 POST에는 붙이지 않음)
   - CSRF 토큰을 붙인다 (아래 "로그인과 CSRF"). 응답이 `204`면 본문을 읽지 않고 `undefined`
+  - 파일 바이트를 그대로 보내는 요청은 `sendBlob(method, path, blob)`(#104): `Content-Type`을 붙이지 않고 CSRF·401·재시도는 `sendJson`과 같다(공통 `sendWithCsrf`). 파일을 받는 요청은 `getBlob(path)` → `{blob, headers}`(오류 처리는 `getJson`과 같고 본문을 JSON으로 읽지 않음)
 - 로그인과 CSRF (#62, API 계약은 루트 `CLAUDE.md` "API 인증"): 쓰는 사람은 한 명, 세션 쿠키 로그인
   - 로그인 안 하면 로그인·로그아웃 말고 모든 API가 `401`. 화면 파일은 로그인 없이 받으므로 로그인 화면은 앱 안에 있다
   - 로그인 상태(`composables/auth.ts`): 확인 전(`unknown`) / 로그인함(`authenticated`, 아이디) / 로그인 안 함(`anonymous`)
@@ -106,6 +107,12 @@
   - 오류 나누기는 미리보기와 같다(`toDiscoveryFailure` → 공통 `utils/remoteFailure.ts`의 `toRemoteFailure`. 미리보기의 `toPreviewFailure`도 같은 함수에 문구만 다르게 넘긴다): `400`(`errors`에 `url`), `422`(피드도 HTML도 아님, robots.txt 금지, 내부 주소), 본문 있는 `502`(상대 사이트)
     - robots.txt가 막은 경로의 피드 주소를 넣으면 422지만 RSS 소스는 robots.txt를 보지 않아 **등록은 된다**. 그래서 422 안내에 "피드 주소를 알고 있으면 바로 등록할 수 있다"를 넣는다
   - 서버는 후보를 받아 피드인지 확인하지 않는다(틀린 후보는 등록 뒤 첫 수집의 `lastError`로)
+- OPML 가져오기·내보내기 (#104, API는 루트 `CLAUDE.md` "OPML 가져오기·내보내기")
+  - 가져오기 `POST /api/sources/opml-import`: 본문은 **파일 바이트 그대로**(인코딩은 서버가 XML 선언으로 판단하므로 화면에서 글자로 읽지 않는다). **저장하지 않고** 후보만 돌려준다 → `{feeds: [{url, name|null, labels, registeredSourceId|null}], skipped: [{title|null, xmlUrl, reason}]}`
+    - 오류: `413`(1MB 넘음. 화면도 같은 한도로 보내기 전에 막는다), `422`(OPML이 아님·읽을 수 없음·500개 넘음, `detail`을 그대로 보여 줌). 문구를 보고 분기하지 않는다
+  - 등록은 고른 후보마다 기존 등록 API(`POST /api/sources`, `{name, type: 'RSS', url, labels}`). 새 API를 두지 않아 검증·409·라벨 규칙이 등록 하나에만 있다. `409`는 "이미 등록된 주소"
+    - 후보 `url`·`labels`는 서버가 등록과 같은 형태로 정리해 주므로 화면에서 다시 정리하지 않는다
+  - 내보내기 `GET /api/sources/opml` → `text/x-opml`, `Content-Disposition: attachment; filename="news-aggregator-YYYYMMDD.opml"`. **RSS 소스만, 꺼진 소스 포함**, 라벨은 폴더로
 - 소스 수정(`PATCH /api/sources/{id}`)은 **바꿀 필드만** 보낸다. 빠진 필드는 서버가 그대로 둔다 (`SourceUpdateRequest`의 필드는 모두 선택). **유형은 바꿀 수 없다**
   - URL이나 `html`을 바꾸면 수집 기록(조건부 요청 값, 실패 기록)이 초기화되고 바로 수집 대상이 된다
   - `html`은 보내면 설정 **전체**를 바꾼다 (일부 필드만 보내지 않음)
@@ -116,6 +123,7 @@
 
 ## 주소(라우트) 규칙
 - `/`: 기사 목록 (`ItemsView`), `/sources`: 소스 관리 (`SourcesView`), 그 밖의 주소: "페이지를 찾을 수 없습니다" (`NotFoundView`)
+- `/sources/import`: OPML 가져오기 (`SourceImportView`, #104). 라우트 순서상 `:id/edit`보다 앞에 둔다
 - `/sources/new`: 소스 추가, `/sources/:id/edit`: 소스 수정 (둘 다 `SourceFormView`). `/sources` 아래 자식 라우트로 묶어 상단 메뉴 "소스 관리"가 `router-link-active`로 활성 표시된다
   - id가 양의 정수가 아니면(`abc`, `0`) 요청 없이, 서버에 없으면(404) "소스를 찾을 수 없습니다"
   - 모달 대신 별도 화면: 뒤로 가기가 자연스럽고, 포커스 관리가 쉽고, 주소로 바로 들어갈 수 있다
@@ -246,6 +254,24 @@
     - 주소(`?saved=`)나 `history.state`에 넣지 않는다: 새로 고침·뒤로 가기 때 다시 뜬다. 모듈 변수는 페이지를 새로 읽으면 사라진다
     - 안내로 포커스를 옮긴다 (SPA는 화면이 바뀌어도 포커스가 그대로라 화면 낭독기가 결과를 놓친다)
   - 넣지 않은 것: 삭제 버튼(API 없음, 끄기로 대신), 저장하지 않고 떠날 때 확인창(칸이 적은 폼. 필요하면 `onBeforeRouteLeave`)
+- OPML 가져오기 (#104, `SourceImportView`, 읽기 `useOpmlImport`, 등록 `useBulkRegister`, 후보 목록 `OpmlCandidateList`, 규칙·문구 `utils/opml.ts`)
+  - **별도 화면**(`/sources/import`, 소스 관리 위 "OPML 가져오기" 링크): 후보가 수백 개일 수 있어 폼 안에 넣으면 길어지고, 뒤로 가기·포커스가 화면 단위로 자연스럽다
+  - 파일을 고르면 바로 읽어 후보를 보여 준다. 고르기만 해서는 등록되지 않는다고 칸 아래에 적는다. 다른 파일을 고르면 이전 요청은 취소하고 등록 결과도 치운다
+    - 안내 영역(`aria-live`)에 "피드 N개를 찾았습니다. 그중 n개는 이미 등록돼 있습니다. 등록할 수 없는 항목 n개는 건너뜁니다." 오류는 `role="alert"`
+  - 후보: 체크박스 + 이름 + 주소(`toDisplayUrl`) + 라벨 칩. 처음에는 등록할 수 있는 것을 **모두 고른 상태**(가져오는 목적이 대부분 전부 옮기기). "모두 고르기"/"모두 해제"
+    - 이미 등록된 후보(`registeredSourceId`)와 이번에 등록한 후보는 막고 "이미 등록됨 · 보기"/"✓ 등록함 · 보기"(수정 화면 링크)
+    - **이름은 이 화면에서 고치지 않는다**: 칸이 수백 개가 되고, 등록 뒤 수정 화면에서 고칠 수 있다. 이름이 없으면 주소의 호스트(한글 표시, 100자까지)로 등록한다
+  - 등록: "N개 등록"을 누르면 **하나씩 차례로** 보낸다(DB 저장뿐이라 수백 개도 몇 초). 진행 표시(`<progress>`, "등록 중 d / t")와 "중지"
+    - "중지"는 보낸 요청을 취소하지 않고 그 응답을 기다린 뒤 멈춘다: 취소하면 서버가 저장했는지 알 수 없다
+    - 한 후보가 실패해도 계속하고 그 행에 "등록하지 못함: 이유"(실패한 후보는 고른 채로 남아 다시 누르면 다시 보냄). 401(로그인 화면으로 감)과 서버에 닿지 못함은 남은 것도 실패하므로 멈춘다
+    - 화면을 떠나면 기다리던 요청을 취소한다(이미 등록한 것은 소스 목록에 있다)
+    - 누른 버튼이 진행 표시로 바뀌므로 포커스를 진행 표시로, 끝나면 사라지므로 요약("N개 등록했습니다. n개는 등록하지 못했습니다. n개는 보내지 않고 멈췄습니다.", `role="status"`)으로 옮긴다
+    - 등록 중에는 파일 선택·고르기를 막는다(목록이 바뀌면 진행 중인 묶음과 엇갈림)
+  - 건너뛴 항목(주소가 없거나 http/https가 아님)은 접힌 `<details>`에 이름·주소(글자, 링크 아님)·이유
+- OPML 내보내기 (#104, `useOpmlExport`, 저장은 `utils/download.ts`): 소스 관리 위 "OPML 내보내기" 버튼
+  - `<a href download>` 대신 **fetch + Blob**: 링크는 오류(401, 서버 꺼짐)를 화면이 알 수 없어 JSON 오류 본문이 파일로 저장되거나 아무 일도 안 일어난다. 받은 Blob을 `URL.createObjectURL` + 숨긴 `<a download>`로 저장하고 주소는 곧 풀어 준다
+  - 파일 이름은 `Content-Disposition`에서 읽는다(`filename*` 우선, 경로 문자가 있으면 버림). 없으면 `news-aggregator.opml`
+  - 끝나면 툴바 아래 안내(`aria-live`): "'파일' 파일을 내려받았습니다. RSS 소스만 들어 있습니다(꺼진 소스 포함)." HTML 소스가 있으면 "HTML 소스 n개는 OPML로 나타낼 수 없어 빠졌습니다."(받아 둔 소스 목록으로 셈). 실패는 `role="alert"`
 - 화면 이동 (#31, `App.vue`, 라우트 `meta.title`, `utils/pageTitle.ts`). SPA는 화면이 바뀌어도 페이지를 새로 읽지 않으므로 탭 제목과 포커스를 직접 바꾼다
   - 탭 제목: "화면 · News Aggregator". 라우트마다 `meta.title`(글자, 또는 라우트를 받는 함수)을 두고 `App.vue` 한 곳(`watchEffect`)에서 바꾼다. 화면이 따로 바꾸지 않는다(라우터와 화면이 번갈아 덮으면, 예를 들어 소스만 바꿨는데 검색어 제목이 지워진다)
     - 기사 목록은 주소의 검색어·라벨·즐겨찾기를 넣는다: "'경제' 검색 · 'AI' 라벨 · 즐겨찾기 · 기사". 서버와 같이 정리하고, 제어 문자는 빼고, 30자(코드 포인트)를 넘으면 자른다. `document.title`은 HTML로 해석되지 않는다
@@ -294,16 +320,16 @@ frontend/
 ├── package.json, package-lock.json, vite.config.ts, vitest.config.ts, playwright.config.ts, tsconfig*.json(e2e는 tsconfig.e2e.json)
 ├── eslint.config.ts, .oxlintrc.json, .prettierrc.json, .gitignore
 ├── index.html
-├── e2e/                          # 실제 브라우저 테스트 (화면·흐름별 *.spec.ts: login, items, newItems, bookmarks, sourceForm, labels, htmlPreview, feedDiscovery, navigation). support/: fakeApi.ts(가짜 백엔드), fixtures.ts(테스트마다 api), data.ts(예시 데이터)
+├── e2e/                          # 실제 브라우저 테스트 (화면·흐름별 *.spec.ts: login, items, newItems, bookmarks, sourceForm, labels, htmlPreview, feedDiscovery, opml, navigation). support/: fakeApi.ts(가짜 백엔드), fixtures.ts(테스트마다 api), data.ts(예시 데이터)
 └── src/
     ├── main.ts, App.vue          # App: 상단 메뉴 + RouterView
     ├── router/index.ts           # routes, createAppRouter(history) (테스트는 메모리 history로 만든다)
-    ├── views/                    # 주소 하나 = 화면 하나: ItemsView, SourcesView, SourceFormView(등록/수정), LoginView, NotFoundView
+    ├── views/                    # 주소 하나 = 화면 하나: ItemsView, SourcesView, SourceFormView(등록/수정), SourceImportView(OPML 가져오기), LoginView, NotFoundView
     ├── assets/main.css           # 색 변수, 기본 글꼴, 전역 클래스(.visually-hidden, .label-chip)
-    ├── api/                      # client.ts(getJson, sendJson, ApiError, NetworkError, CSRF, 401 처리), auth.ts, items.ts, sources.ts, labels.ts, types.ts
-    ├── components/               # ItemList.vue(상태별 화면), ItemCard.vue(기사 하나), HighlightedText.vue(검색어 강조), SearchBox.vue, SourceFilter.vue, SourceCard.vue(소스 하나), SourceForm.vue(등록/수정 폼), HtmlPreviewResult.vue(선택자 미리보기 결과), FeedDiscoveryResult.vue(피드 찾기 후보), LabelInput.vue(폼의 라벨 칩 입력), LabelFilter.vue(기사 목록의 라벨 칩 필터), BookmarkFilter.vue("즐겨찾기만" 토글)
-    ├── composables/              # useItems.ts(기사 목록, 페이지, 요청 취소), useBookmarks.ts(별 버튼의 낙관적 갱신·기사별 요청), useNewItemsCheck.ts(새 기사 확인), usePolling.ts(탭이 보일 때만 주기 실행), useCollectionWatch.ts(소스 관리의 수집 결과 자동 확인), useSources.ts(소스 목록), useSourceActions.ts(행별 켜기/끄기·지금 수집), useHtmlPreview.ts(선택자 미리보기 요청·취소), useFeedDiscovery.ts(피드 찾기 요청·취소), useLabels.ts(라벨 목록), flash.ts(다음 화면에 한 번 보여 줄 안내), auth.ts(로그인 상태)
-    ├── utils/                    # formatTime, formatInterval, sourceStatus, sourceForm(폼 값·PATCH 계산·오류 나누기), htmlSelectors(선택자 칸 정의·정리·비교), htmlPreview(미리보기 요청 만들기·비교·오류 나누기·요약), feedDiscovery(피드 찾기 칸 채우기·안내·오류 문구), remoteFailure(상대 사이트를 읽는 API의 오류 나누기), searchQuery(검색어 나누기·한도), labels(라벨 정리·규칙·비교, 주소의 라벨, 빈 목록 문구), highlight(강조 조각), query, url, redirect(로그인 뒤 돌아갈 주소), pageTitle(탭 제목), itemOrder(기사 정렬 순서 비교), displayUrl(한글 도메인 표시), punycode(RFC 3492 디코딩), formatWait (순수 함수)
+    ├── api/                      # client.ts(getJson, sendJson, sendBlob, getBlob, ApiError, NetworkError, CSRF, 401 처리), auth.ts, items.ts, sources.ts, labels.ts, types.ts
+    ├── components/               # ItemList.vue(상태별 화면), ItemCard.vue(기사 하나), HighlightedText.vue(검색어 강조), SearchBox.vue, SourceFilter.vue, SourceCard.vue(소스 하나), SourceForm.vue(등록/수정 폼), HtmlPreviewResult.vue(선택자 미리보기 결과), FeedDiscoveryResult.vue(피드 찾기 후보), LabelInput.vue(폼의 라벨 칩 입력), LabelFilter.vue(기사 목록의 라벨 칩 필터), BookmarkFilter.vue("즐겨찾기만" 토글), OpmlCandidateList.vue(OPML 후보 고르기·등록 상태)
+    ├── composables/              # useItems.ts(기사 목록, 페이지, 요청 취소), useBookmarks.ts(별 버튼의 낙관적 갱신·기사별 요청), useNewItemsCheck.ts(새 기사 확인), usePolling.ts(탭이 보일 때만 주기 실행), useCollectionWatch.ts(소스 관리의 수집 결과 자동 확인), useSources.ts(소스 목록), useSourceActions.ts(행별 켜기/끄기·지금 수집), useHtmlPreview.ts(선택자 미리보기 요청·취소), useFeedDiscovery.ts(피드 찾기 요청·취소), useLabels.ts(라벨 목록), useOpmlImport.ts(OPML 파일 읽기 요청), useBulkRegister.ts(고른 후보 차례로 등록·중지), useOpmlExport.ts(OPML 내려받기), flash.ts(다음 화면에 한 번 보여 줄 안내), auth.ts(로그인 상태)
+    ├── utils/                    # formatTime, formatInterval, sourceStatus, sourceForm(폼 값·PATCH 계산·오류 나누기), htmlSelectors(선택자 칸 정의·정리·비교), htmlPreview(미리보기 요청 만들기·비교·오류 나누기·요약), feedDiscovery(피드 찾기 칸 채우기·안내·오류 문구), remoteFailure(상대 사이트를 읽는 API의 오류 나누기), searchQuery(검색어 나누기·한도), labels(라벨 정리·규칙·비교, 주소의 라벨, 빈 목록 문구), highlight(강조 조각), query, url, redirect(로그인 뒤 돌아갈 주소), pageTitle(탭 제목), itemOrder(기사 정렬 순서 비교), displayUrl(한글 도메인 표시), punycode(RFC 3492 디코딩), opml(OPML 후보 규칙·문구), download(파일 이름 읽기·Blob 저장), formatWait (순수 함수)
     └── __tests__/                # App.spec.ts(메뉴 이동), support.ts(테스트 도우미: 가짜 fetch·서버, 예시 데이터, mountApp)
 ```
 - 테스트 파일은 대상 폴더의 `__tests__/`에 둔다 (`components/__tests__/ItemCard.spec.ts`)
@@ -316,6 +342,7 @@ frontend/
   - 응답 순서가 중요한 테스트(늦게 온 응답, 처리 중 화면 등)는 `support.ts`의 `controllableFetch`로 응답 시점을 테스트가 정한다. 시간(`setTimeout`)으로 맞추지 않는다. 요청마다 `method`, `body`(JSON 파싱)도 남는다
   - 같은 경로에 GET·POST·PATCH가 섞이는 화면(등록/수정)은 `stubApi(handler)`로 메서드·경로를 보고 응답하고, 받은 요청(`calls`)을 확인한다
   - 라벨 목록(`GET /api/labels`)은 화면이 덤으로 부르는 요청이라 `stubApi`·`stubServer`가 기본으로 빈 목록을 답한다. 라벨이 필요한 테스트만 `labels` 응답을 정한다
+- 파일 고르기: jsdom은 `input.files`를 바꿀 수 없어 `Object.defineProperty(input, 'files', { value: [file] })` 뒤 `change`를 보낸다. jsdom에는 `URL.createObjectURL`/`revokeObjectURL`이 없어 테스트에서 넣고, 저장(`saveBlob`)은 모듈을 `vi.spyOn`한다
 - 현재 시각에 따라 표시가 바뀌는 테스트는 `vi.useFakeTimers({ now, toFake: ['Date'] })`로 `Date`만 고정한다 (타이머까지 바꾸면 `flushPromises` 등이 멈출 수 있다)
 - 주기 실행(`usePolling`, 새 기사 알림, 수집 결과 자동 확인)은 `vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })` + `vi.advanceTimersByTimeAsync`로 시간을 넘긴다. `Date`도 바꿔야 "마지막 확인에서 지난 시간"이 함께 흐르고, `setImmediate`(`flushPromises`가 씀)는 그대로 둔다
   - 탭 가림은 `vi.spyOn(document, 'visibilityState', 'get')`으로 값을 바꾸고 `visibilitychange`를 직접 보낸다(jsdom은 늘 `visible`)
@@ -336,7 +363,8 @@ frontend/
   - 실제 백엔드로 되풀이하면 데이터가 꼬인다(기사 중복 판별이 전역, 같은 URL 소스는 409)
   - 계약(루트 `CLAUDE.md` "API 규칙", "API 인증")을 화면에 필요한 만큼만 흉내 낸다: 로그인 안 하면 401, CSRF 쿠키·헤더 검사(쿠키가 없으면 응답에 내려 줌, 로그인·로그아웃하면 새 토큰), ProblemDetail. 서버의 판단(검색 규칙, 정렬)은 흉내 내지 않는다(넣은 순서대로). 서버 규칙은 백엔드 테스트 몫
   - 가짜 데이터는 `src/api/types.ts`의 타입을 쓴다. 응답 타입이 바뀌면 가짜도 타입 검사에서 걸린다
-  - 흉내 내는 API: 로그인·로그아웃·`me`, 기사 목록(소스·라벨·검색어·즐겨찾기로 거름, 커서는 위치), 즐겨찾기 넣기·빼기(없는 기사 404), 소스 목록·하나·등록(같은 URL 409)·수정, 라벨 목록. 입력 검증(400)·미리보기·피드 찾기처럼 서버가 판단하는 응답은 테스트가 정한다
+  - 흉내 내는 API: 로그인·로그아웃·`me`, 기사 목록(소스·라벨·검색어·즐겨찾기로 거름, 커서는 위치), 즐겨찾기 넣기·빼기(없는 기사 404), 소스 목록·하나·등록(같은 URL 409)·수정, 라벨 목록. 입력 검증(400)·미리보기·피드 찾기·OPML 가져오기처럼 서버가 판단하는 응답은 테스트가 정한다
+  - 올린 파일은 `ApiRequest.rawBody`(Buffer)로 바이트 그대로 확인하고, 파일 응답은 handler가 `file: {contentType, body}`로 정한다. 내려받기는 `page.waitForEvent('download')`
   - 테스트별 응답(오류, 느린 응답)은 `api.on(method, path, handler)`. 느린 응답은 handler가 테스트가 푸는 약속(`Promise.withResolvers`)을 기다리게 한다. 받은 요청은 `api.requests`/`requestsTo`로 확인
   - 가로채는 요청은 경로가 `/api/`로 시작하는 것만 고른다. 주소에 `/api/`가 들었는지로 고르면 개발 서버의 모듈 `/src/api/items.ts`도 걸린다
 - 테스트마다 새 가짜 API가 붙는다(`e2e/support/fixtures.ts`의 `api`). 기본은 `tester`로 로그인한 상태. 데이터·로그인 상태를 정한 뒤 `page.goto`
@@ -400,6 +428,7 @@ frontend/
   - 소스 URL의 한글 도메인을 한글로 표시 (#36)
   - 기사 즐겨찾기: 별 버튼, "즐겨찾기만" 보기 (#94)
   - 소스 등록 폼에서 사이트 주소로 피드 찾기 (#98)
+  - OPML 가져오기(후보 고르기, 차례로 등록·중지)·내보내기 (#104)
 - 배포: 화면은 백엔드 이미지 하나에 함께 들어간다(Dockerfile 다단계 빌드에서 `npm ci` + `npm run build`, Node `lts`). 화면 빌드에 필요한 Node 버전이 바뀌면 `Dockerfile`도 확인 (루트 `CLAUDE.md` "배포")
-- 다음 작업은 GitHub Issues (라벨 `frontend`). 다음은 #104(OPML 가져오기·내보내기 화면, API는 #102). #28 첫 배포는 사용자 몫
+- 다음 작업은 GitHub Issues (라벨 `frontend`). 지금 열린 프론트엔드 이슈는 없다. #28 첫 배포는 사용자 몫
   - 검색 결과 개수는 API에 없다. keyset 방식이라 개수를 세려면 쿼리가 하나 더 든다. 필요해지면 백엔드 세션에 요청

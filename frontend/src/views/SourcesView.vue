@@ -5,6 +5,8 @@ import { describeError } from '@/api/client'
 import { useCollectionWatch } from '@/composables/useCollectionWatch'
 import { useSourceActions } from '@/composables/useSourceActions'
 import { useSources } from '@/composables/useSources'
+import { useOpmlExport } from '@/composables/useOpmlExport'
+import { exportMessage } from '@/utils/opml'
 import SourceCard from '@/components/SourceCard.vue'
 
 const { sources, loading, error, loaded, reload, replace, replaceAll } = useSources()
@@ -41,6 +43,15 @@ function refresh(): void {
 const sortedSources = computed(() =>
   [...sources.value].sort((a, b) => a.name.localeCompare(b.name, 'ko')),
 )
+// OPML 내보내기 (RSS 소스만, 꺼진 소스 포함). 안내에 빠진 HTML 소스 수를 넣는다
+const opmlExport = useOpmlExport()
+const exportStatus = computed(() => {
+  const name = opmlExport.savedAs.value
+  if (opmlExport.loading.value) return 'OPML 파일을 받는 중…'
+  if (name === null) return ''
+  return exportMessage(name, sources.value.filter((s) => s.type === 'HTML').length)
+})
+
 const errorMessage = computed(() => (error.value ? describeError(error.value) : null))
 </script>
 
@@ -49,11 +60,25 @@ const errorMessage = computed(() => (error.value ? describeError(error.value) : 
     <h2 tabindex="-1">소스 관리</h2>
     <div class="toolbar-actions">
       <RouterLink :to="{ name: 'source-new' }" class="add">소스 추가</RouterLink>
-      <button type="button" :disabled="loading || actions.busy.value" @click="refresh">
+      <RouterLink :to="{ name: 'source-import' }" class="add">OPML 가져오기</RouterLink>
+      <button type="button" :disabled="opmlExport.loading.value" @click="opmlExport.download()">
+        {{ opmlExport.loading.value ? '내보내는 중…' : 'OPML 내보내기' }}
+      </button>
+      <button
+        type="button"
+        class="refresh"
+        :disabled="loading || actions.busy.value"
+        @click="refresh"
+      >
         {{ loading ? '불러오는 중…' : '새로 고침' }}
       </button>
     </div>
   </div>
+  <!-- 내보내기 결과. 안내 영역은 늘 두고 내용만 바꾼다 -->
+  <p class="export-status" aria-live="polite">{{ exportStatus }}</p>
+  <p v-if="opmlExport.error.value" class="export-error" role="alert">
+    OPML 파일을 내보내지 못했습니다. {{ opmlExport.error.value }}
+  </p>
   <p v-if="flash" ref="flashEl" class="flash" role="status" tabindex="-1">{{ flash }}</p>
 
   <section :aria-busy="loading">
@@ -90,8 +115,28 @@ const errorMessage = computed(() => (error.value ? describeError(error.value) : 
 
 .toolbar-actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
-  gap: 1rem;
+  gap: 0.5rem 1rem;
+}
+
+.export-status {
+  margin: 0.5rem 0 0;
+  font-size: 0.85rem;
+  color: var(--color-muted);
+}
+
+.export-status:empty {
+  display: none;
+}
+
+.export-error {
+  margin: 0.5rem 0 0;
+  padding: 0.5rem 0.75rem;
+  color: var(--color-error);
+  border: 1px solid currentColor;
+  border-radius: 6px;
 }
 
 .add {

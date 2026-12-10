@@ -19,7 +19,7 @@ import { source } from './data'
  * - 소스 등록·수정: 같은 URL이면 409, 없는 소스는 404. 라벨은 이름순으로 돌려준다
  * - 즐겨찾기 PUT·DELETE: 204(멱등), 없는 기사는 404. 기사 목록 `bookmarked=true`면 즐겨찾기한 기사만
  * 흉내 내지 않는 것: 검색의 형태소·정렬 규칙, 입력 검증(400) 등 서버의 판단. 기사는 넣은 순서(최신순으로 넣는다)대로 돌려준다.
- * 400·422·502 같은 응답이 필요한 테스트는 on()으로 정한다.
+ * 400·422·502 같은 응답, 서버가 판단하는 응답(미리보기·피드 찾기·OPML 가져오기·내보내기)은 테스트가 on()으로 정한다.
  * 실제 백엔드와 어긋날 수 있으므로 화면 테스트에 필요한 것만 둔다. 서버 규칙 자체는 백엔드 테스트의 몫이다.
  */
 export class FakeApi {
@@ -67,6 +67,7 @@ export class FakeApi {
       path: url.pathname,
       query: url.searchParams,
       body: parseBody(request.postData()),
+      rawBody: request.postDataBuffer(),
       csrfHeader: headers['x-xsrf-token'] ?? null,
     }
     this.requests.push(call)
@@ -85,7 +86,14 @@ export class FakeApi {
     if (!cookieToken || response.rotateCsrf) {
       responseHeaders['set-cookie'] = `XSRF-TOKEN=token-${++this.tokenSeq}; Path=/; SameSite=Lax`
     }
-    if (response.body === undefined) {
+    if (response.file) {
+      await route.fulfill({
+        status: response.status,
+        headers: responseHeaders,
+        contentType: response.file.contentType,
+        body: response.file.body,
+      })
+    } else if (response.body === undefined) {
       await route.fulfill({ status: response.status, headers: responseHeaders })
     } else {
       await route.fulfill({
@@ -221,8 +229,10 @@ export interface ApiRequest {
   /** 쿼리를 뺀 경로 */
   path: string
   query: URLSearchParams
-  /** JSON 본문(파싱한 값). 없으면 undefined */
+  /** JSON 본문(파싱한 값). JSON이 아니면 글자 그대로, 없으면 undefined */
   body: unknown
+  /** 보낸 본문의 바이트 그대로 (파일 업로드: 인코딩을 바꾸지 않고 보냈는지 확인). 없으면 null */
+  rawBody: Buffer | null
   /** 보낸 X-XSRF-TOKEN 헤더 */
   csrfHeader: string | null
 }
@@ -234,6 +244,8 @@ export interface FakeResponse {
   headers?: Record<string, string>
   /** 새 CSRF 토큰 쿠키를 내려 준다 (로그인·로그아웃) */
   rotateCsrf?: boolean
+  /** JSON이 아닌 본문 (OPML 내보내기 파일). 있으면 body 대신 보낸다 */
+  file?: { contentType: string; body: string | Buffer }
 }
 
 type OverrideHandler = (

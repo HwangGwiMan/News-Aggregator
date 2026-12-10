@@ -12,6 +12,7 @@ import { loginQuery, safeRedirect } from '@/utils/redirect'
 import ItemsView from '@/views/ItemsView.vue'
 import SourcesView from '@/views/SourcesView.vue'
 import SourceFormView from '@/views/SourceFormView.vue'
+import SourceImportView from '@/views/SourceImportView.vue'
 import LoginView from '@/views/LoginView.vue'
 import NotFoundView from '@/views/NotFoundView.vue'
 
@@ -45,6 +46,13 @@ export const routes: RouteRecordRaw[] = [
         name: 'source-new',
         component: SourceFormView,
         meta: { title: '소스 추가' },
+      },
+      // OPML 파일로 여러 소스를 한꺼번에 등록. 정적 경로라 ':id/edit'보다 먼저 맞는다(vue-router가 순위로 고름)
+      {
+        path: 'import',
+        name: 'source-import',
+        component: SourceImportView,
+        meta: { title: 'OPML 가져오기' },
       },
       {
         path: ':id/edit',

@@ -1,9 +1,10 @@
-import { getJson, sendJson } from './client'
+import { getBlob, getJson, sendBlob, sendJson, type DownloadedFile } from './client'
 import type {
   FeedDiscoveryRequest,
   FeedDiscoveryResponse,
   HtmlPreviewRequest,
   HtmlPreviewResponse,
+  OpmlImportResponse,
   SourceCreateRequest,
   SourceResponse,
   SourceUpdateRequest,
@@ -20,8 +21,11 @@ export function fetchSource(id: number, signal?: AbortSignal): Promise<SourceRes
 }
 
 /** POST /api/sources (201): 등록한 소스를 돌려받는다. URL이 이미 있으면 409 */
-export function createSource(request: SourceCreateRequest): Promise<SourceResponse> {
-  return sendJson<SourceResponse>('POST', '/api/sources', request)
+export function createSource(
+  request: SourceCreateRequest,
+  signal?: AbortSignal,
+): Promise<SourceResponse> {
+  return sendJson<SourceResponse>('POST', '/api/sources', request, signal)
 }
 
 /** PATCH /api/sources/{id}: 보낸 필드만 바꾸고, 바뀐 소스 전체를 돌려받는다 */
@@ -63,4 +67,21 @@ export function discoverFeeds(
   signal?: AbortSignal,
 ): Promise<FeedDiscoveryResponse> {
   return sendJson<FeedDiscoveryResponse>('POST', '/api/sources/feed-discovery', request, signal)
+}
+
+/**
+ * POST /api/sources/opml-import (200): OPML 파일에서 등록할 수 있는 피드 후보를 읽는다. **저장하지 않는다**.
+ * 파일은 바이트 그대로 보낸다(인코딩은 서버가 XML 선언으로 판단). 등록은 고른 후보마다 createSource로.
+ * 오류: 413(1MB 초과), 422(OPML이 아님, 피드 500개 초과. detail에 안내)
+ */
+export function importOpml(file: Blob, signal?: AbortSignal): Promise<OpmlImportResponse> {
+  return sendBlob<OpmlImportResponse>('POST', '/api/sources/opml-import', file, signal)
+}
+
+/**
+ * GET /api/sources/opml: 소스 목록을 OPML 파일로. RSS 소스만(꺼진 소스 포함), HTML 소스는 빠진다.
+ * 파일 이름은 Content-Disposition에 온다(news-aggregator-YYYYMMDD.opml)
+ */
+export function exportOpml(signal?: AbortSignal): Promise<DownloadedFile> {
+  return getBlob('/api/sources/opml', signal)
 }

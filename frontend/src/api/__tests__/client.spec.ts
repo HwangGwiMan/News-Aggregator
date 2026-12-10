@@ -3,10 +3,12 @@ import {
   ApiError,
   NetworkError,
   describeError,
+  getBlob,
   getJson,
   isAbortError,
   readCsrfToken,
   readRetryAfter,
+  sendBlob,
   sendJson,
   setUnauthorizedHandler,
 } from '../client'
@@ -201,6 +203,74 @@ describe('sendJson', () => {
       throw new TypeError('Failed to fetch')
     })
     await expect(sendJson('PATCH', '/api/sources/1', {})).rejects.toBeInstanceOf(NetworkError)
+  })
+})
+
+describe('sendBlob', () => {
+  it('파일을 바이트 그대로 본문으로 보내고 JSON Content-Type은 붙이지 않는다 (CSRF 헤더는 붙임)', async () => {
+    setCookie('XSRF-TOKEN', 'token-1')
+    const fetch = stubFetch(async () => jsonResponse({ feeds: [], skipped: [] }))
+    const file = new File([new Uint8Array([0xc7, 0xd1])], 'subs.opml')
+
+    await expect(sendBlob('POST', '/api/sources/opml-import', file)).resolves.toEqual({
+      feeds: [],
+      skipped: [],
+    })
+
+    const [url, init] = fetch.mock.calls[0]!
+    const headers = new Headers(init?.headers)
+    expect(url).toBe('/api/sources/opml-import')
+    expect(init?.method).toBe('POST')
+    expect(init?.body).toBe(file)
+    expect(headers.has('Content-Type')).toBe(false)
+    expect(headers.get('X-XSRF-TOKEN')).toBe('token-1')
+    expect(headers.get('Accept')).toContain('application/problem+json')
+  })
+
+  it('토큰이 새로 생긴 403이면 같은 파일로 한 번 다시 보낸다', async () => {
+    const fetch = stubFetch(async (_url, init) => {
+      if (!new Headers(init?.headers).has('X-XSRF-TOKEN')) {
+        setCookie('XSRF-TOKEN', 'issued-by-403')
+        return problemResponse(403, 'CSRF 토큰이 없거나 맞지 않습니다')
+      }
+      return jsonResponse({ feeds: [], skipped: [] })
+    })
+    const file = new File(['<opml/>'], 'subs.opml')
+
+    await sendBlob('POST', '/api/sources/opml-import', file)
+
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch.mock.calls[1]![1]?.body).toBe(file)
+  })
+})
+
+describe('getBlob', () => {
+  it('본문을 Blob으로, 헤더와 함께 돌려준다 (JSON으로 읽지 않음)', async () => {
+    stubFetch(
+      async () =>
+        new Response('<opml version="2.0"/>', {
+          headers: {
+            'Content-Type': 'text/x-opml; charset=UTF-8',
+            'Content-Disposition': 'attachment; filename="news-aggregator-20261210.opml"',
+          },
+        }),
+    )
+
+    const file = await getBlob('/api/sources/opml')
+
+    expect(await file.blob.text()).toBe('<opml version="2.0"/>')
+    expect(file.headers.get('Content-Disposition')).toContain('news-aggregator-20261210.opml')
+  })
+
+  it('오류 응답은 getJson과 같이 ApiError, 401이면 로그인 처리를 부른다', async () => {
+    const onUnauthorized = vi.fn<() => void>()
+    setUnauthorizedHandler(onUnauthorized)
+    stubFetch(async () => problemResponse(401, '로그인이 필요합니다'))
+
+    const error = await getBlob('/api/sources/opml').catch((e: unknown) => e)
+
+    expect((error as ApiError).status).toBe(401)
+    expect(onUnauthorized).toHaveBeenCalledOnce()
   })
 })
 
