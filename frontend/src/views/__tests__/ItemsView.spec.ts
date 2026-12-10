@@ -6,7 +6,10 @@ import {
   jsonResponse,
   mountApp,
   problemResponse,
+  noContentResponse,
+  queryOf,
   source,
+  stubApi,
   stubServer,
 } from '@/__tests__/support'
 
@@ -357,6 +360,139 @@ describe('ItemsView', () => {
   })
 })
 
+describe('ItemsView (즐겨찾기)', () => {
+  /** 기사 1(즐겨찾기), 2. 즐겨찾기를 바꾸면 서버 상태도 바뀌고, ?bookmarked=true면 즐겨찾기한 기사만 */
+  function stubBookmarkServer() {
+    const items = [item(2, { title: '기사 2' }), item(1, { title: '기사 1', bookmarked: true })]
+    const calls = stubApi(({ method, path }) => {
+      if (path.startsWith('/api/sources')) return jsonResponse([source(1, '뉴스')])
+      const mark = /^\/api\/items\/(\d+)\/bookmark$/.exec(path)
+      if (mark) {
+        const target = items.find((i) => i.id === Number(mark[1]))!
+        target.bookmarked = method === 'PUT'
+        return noContentResponse()
+      }
+      if (path.startsWith('/api/items')) {
+        const only = queryOf(path).bookmarked === 'true'
+        return jsonResponse({
+          items: items.filter((i) => !only || i.bookmarked).map((i) => ({ ...i })),
+          nextCursor: null,
+        })
+      }
+      throw new Error(`예상하지 못한 요청: ${method} ${path}`)
+    })
+    return { calls, items }
+  }
+
+  const stars = (wrapper: Awaited<ReturnType<typeof mountApp>>['wrapper']) =>
+    wrapper
+      .findAll('article button.bookmark')
+      .map((b) => (b.attributes('aria-pressed') === 'true' ? '★' : '☆'))
+  const filterButton = (wrapper: Awaited<ReturnType<typeof mountApp>>['wrapper']) =>
+    wrapper.get('.bookmark-filter button')
+  const itemRequests = (calls: { method: string; path: string }[]) =>
+    calls
+      .filter((c) => c.method === 'GET' && c.path.startsWith('/api/items'))
+      .map((c) => {
+        const query = queryOf(c.path)
+        delete query.size
+        return query
+      })
+
+  it('별을 누르면 바로 바뀌고 PUT·DELETE를 보낸다', async () => {
+    const { calls } = stubBookmarkServer()
+    const { wrapper } = await mountApp('/')
+    expect(stars(wrapper)).toEqual(['☆', '★'])
+
+    const buttons = wrapper.findAll('article button.bookmark')
+    await buttons[0]!.trigger('click')
+    expect(stars(wrapper)).toEqual(['★', '★'])
+    await buttons[1]!.trigger('click')
+    expect(stars(wrapper)).toEqual(['★', '☆'])
+    await flushPromises()
+
+    expect(calls.filter((c) => c.method !== 'GET').map((c) => `${c.method} ${c.path}`)).toEqual([
+      'PUT /api/items/2/bookmark',
+      'DELETE /api/items/1/bookmark',
+    ])
+    expect(stars(wrapper)).toEqual(['★', '☆'])
+  })
+
+  it('"즐겨찾기만"을 누르면 주소(?bookmarked=true)가 바뀌고 다른 조건과 함께 요청한다. 다시 누르면 빠진다', async () => {
+    const { calls } = stubBookmarkServer()
+    const { wrapper, router } = await mountApp('/?q=기사')
+    expect(filterButton(wrapper).attributes('aria-pressed')).toBe('false')
+
+    await filterButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ q: '기사', bookmarked: 'true' })
+    expect(filterButton(wrapper).attributes('aria-pressed')).toBe('true')
+    expect(titles(wrapper)).toEqual(['기사 1'])
+
+    await filterButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ q: '기사' })
+    expect(itemRequests(calls)).toEqual([
+      { q: '기사' },
+      { q: '기사', bookmarked: 'true' },
+      { q: '기사' },
+    ])
+  })
+
+  it('"true"가 아닌 값은 요청 없이 주소에서 지운다 (다른 조건은 그대로)', async () => {
+    for (const value of ['false', 'abc']) {
+      const { calls } = stubBookmarkServer()
+      const { router } = await mountApp(`/?bookmarked=${value}&sourceId=1`)
+
+      expect(router.currentRoute.value.fullPath).toBe('/?sourceId=1')
+      expect(itemRequests(calls)).toEqual([{ sourceId: '1' }])
+    }
+  })
+
+  it('즐겨찾기만 보는 중에 별을 빼도 다시 불러올 때까지 목록에 남는다', async () => {
+    stubBookmarkServer()
+    const { wrapper } = await mountApp('/?bookmarked=true')
+    expect(titles(wrapper)).toEqual(['기사 1'])
+
+    await wrapper.get('article button.bookmark').trigger('click')
+    await flushPromises()
+
+    expect(titles(wrapper)).toEqual(['기사 1'])
+    expect(stars(wrapper)).toEqual(['☆'])
+  })
+
+  it('즐겨찾기한 기사가 없으면 그렇게 알리고, 탭 제목에도 넣는다', async () => {
+    stubApi(({ path }) =>
+      path.startsWith('/api/sources')
+        ? jsonResponse([])
+        : jsonResponse({ items: [], nextCursor: null }),
+    )
+    const { wrapper } = await mountApp('/?bookmarked=true')
+
+    expect(wrapper.text()).toContain('즐겨찾기한 기사가 없습니다.')
+    expect(document.title).toBe('즐겨찾기 · 기사 · News Aggregator')
+  })
+
+  it('바꾸지 못하면 별을 되돌리고 그 기사에 알린다', async () => {
+    stubApi(({ method, path }) => {
+      if (path.startsWith('/api/sources')) return jsonResponse([])
+      if (method === 'PUT') return problemResponse(404, '기사를 찾을 수 없습니다')
+      return jsonResponse({ items: [item(2), item(1)], nextCursor: null })
+    })
+    const { wrapper } = await mountApp('/')
+
+    await wrapper.findAll('article button.bookmark')[1]!.trigger('click')
+    await flushPromises()
+
+    expect(stars(wrapper)).toEqual(['☆', '☆'])
+    const alerts = wrapper.findAll('article [role="alert"]')
+    expect(alerts.map((a) => a.text())).toEqual([
+      '즐겨찾기를 바꾸지 못했습니다. 기사를 찾을 수 없습니다',
+    ])
+    expect(wrapper.findAll('article')[1]!.find('[role="alert"]').exists()).toBe(true)
+  })
+})
+
 describe('ItemsView (새 기사 알림)', () => {
   const INTERVAL = 60_000
 
@@ -455,5 +591,14 @@ describe('ItemsView (새 기사 알림)', () => {
     await vi.advanceTimersByTimeAsync(INTERVAL * 3)
     await flushPromises()
     expect(itemQueries(fetch)).toEqual([])
+  })
+
+  it('즐겨찾기만 보는 중에는 새 기사를 확인하지 않는다 (새로 수집한 기사는 즐겨찾기가 아니므로)', async () => {
+    const fetch = stubGrowingServer([item(1)])
+    await mountApp('/?bookmarked=true')
+
+    await vi.advanceTimersByTimeAsync(INTERVAL * 3)
+    await flushPromises()
+    expect(itemQueries(fetch)).toEqual([{ bookmarked: 'true' }])
   })
 })

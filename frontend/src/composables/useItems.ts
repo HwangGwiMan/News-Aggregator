@@ -8,6 +8,8 @@ export interface ItemFilter {
   q: string | null
   /** 이 라벨이 붙은 소스의 기사. 없으면(undefined·null) 라벨로 거르지 않는다 */
   label?: string | null
+  /** true면 즐겨찾기한 기사만. 없으면(undefined·false) 거르지 않는다 */
+  bookmarked?: boolean
 }
 
 const sameFilter = (a: ItemFilter | null | undefined, b: ItemFilter | null | undefined) =>
@@ -16,7 +18,8 @@ const sameFilter = (a: ItemFilter | null | undefined, b: ItemFilter | null | und
     !!b &&
     a.sourceId === b.sourceId &&
     a.q === b.q &&
-    (a.label ?? null) === (b.label ?? null))
+    (a.label ?? null) === (b.label ?? null) &&
+    (a.bookmarked ?? false) === (b.bookmarked ?? false))
 
 /**
  * 기사 목록 상태와 페이지 불러오기. 화면 컴포넌트는 이 상태를 보여 주기만 한다.
@@ -66,6 +69,7 @@ export function useItems(filter: Readonly<Ref<ItemFilter | null>>, pageSize = 20
           sourceId: current.sourceId,
           q: current.q,
           label: current.label,
+          bookmarked: current.bookmarked,
           cursor: nextCursor.value,
           size: pageSize,
         },
@@ -109,6 +113,15 @@ export function useItems(filter: Readonly<Ref<ItemFilter | null>>, pageSize = 20
     return load(true)
   }
 
+  /**
+   * 받아 둔 기사의 즐겨찾기 값을 바꾼다 (서버가 받아들인 뒤에 부른다, `useBookmarks`).
+   * 목록을 다시 받지 않아도 "더 보기"·새 기사 확인과 맞게 보이도록. 목록에 없으면 아무것도 하지 않는다
+   */
+  function setBookmarked(id: number, bookmarked: boolean): void {
+    const item = items.value.find((i) => i.id === id)
+    if (item) item.bookmarked = bookmarked
+  }
+
   watch(
     filter,
     (now, before) => {
@@ -119,5 +132,5 @@ export function useItems(filter: Readonly<Ref<ItemFilter | null>>, pageSize = 20
   // 이 상태를 쓰는 컴포넌트가 사라지면 진행 중인 요청도 취소한다.
   onScopeDispose(() => inFlight?.abort())
 
-  return { items, loading, error, loaded, hasMore, loadMore, retry, reload }
+  return { items, loading, error, loaded, hasMore, loadMore, retry, reload, setBookmarked }
 }

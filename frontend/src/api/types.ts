@@ -21,6 +21,8 @@ export interface ItemResponse {
   collectedAt: string
   /** 정렬 기준이자 화면에 보여 줄 시각 (발행 시각, 없으면 수집 시각) */
   displayAt: string
+  /** 즐겨찾기했는지 (#93). 라벨과 달리 기사마다 다른 값이라 기사에 실려 온다 */
+  bookmarked: boolean
   source: SourceRef
 }
 

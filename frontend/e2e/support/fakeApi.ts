@@ -17,6 +17,7 @@ import { source } from './data'
  * - CSRF: 쿠키 `XSRF-TOKEN`이 없으면 응답에 새로 내려 주고, 바꾸는 요청은 쿠키와 헤더 `X-XSRF-TOKEN`이 같아야 한다(아니면 403)
  * - 로그인·로그아웃하면 토큰을 새로 내려 준다
  * - 소스 등록·수정: 같은 URL이면 409, 없는 소스는 404. 라벨은 이름순으로 돌려준다
+ * - 즐겨찾기 PUT·DELETE: 204(멱등), 없는 기사는 404. 기사 목록 `bookmarked=true`면 즐겨찾기한 기사만
  * 흉내 내지 않는 것: 검색의 형태소·정렬 규칙, 입력 검증(400) 등 서버의 판단. 기사는 넣은 순서(최신순으로 넣는다)대로 돌려준다.
  * 400·422·502 같은 응답이 필요한 테스트는 on()으로 정한다.
  * 실제 백엔드와 어긋날 수 있으므로 화면 테스트에 필요한 것만 둔다. 서버 규칙 자체는 백엔드 테스트의 몫이다.
@@ -126,6 +127,13 @@ export class FakeApi {
       if (call.method === 'GET') return { status: 200, body: found }
       if (call.method === 'PATCH') return this.updateSource(found, call.body as SourceUpdateRequest)
     }
+    const bookmarkPath = /^\/api\/items\/(\d+)\/bookmark$/u.exec(call.path)
+    if (bookmarkPath && (call.method === 'PUT' || call.method === 'DELETE')) {
+      const found = this.items.find((i) => i.id === Number(bookmarkPath[1]))
+      if (!found) return problem(404, `기사를 찾을 수 없습니다: ${bookmarkPath[1]}`)
+      found.bookmarked = call.method === 'PUT'
+      return { status: 204 }
+    }
     return problem(404, `가짜 API에 없는 요청: ${key}`)
   }
 
@@ -171,10 +179,11 @@ export class FakeApi {
     return { status: 200, body: target }
   }
 
-  /** 조건(소스, 라벨, 검색어)으로 거르고 넣은 순서대로 나눈다. 커서는 다음 시작 위치(화면은 열어 보지 않는다) */
+  /** 조건(소스, 라벨, 검색어, 즐겨찾기만)으로 거르고 넣은 순서대로 나눈다. 커서는 다음 시작 위치(화면은 열어 보지 않는다) */
   private itemPage(query: URLSearchParams): ItemPageResponse {
     const sourceId = query.get('sourceId')
     const label = query.get('label')
+    const bookmarkedOnly = query.get('bookmarked') === 'true'
     const words = (query.get('q') ?? '').toLowerCase().split(/\s+/u).filter(Boolean)
     const labelled = new Set(
       this.sources.filter((s) => label && s.labels.includes(label)).map((s) => s.id),
@@ -182,6 +191,7 @@ export class FakeApi {
     const matched = this.items
       .filter((i) => !sourceId || String(i.source.id) === sourceId)
       .filter((i) => !label || labelled.has(i.source.id))
+      .filter((i) => !bookmarkedOnly || i.bookmarked)
       .filter((i) => {
         const text = `${i.title} ${i.summary ?? ''}`.toLowerCase()
         return words.every((word) => text.includes(word))

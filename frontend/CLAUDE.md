@@ -41,13 +41,13 @@
   - 응답을 못 받으면(네트워크 끊김) `NetworkError`. 본문 없는 502/503/504도 앞단 프록시(개발 중에는 Vite)가 백엔드에 닿지 못한 것이므로 "서버에 연결할 수 없음"으로 안내한다
   - 예상하지 못한 오류(코드 버그 등)는 내부 메시지를 화면에 그대로 보여 주지 않는다
   - 취소한 요청(AbortController)은 오류가 아니므로 보여 주지 않는다
-- 기사 목록 (`GET /api/items?sourceId=&q=&label=&cursor=&size=`):
+- 기사 목록 (`GET /api/items?sourceId=&q=&label=&bookmarked=&cursor=&size=`):
   - `nextCursor`는 **열어 보지 않는 값**이다. 받은 그대로 다음 요청의 `cursor`로 보낸다. `null`이면 마지막 페이지
   - 정렬은 서버가 정한다 (표시 시각 최신순). 화면에서 다시 정렬하지 않는다
   - 같은 기사가 두 번 오지 않는 것이 keyset 페이지 나누기의 약속이지만, 화면은 `id`로 한 번 더 걸러 혹시 겹쳐도 깨지지 않게 한다
   - 다음 페이지는 **"더 보기" 버튼**으로 불러온다 (구현·테스트가 단순하고 키보드로도 쓸 수 있다. 스크롤 끝 자동 불러오기는 필요하면 버튼 위에 덧붙인다)
   - 필터를 바꾸면 진행 중인 요청을 취소하고 첫 페이지부터 다시 불러온다. 늦게 도착한 이전 응답은 버린다 (`useItems`)
-    - 조건은 `ItemFilter { sourceId, q, label }` 하나로 받고 **값이 같으면** 다시 불러오지 않는다 (조건 객체는 주소가 바뀔 때마다 새로 만들어지므로)
+    - 조건은 `ItemFilter { sourceId, q, label, bookmarked }` 하나로 받고 **값이 같으면** 다시 불러오지 않는다 (조건 객체는 주소가 바뀔 때마다 새로 만들어지므로)
     - 조건이 `null`이면 요청하지 않고 목록을 비운다 (화면이 "보내 봐야 실패"라고 판단한 경우. 예: 한도를 넘은 검색어)
   - 새 기사 확인(#32)은 같은 조건에 `size=1`로 맨 위 한 건만 받는다. 정렬은 서버 순서(표시 시각 최신순, 같으면 `id` 큰 것 먼저)를 `utils/itemOrder.ts`의 `compareItemOrder`로 비교한다
     - 시각은 **마이크로초까지** 비교한다: 서버 시각은 마이크로초 단위인데 `Date`는 밀리초까지만 읽어 1ms 안의 두 시각을 같다고 본다. 소수 자릿수가 달라도(Java `Instant`는 끝의 0을 줄임) 같은 값으로 읽는다
@@ -64,6 +64,8 @@
   - 라벨 목록 `GET /api/labels` → `[{name, sourceCount}]` 이름순, 꺼진 소스도 센다. 폼의 입력 제안과 기사 목록의 필터 칩에 쓴다(`useLabels`). 못 불러와도 본 기능(저장, 목록)은 그대로
   - 기사 목록 `?label=`: 하나만 받는다. 서버도 같이 정리하고, 비면 조건 없음, 31자 이상·제어 문자는 400(`errors`에 `label`). 없는 라벨은 빈 목록
   - 기사 응답에는 라벨이 없다: 화면이 이미 불러오는 소스 목록으로 소스 id → 라벨을 잇는다. 같은 기사를 두 소스가 가져오면 먼저 저장한 소스의 라벨만 따라간다(중복 판별이 전역)
+- 기사 즐겨찾기 (#94, API는 루트 `CLAUDE.md` "기사 즐겨찾기"): `PUT`(넣기)·`DELETE`(빼기) `/api/items/{id}/bookmark` → 둘 다 `204`. **멱등**(이미 그 상태여도 204), 없는 기사는 `404`
+  - `ItemResponse.bookmarked`(기사마다 다른 값이라 응답에 실림). 기사 목록 `bookmarked=true`면 즐겨찾기한 기사만(다른 조건과 AND, 정렬·커서는 목록과 같음. 즐겨찾기한 순서가 아님). 화면은 켰을 때만 `true`를 보내고 끄면 보내지 않는다
 - 소스 필터 목록은 `GET /api/sources`. 이름순이고 꺼진 소스도 "(꺼짐)"을 붙여 보여 준다 (그동안 수집한 기사가 있으므로)
   - 소스 목록을 못 불러와도 기사 목록("전체")은 그대로 보여 준다
   - 목록에 없는 소스가 선택돼 있으면(주소로 들어온 없는 id) "소스 #id"로 보여 준다. 선택이 말없이 "전체"로 바뀌어 보이지 않게
@@ -121,6 +123,8 @@
 - 기사 목록의 라벨도 **주소의 `?label=`이 기준**이다. 소스·검색어와 함께 쓰고(모두 맞는 기사), 바꾸면 `push`
   - 주소의 라벨은 서버와 같이 정리한 모양으로 `replace`한다. 공백뿐이면 지운다
   - 서버가 400을 줄 라벨(31자 이상, 제어 문자)은 검색어처럼 주소에 그대로 두고 요청하지 않는다. 이유와 "라벨 조건 지우기" 버튼을 보여 준다
+- 기사 목록의 "즐겨찾기만"도 **주소의 `?bookmarked=true`가 기준**이다. 다른 조건과 함께 쓰고, 바꾸면 `push`(끄면 주소에서 뺌)
+  - `true`만 켜짐(`utils/query.ts`의 `parseFlag`). 서버는 `yes`·`1` 등도 받지만 화면이 만드는 주소는 `true`뿐이라, 그 밖의 값(`false`, `abc`)은 다른 주소 정리와 한 번에 `replace`로 지운다
 - 소스 관리의 라벨은 그 라벨의 기사 목록(`/?label=이름`)으로 가는 링크다
 - 소스 관리의 소스 이름은 그 소스의 기사 목록(`/?sourceId=id`)으로 가는 링크다
 - `/login`: 로그인 (`LoginView`, `meta.public` = 로그인 없이 여는 화면). 돌아갈 주소는 `?redirect=` (첫 화면 `/`이면 붙이지 않음)
@@ -167,7 +171,7 @@
 - 다음 수집: 꺼져 있으면 "꺼져 있음", 켜져 있고 시각이 이미 지났으면 "곧 수집 (1분 안)"(`isFetchDue`), 아니면 시각
   - 지금 수집 직후나 오래 꺼 두었다 다시 켠 소스는 지난 시각이 되는데, 그대로 보여 주면 헷갈린다
 - 소스 행의 버튼(켜기/끄기, 지금 수집, `useSourceActions`):
-  - 화면은 **서버 응답으로만** 바꾼다(`useSources.replace`). 낙관적 갱신(먼저 바꾸고 실패하면 되돌리기)은 하지 않는다. 버튼 하나 누르고 기다리는 화면이라 단순한 쪽이 낫다
+  - 화면은 **서버 응답으로만** 바꾼다(`useSources.replace`). 낙관적 갱신(먼저 바꾸고 실패하면 되돌리기)은 하지 않는다. 버튼 하나 누르고 기다리는 화면이라 단순한 쪽이 낫다 (기사 즐겨찾기는 낙관적 갱신, 아래 "기사 즐겨찾기")
   - 상태(진행 중, 오류, 안내)는 행마다 따로. 처리 중인 행은 두 버튼을 모두 막고(두 번 누르기·요청 엇갈림 방지), 다른 행은 계속 쓸 수 있다
   - 버튼이 처리 중이면 "새로 고침"을, 목록을 받는 중이면 버튼을 막는다. 늦게 도착한 목록이 방금 바꾼 행을 옛 값으로 덮지 않게
   - 새로 고침하면 이전 안내·오류는 지운다. 화면을 떠나면 기다리던 응답은 버린다(abort)
@@ -226,7 +230,7 @@
   - 넣지 않은 것: 삭제 버튼(API 없음, 끄기로 대신), 저장하지 않고 떠날 때 확인창(칸이 적은 폼. 필요하면 `onBeforeRouteLeave`)
 - 화면 이동 (#31, `App.vue`, 라우트 `meta.title`, `utils/pageTitle.ts`). SPA는 화면이 바뀌어도 페이지를 새로 읽지 않으므로 탭 제목과 포커스를 직접 바꾼다
   - 탭 제목: "화면 · News Aggregator". 라우트마다 `meta.title`(글자, 또는 라우트를 받는 함수)을 두고 `App.vue` 한 곳(`watchEffect`)에서 바꾼다. 화면이 따로 바꾸지 않는다(라우터와 화면이 번갈아 덮으면, 예를 들어 소스만 바꿨는데 검색어 제목이 지워진다)
-    - 기사 목록은 주소의 검색어·라벨을 넣는다: "'경제' 검색 · 'AI' 라벨 · 기사". 서버와 같이 정리하고, 제어 문자는 빼고, 30자(코드 포인트)를 넘으면 자른다. `document.title`은 HTML로 해석되지 않는다
+    - 기사 목록은 주소의 검색어·라벨·즐겨찾기를 넣는다: "'경제' 검색 · 'AI' 라벨 · 즐겨찾기 · 기사". 서버와 같이 정리하고, 제어 문자는 빼고, 30자(코드 포인트)를 넘으면 자른다. `document.title`은 HTML로 해석되지 않는다
     - API로 받아야 아는 값(소스 이름)은 넣지 않는다. 받기 전과 후에 제목이 바뀌지 않게
   - 포커스: 다른 화면(경로)으로 옮기면 새 화면의 제목(`h2`, `tabindex="-1"`)으로. 화면 낭독기가 화면 이름을 읽는다. `main` 전체로 옮기면 본문을 통째로 읽을 수 있어 제목으로
     - 판단은 `router.afterEach`에서: 실패한 이동, 첫 이동(`from === START_LOCATION`), 경로가 같은 이동(쿼리만 바뀜: 검색, 필터, 메뉴 "기사"로 조건 풀기)은 옮기지 않는다
@@ -246,6 +250,16 @@
   - 주기 실행 (`usePolling`, 다른 화면의 자동 갱신에도 쓸 수 있게 따로 둠): 다음 실행은 앞 실행이 **끝난 뒤** 예약(`setTimeout`을 이어 걸기, 응답이 늦어도 겹치지 않음). 탭이 가려지면(`visibilitychange`) 예약을 지우고 진행 중인 요청을 취소한다. 다시 보이면 마지막 확인에서 한 주기가 지났으면 바로, 아니면 남은 시간만 기다린다(탭을 자주 오가도 요청이 몰리지 않게)
   - 실패는 알리지 않고 다음 주기에 다시. 401이면 다른 요청처럼 로그인 화면으로 간다(서버를 다시 시작하면 세션이 끝나므로, 돌아왔을 때 바로 로그인하는 편이 낫다)
   - 받아들인 한계: 발행 시각이 오래된 기사가 늦게 수집되면 목록 중간에 들어가 알리지 못한다(맨 위만 비교). 탭을 보이게 열어 두면 확인 요청이 세션을 계속 살려 7일 만료가 오지 않는다(혼자 쓰는 앱)
+- 기사 즐겨찾기 (#94, `useBookmarks` = 요청·상태, 별 버튼은 `ItemCard`, 필터는 `BookmarkFilter`)
+  - 별 버튼: 제목 줄 오른쪽의 토글 버튼(`aria-pressed`). 이름은 "○○ 즐겨찾기"(기사마다 같은 버튼이라 제목을 넣음), 눌린 상태는 색과 모양(☆ → ★)으로, 별 글자는 `aria-hidden`. 누를 곳은 1.75rem 이상
+  - **낙관적 갱신** (소스 행 버튼의 "서버 응답으로만"과 다르게 정함): 누르면 바로 바뀌고 요청은 뒤에서. 목록을 훑으며 여러 기사를 빠르게 누르는 동작이라 응답마다 기다리게 하지 않는다. 요청이 멱등(PUT/DELETE)이고 실패가 드물어 되돌릴 일이 적다
+    - **기사마다 요청은 하나씩**: 요청 중에 다시 누르면 원하는 값만 바꾸고, 앞 요청이 끝나면 서버가 확인한 값과 다를 때만 이어서 보낸다. 동시에 보내면 PUT과 DELETE가 엇갈려 도착해 화면과 서버가 달라질 수 있다. 여러 번 눌러 원래 값으로 돌아오면 더 보내지 않는다
+    - 실패하면 **서버가 마지막으로 확인한 값**으로 되돌리고 그 기사 아래 `role="alert"`("즐겨찾기를 바꾸지 못했습니다. 이유"). 다시 누르면 지운다. 다른 기사는 그대로 쓸 수 있다
+    - 확인된 값은 목록의 기사(`useItems.setBookmarked`)에 적는다. 화면을 떠나면 진행 중인 요청은 취소(abort)하고 알리지 않는다
+  - "즐겨찾기만" 필터: 라벨 칩 줄 아래의 토글 버튼(`.label-chip` 모양, `aria-pressed`, ☆/★)
+    - 그 목록에서 별을 빼도 **다시 불러올 때까지 남긴다**: 잘못 눌렀을 때 그 자리에서 되돌릴 수 있고, 누른 곳이 사라져 포커스를 잃지 않는다
+    - **새 기사 확인을 하지 않는다**: 새로 수집한 기사는 즐겨찾기가 아니므로 확인할 것이 없다(`useNewItemsCheck`에 조건 `null`)
+    - 빈 목록 문구·탭 제목에 넣는다: "즐겨찾기한 기사가 없습니다.", "'AI' 라벨·선택한 소스에 즐겨찾기한 기사가 없습니다.", "즐겨찾기 · 기사"
 - 같은 글자의 버튼이 여러 행에 있으면 `aria-label`에 대상 이름을 넣는다 ("경향 끄기"). 스크린 리더로 버튼만 훑어도 구분된다
 - 결과 안내 영역(`aria-live="polite"`)은 늘 두고 내용만 바꾼다. 영역이 내용과 함께 생기면 스크린 리더가 읽지 않을 수 있다. 오류는 `role="alert"`
 
@@ -262,15 +276,15 @@ frontend/
 ├── package.json, package-lock.json, vite.config.ts, vitest.config.ts, playwright.config.ts, tsconfig*.json(e2e는 tsconfig.e2e.json)
 ├── eslint.config.ts, .oxlintrc.json, .prettierrc.json, .gitignore
 ├── index.html
-├── e2e/                          # 실제 브라우저 테스트 (화면·흐름별 *.spec.ts: login, items, newItems, sourceForm, labels, htmlPreview, navigation). support/: fakeApi.ts(가짜 백엔드), fixtures.ts(테스트마다 api), data.ts(예시 데이터)
+├── e2e/                          # 실제 브라우저 테스트 (화면·흐름별 *.spec.ts: login, items, newItems, bookmarks, sourceForm, labels, htmlPreview, navigation). support/: fakeApi.ts(가짜 백엔드), fixtures.ts(테스트마다 api), data.ts(예시 데이터)
 └── src/
     ├── main.ts, App.vue          # App: 상단 메뉴 + RouterView
     ├── router/index.ts           # routes, createAppRouter(history) (테스트는 메모리 history로 만든다)
     ├── views/                    # 주소 하나 = 화면 하나: ItemsView, SourcesView, SourceFormView(등록/수정), LoginView, NotFoundView
     ├── assets/main.css           # 색 변수, 기본 글꼴, 전역 클래스(.visually-hidden, .label-chip)
     ├── api/                      # client.ts(getJson, sendJson, ApiError, NetworkError, CSRF, 401 처리), auth.ts, items.ts, sources.ts, labels.ts, types.ts
-    ├── components/               # ItemList.vue(상태별 화면), ItemCard.vue(기사 하나), HighlightedText.vue(검색어 강조), SearchBox.vue, SourceFilter.vue, SourceCard.vue(소스 하나), SourceForm.vue(등록/수정 폼), HtmlPreviewResult.vue(선택자 미리보기 결과), LabelInput.vue(폼의 라벨 칩 입력), LabelFilter.vue(기사 목록의 라벨 칩 필터)
-    ├── composables/              # useItems.ts(기사 목록, 페이지, 요청 취소), useNewItemsCheck.ts(새 기사 확인), usePolling.ts(탭이 보일 때만 주기 실행), useCollectionWatch.ts(소스 관리의 수집 결과 자동 확인), useSources.ts(소스 목록), useSourceActions.ts(행별 켜기/끄기·지금 수집), useHtmlPreview.ts(선택자 미리보기 요청·취소), useLabels.ts(라벨 목록), flash.ts(다음 화면에 한 번 보여 줄 안내), auth.ts(로그인 상태)
+    ├── components/               # ItemList.vue(상태별 화면), ItemCard.vue(기사 하나), HighlightedText.vue(검색어 강조), SearchBox.vue, SourceFilter.vue, SourceCard.vue(소스 하나), SourceForm.vue(등록/수정 폼), HtmlPreviewResult.vue(선택자 미리보기 결과), LabelInput.vue(폼의 라벨 칩 입력), LabelFilter.vue(기사 목록의 라벨 칩 필터), BookmarkFilter.vue("즐겨찾기만" 토글)
+    ├── composables/              # useItems.ts(기사 목록, 페이지, 요청 취소), useBookmarks.ts(별 버튼의 낙관적 갱신·기사별 요청), useNewItemsCheck.ts(새 기사 확인), usePolling.ts(탭이 보일 때만 주기 실행), useCollectionWatch.ts(소스 관리의 수집 결과 자동 확인), useSources.ts(소스 목록), useSourceActions.ts(행별 켜기/끄기·지금 수집), useHtmlPreview.ts(선택자 미리보기 요청·취소), useLabels.ts(라벨 목록), flash.ts(다음 화면에 한 번 보여 줄 안내), auth.ts(로그인 상태)
     ├── utils/                    # formatTime, formatInterval, sourceStatus, sourceForm(폼 값·PATCH 계산·오류 나누기), htmlSelectors(선택자 칸 정의·정리·비교), htmlPreview(미리보기 요청 만들기·비교·오류 나누기·요약), searchQuery(검색어 나누기·한도), labels(라벨 정리·규칙·비교, 주소의 라벨, 빈 목록 문구), highlight(강조 조각), query, url, redirect(로그인 뒤 돌아갈 주소), pageTitle(탭 제목), itemOrder(기사 정렬 순서 비교), displayUrl(한글 도메인 표시), punycode(RFC 3492 디코딩), formatWait (순수 함수)
     └── __tests__/                # App.spec.ts(메뉴 이동), support.ts(테스트 도우미: 가짜 fetch·서버, 예시 데이터, mountApp)
 ```
@@ -304,7 +318,7 @@ frontend/
   - 실제 백엔드로 되풀이하면 데이터가 꼬인다(기사 중복 판별이 전역, 같은 URL 소스는 409)
   - 계약(루트 `CLAUDE.md` "API 규칙", "API 인증")을 화면에 필요한 만큼만 흉내 낸다: 로그인 안 하면 401, CSRF 쿠키·헤더 검사(쿠키가 없으면 응답에 내려 줌, 로그인·로그아웃하면 새 토큰), ProblemDetail. 서버의 판단(검색 규칙, 정렬)은 흉내 내지 않는다(넣은 순서대로). 서버 규칙은 백엔드 테스트 몫
   - 가짜 데이터는 `src/api/types.ts`의 타입을 쓴다. 응답 타입이 바뀌면 가짜도 타입 검사에서 걸린다
-  - 흉내 내는 API: 로그인·로그아웃·`me`, 기사 목록(소스·라벨·검색어로 거름, 커서는 위치), 소스 목록·하나·등록(같은 URL 409)·수정, 라벨 목록. 입력 검증(400)·미리보기처럼 서버가 판단하는 응답은 테스트가 정한다
+  - 흉내 내는 API: 로그인·로그아웃·`me`, 기사 목록(소스·라벨·검색어·즐겨찾기로 거름, 커서는 위치), 즐겨찾기 넣기·빼기(없는 기사 404), 소스 목록·하나·등록(같은 URL 409)·수정, 라벨 목록. 입력 검증(400)·미리보기처럼 서버가 판단하는 응답은 테스트가 정한다
   - 테스트별 응답(오류, 느린 응답)은 `api.on(method, path, handler)`. 느린 응답은 handler가 테스트가 푸는 약속(`Promise.withResolvers`)을 기다리게 한다. 받은 요청은 `api.requests`/`requestsTo`로 확인
   - 가로채는 요청은 경로가 `/api/`로 시작하는 것만 고른다. 주소에 `/api/`가 들었는지로 고르면 개발 서버의 모듈 `/src/api/items.ts`도 걸린다
 - 테스트마다 새 가짜 API가 붙는다(`e2e/support/fixtures.ts`의 `api`). 기본은 `tester`로 로그인한 상태. 데이터·로그인 상태를 정한 뒤 `page.goto`
@@ -366,6 +380,7 @@ frontend/
   - 기사 목록의 새 기사 알림 (#32)
   - 소스 관리의 수집 결과 자동 확인 (#89)
   - 소스 URL의 한글 도메인을 한글로 표시 (#36)
+  - 기사 즐겨찾기: 별 버튼, "즐겨찾기만" 보기 (#94)
 - 배포: 화면은 백엔드 이미지 하나에 함께 들어간다(Dockerfile 다단계 빌드에서 `npm ci` + `npm run build`, Node `lts`). 화면 빌드에 필요한 Node 버전이 바뀌면 `Dockerfile`도 확인 (루트 `CLAUDE.md` "배포")
-- 다음 작업은 GitHub Issues (라벨 `frontend`). 지금은 프론트엔드만의 열린 이슈가 없다(#28 첫 배포는 사용자 몫)
+- 다음 작업은 GitHub Issues (라벨 `frontend`). 다음은 #98(소스 폼에서 피드 찾기, API는 #97). #28 첫 배포는 사용자 몫
   - 검색 결과 개수는 API에 없다. keyset 방식이라 개수를 세려면 쿼리가 하나 더 든다. 필요해지면 백엔드 세션에 요청
