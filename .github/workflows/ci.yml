@@ -117,7 +117,26 @@ jobs:
       - name: compose 설정 검사
         run: docker compose -f deploy/compose.yaml config --quiet
       - name: 이미지 빌드
-        run: docker compose -f deploy/compose.yaml build
+        # 의존성을 Maven Central에서 매번 새로 받아 요청 제한(429)에 걸릴 수 있다. 걸리면 코드 문제와 구분되게 알린다 (#101)
+        run: |
+          # 기본 셸(bash -e)은 pipefail이 없어 tee 앞의 실패가 묻힌다
+          set -o pipefail
+          if ! docker compose -f deploy/compose.yaml build 2>&1 | tee "$RUNNER_TEMP/image-build.log"; then
+            if grep -q "status code 429" "$RUNNER_TEMP/image-build.log"; then
+              echo "::error title=Maven Central 요청 제한 (429)::의존성을 받다가 요청 제한에 걸림. 코드 문제가 아니므로 잠시 뒤 이 job만 다시 실행 (#101)"
+            fi
+            exit 1
+          fi
+      - name: 80·443 포트가 비어 있는지 확인
+        # 운영 compose의 Caddy가 러너의 80·443(443/udp 포함)을 잡는다. 이미 쓰는 것이 있으면 compose의 bind 오류 대신
+        # 무엇이 쓰는지 보여 주고 멈춘다 (#101)
+        run: |
+          busy=$(sudo ss -Htulnp '( sport = :80 or sport = :443 )')
+          if [ -n "$busy" ]; then
+            echo "$busy"
+            echo "::error title=러너 포트 사용 중::80·443 포트를 이미 다른 프로세스가 써서 Caddy를 띄울 수 없음. 코드 문제가 아니므로 이 job만 다시 실행 (#101)"
+            exit 1
+          fi
       - name: 띄우기 (app·backup이 healthy가 될 때까지)
         run: docker compose -f deploy/compose.yaml up -d --wait --wait-timeout 180
       - name: 요청해 보기 (화면, 로그인, API)
@@ -127,3 +146,5 @@ jobs:
         run: |
           docker compose -f deploy/compose.yaml ps -a
           docker compose -f deploy/compose.yaml logs --no-color
+          echo "80·443 포트를 쓰는 프로세스:"
+          sudo ss -tulnp '( sport = :80 or sport = :443 )' || true
